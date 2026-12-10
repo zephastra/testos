@@ -13,10 +13,13 @@ WORKDIR /app
 
 COPY . /app
 ARG TESTOS_INSTALL_BROWSER=false
+ARG UV_CACHE_DIR
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright
 RUN if [ "$TESTOS_INSTALL_BROWSER" = "true" ]; then \
+      apt-get update && apt-get install -y --no-install-recommends libatomic1 && \
       uv sync --locked --all-packages --no-dev --extra web && \
-      .venv/bin/python -m playwright install --with-deps chromium --only-shell; \
+      .venv/bin/python -m playwright install --with-deps chromium --only-shell && \
+      rm -rf /var/lib/apt/lists/*; \
     else \
       uv sync --locked --all-packages --no-dev; \
     fi
