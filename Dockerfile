@@ -1,6 +1,10 @@
 FROM grafana/k6:latest AS k6
 
-FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
+FROM python:3.12-slim-bookworm
+
+ARG UV_VERSION=0.12.9
+ARG PYTHON_PACKAGE_INDEX=https://pypi.org/simple
+RUN python -m pip install --no-cache-dir --index-url "$PYTHON_PACKAGE_INDEX" "uv==$UV_VERSION"
 
 COPY --from=k6 /usr/bin/k6 /usr/local/bin/k6
 
