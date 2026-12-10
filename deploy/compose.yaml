@@ -28,9 +28,9 @@ services:
       - minio-data:/data
 
   migrate:
-    build: .
+    build: ..
     command: alembic upgrade head
-    env_file: .env
+    env_file: ../.env
     environment:
       DATABASE_URL: postgresql+psycopg://testos:testos@postgres:5432/testos
     depends_on:
@@ -38,9 +38,9 @@ services:
         condition: service_healthy
 
   api:
-    build: .
+    build: ..
     command: uvicorn testos_api.main:app --host 0.0.0.0 --port 8000
-    env_file: .env
+    env_file: ../.env
     environment:
       DATABASE_URL: postgresql+psycopg://testos:testos@postgres:5432/testos
       TESTOS_API_URL: http://api:8000
@@ -62,9 +62,9 @@ services:
         condition: service_started
 
   worker:
-    build: .
+    build: ..
     command: python -m testos_worker.main
-    env_file: .env
+    env_file: ../.env
     environment:
       DATABASE_URL: postgresql+psycopg://testos:testos@postgres:5432/testos
       TESTOS_EVIDENCE_DIR: /app/artifacts
@@ -82,7 +82,7 @@ services:
   reference-target:
     environment:
       TESTOS_FIXTURE_KEY: ${TESTOS_FIXTURE_KEY:-}
-    build: .
+    build: ..
     command: python -c "from testos_reference_target import run; run()"
     ports:
       - "9001:9001"
@@ -94,8 +94,7 @@ services:
 
   web:
     build:
-      context: .
-      dockerfile: apps/web/Dockerfile
+      context: ../apps/web
     environment:
       NEXT_PUBLIC_TESTOS_API_URL: http://localhost:8000
     ports:
@@ -108,7 +107,7 @@ services:
     image: otel/opentelemetry-collector-contrib:latest
     command: ["--config=/etc/otel/config.yaml"]
     volumes:
-      - ./deploy/otel-collector.yaml:/etc/otel/config.yaml:ro
+      - ./otel-collector.yaml:/etc/otel/config.yaml:ro
     ports:
       - "4317:4317"
 
