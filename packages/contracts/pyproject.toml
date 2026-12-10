@@ -1,0 +1,13 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "testos-contracts"
+version = "0.1.0"
+description = "Shared TestOS data contracts"
+requires-python = ">=3.12"
+dependencies = ["pydantic>=2.8"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/testos_contracts"]

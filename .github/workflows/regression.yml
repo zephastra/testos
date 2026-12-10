@@ -1,0 +1,63 @@
+name: TestOS approved regression
+on:
+  workflow_dispatch:
+    inputs:
+      regression_id:
+        description: Human-approved TestOS regression ID
+        required: true
+        type: string
+      build_ref:
+        description: Version already deployed to the authorized test environment
+        required: true
+        type: string
+      commit_sha:
+        description: Commit deployed to the business test environment (optional)
+        required: false
+        type: string
+      confirm_data_effects:
+        description: I reviewed preconditions and data effects for this fixed regression
+        required: true
+        default: false
+        type: boolean
+permissions:
+  contents: read
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TESTOS_API_URL: ${{ vars.TESTOS_API_URL }}
+      TESTOS_INTEGRATION_TOKEN: ${{ secrets.TESTOS_INTEGRATION_TOKEN }}
+      REGRESSION_ID: ${{ inputs.regression_id }}
+      BUILD_REF: ${{ inputs.build_ref }}
+      TARGET_COMMIT_SHA: ${{ inputs.commit_sha }}
+      CONFIRM_DATA_EFFECTS: ${{ inputs.confirm_data_effects }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+      - name: Install TestOS CLI
+        run: uv sync --all-packages --dev
+      - name: Verify configured connection and approved data effects
+        run: |
+          test -n "$TESTOS_API_URL"
+          test -n "$TESTOS_INTEGRATION_TOKEN"
+          test "$CONFIRM_DATA_EFFECTS" = "true"
+      - name: Run approved regression and enforce its frozen baseline
+        run: >-
+          uv run testos ci "$REGRESSION_ID"
+          --request-id "github-${{ github.run_id }}-${{ github.run_attempt }}"
+          --build-ref "$BUILD_REF"
+          --commit-sha "$TARGET_COMMIT_SHA"
+          --confirm-data-effects
+          --timeout 600
+          --output-dir testos-results
+      - name: Retain evidence summary and JUnit result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testos-regression-${{ github.run_id }}-${{ github.run_attempt }}
+          path: testos-results/
+          if-no-files-found: warn
+          retention-days: 7

@@ -1,0 +1,76 @@
+x-backend: &backend
+  build:
+    context: ..
+    args:
+      TESTOS_INSTALL_BROWSER: "true"
+  restart: unless-stopped
+x-backend-env: &backend-env
+  DATABASE_URL: postgresql+psycopg://testos:${TESTOS_DB_PASSWORD:?Set TESTOS_DB_PASSWORD}@postgres:5432/testos
+  TESTOS_AUTH_MODE: local
+  TESTOS_CORS_ORIGINS: ${TESTOS_PUBLIC_ORIGIN:?Set TESTOS_PUBLIC_ORIGIN}
+  TESTOS_EVIDENCE_DIR: /app/artifacts
+  TESTOS_SECRET_KEY: ${TESTOS_SECRET_KEY:?Set TESTOS_SECRET_KEY}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: testos
+      POSTGRES_PASSWORD: ${TESTOS_DB_PASSWORD:?Set TESTOS_DB_PASSWORD}
+      POSTGRES_DB: testos
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U testos -d testos"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+  migrate:
+    <<: *backend
+    restart: "no"
+    environment: *backend-env
+    command: alembic upgrade head
+    depends_on:
+      postgres:
+        condition: service_healthy
+  api:
+    <<: *backend
+    environment: *backend-env
+    volumes:
+      - evidence-data:/app/artifacts:ro
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+  worker:
+    <<: *backend
+    command: python -m testos_worker.main
+    environment:
+      <<: *backend-env
+      TESTOS_NODE_ID: zephastra-testos-worker
+    volumes:
+      - evidence-data:/app/artifacts
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+  web:
+    build:
+      context: ../apps/web
+      args:
+        NEXT_PUBLIC_TESTOS_API_URL: /api
+        TESTOS_API_UPSTREAM: http://api:8000
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${TESTOS_WEB_PORT:-17310}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  postgres-data:
+  evidence-data:

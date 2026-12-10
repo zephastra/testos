@@ -1,0 +1,29 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "testos-api"
+version = "0.1.0"
+description = "TestOS FastAPI control plane"
+requires-python = ">=3.12"
+dependencies = [
+    "testos-ai",
+    "testos-driver-sdk",
+    "testos-contracts",
+    "testos-policy",
+    "testos-storage",
+    "testos-observability",
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "httpx>=0.29.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/testos_api"]
+
+[[tool.uv.index]]
+url = "https://mirrors.aliyun.com/pypi/simple"
+
+[project.scripts]
+testos-api = "testos_api.main:run"

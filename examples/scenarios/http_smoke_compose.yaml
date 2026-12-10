@@ -1,0 +1,43 @@
+kind: performance
+id: http-smoke-compose
+target: reference-target
+environment: compose
+authorization: compose-reference-target
+dataset: null
+executor: k6
+target_url: http://reference-target:9001/work
+expected_rps: 2
+stages:
+  - duration: 2s
+    target: 1
+  - duration: 2s
+    target: 2
+  - duration: 5s
+    target: 2
+measurement:
+  window: steady_state
+  start_after_seconds: 4
+  steady_state_seconds: 5
+  min_samples: 10
+validity:
+  generator_cpu_max: 0.95
+  generator_cpu_sustained_seconds: 1
+  achieved_rate_min_ratio: 0.5
+  clock_skew_max_ms: 100
+slo:
+  - metric: http_req_failed
+    expression: rate<0.01
+  - metric: http_req_duration
+    expression: p(95)<1000
+repetition:
+  runs: 1
+  ordering: interleaved
+comparison:
+  baseline: null
+  regression_thresholds:
+    p95_relative: 0.10
+    error_rate_absolute: 0.005
+policy:
+  max_cost: 1.0
+  max_parallel_runs: 1
+  production_execution: deny

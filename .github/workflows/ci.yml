@@ -1,0 +1,216 @@
+name: CI
+
+on:
+  push:
+    branches: ["main"]
+  pull_request:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: testos-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gui-browser:
+    name: Local GUI browser integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install workspace and browser adapter
+        run: uv sync --all-packages --dev --extra mcp --extra web
+      - name: Install headless browser
+        run: uv run python -m playwright install --with-deps chromium --only-shell
+      - name: Test GUI evidence and real browser execution
+        env:
+          TESTOS_RUN_GUI_INTEGRATION: "1"
+        run: uv run pytest drivers/gui/tests -q
+
+  quality:
+    name: Static checks and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install workspace
+        run: uv sync --all-packages --dev --extra mcp
+      - name: Lint
+        run: uv run ruff check .
+      - name: Type check
+        run: uv run mypy packages apps drivers testing
+      - name: Test
+        run: uv run pytest
+
+  database-integration:
+    name: PostgreSQL migrations and storage
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: testos
+          POSTGRES_PASSWORD: testos
+          POSTGRES_DB: testos
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U testos -d testos"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgresql+psycopg://testos:testos@127.0.0.1:5432/testos
+      TESTOS_DATABASE_URL: postgresql+psycopg://testos:testos@127.0.0.1:5432/testos
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install workspace
+        run: uv sync --all-packages --dev --extra mcp
+      - name: Run migrations
+        run: uv run alembic upgrade head
+      - name: Test storage access and audit chain
+        run: >-
+          uv run pytest tests/integration/test_storage_access.py
+          tests/integration/test_identity_access.py
+          tests/integration/test_audit_verification.py
+          tests/integration/test_traceability_storage.py
+          tests/integration/test_driver_storage.py
+          tests/integration/test_driver_lifecycle.py
+          tests/integration/test_ai_workflow.py -ra
+
+  frontend:
+    name: Web typecheck and build
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install dependencies
+        run: npm install
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Build
+        run: npm run build
+
+  k6-integration:
+    name: Real k6 integration
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - uses: grafana/setup-k6-action@v1
+      - name: Install workspace
+        run: uv sync --all-packages --dev --extra mcp
+      - name: Start reference target
+        run: |
+          uv run testos-reference-target > /tmp/testos-reference-target.log 2>&1 &
+          echo $! > /tmp/testos-reference-target.pid
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:9001/health > /dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/testos-reference-target.log
+          exit 1
+      - name: Run real k6 test
+        env:
+          TESTOS_RUN_INTEGRATION: "1"
+        run: uv run pytest tests/integration -ra
+      - name: Show reference target logs
+        if: always()
+        run: cat /tmp/testos-reference-target.log || true
+
+  compose-smoke:
+    name: Docker Compose smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - name: Install workspace
+        run: uv sync --all-packages --dev --extra mcp
+      - name: Validate Compose configuration
+        run: |
+          cp .env.example .env
+          docker compose -f deploy/compose.yaml config --quiet
+      - name: Start stack
+        run: docker compose -f deploy/compose.yaml up --build --wait
+      - name: Bootstrap and authenticate local owner
+        run: |
+          docker compose -f deploy/compose.yaml exec -T \
+            -e TESTOS_BOOTSTRAP_EMAIL=ci@example.com \
+            -e TESTOS_BOOTSTRAP_NAME=CI \
+            -e TESTOS_BOOTSTRAP_PASSWORD=ci-only-long-password \
+            api testos bootstrap-owner
+          token=$(uv run python -c "import httpx; r=httpx.post('http://localhost:8000/auth/login',json={'email':'ci@example.com','password':'ci-only-long-password','tenant_id':'default'}); r.raise_for_status(); print(r.json()['access_token'])")
+          echo "::add-mask::$token"
+          echo "TESTOS_ACCESS_TOKEN=$token" >> "$GITHUB_ENV"
+      - name: Connect k6 and self-check the real execution node
+        run: |
+          uv run python - <<'PY'
+          import os,time,httpx
+          with httpx.Client(base_url="http://localhost:8000",headers={"Authorization":"Bearer "+os.environ["TESTOS_ACCESS_TOKEN"]},timeout=30) as c:
+              for attempt in range(45):
+                  response=c.get("/driver-packages");response.raise_for_status()
+                  nodes=[n for d in response.json() if d["manifest"]["id"]=="k6" for n in d["nodes"] if n["online"]]
+                  if nodes:break
+                  time.sleep(1)
+              else:raise SystemExit("No online k6 node")
+              node=nodes[0]
+              c.put("/execution-nodes",json={"id":node["id"],"name":"CI Worker","enabled":True}).raise_for_status()
+              response=c.post("/driver-connections",json={"driver_id":"k6","node_id":node["id"],"version":node["manifest_version"],"configuration":{}});response.raise_for_status();connection=response.json()
+              response=c.post("/driver-connections/"+connection["id"]+"/actions",json={"action":"check"});response.raise_for_status();task_id=response.json()["task_id"]
+              for attempt in range(40):
+                  response=c.get("/driver-checks/"+task_id);response.raise_for_status();task=response.json()
+                  if task["status"]!="PENDING":break
+                  time.sleep(1)
+              if task["status"]!="SUCCEEDED":raise SystemExit(str(task))
+              c.post("/driver-connections/"+connection["id"]+"/actions",json={"action":"enable"}).raise_for_status()
+          PY
+      - name: Submit and await a performance run
+        run: |
+          uv run testos run examples/scenarios/http_smoke_compose.yaml \
+            --idempotency-key ci-compose-smoke > /tmp/testos-run.json
+          run_id=$(uv run python -c "import json; print(json.load(open('/tmp/testos-run.json'))['id'])")
+          for attempt in $(seq 1 60); do
+            status=$(uv run testos status "$run_id")
+            state=$(printf '%s' "$status" | uv run python -c \
+              "import json,sys; print(json.load(sys.stdin)['execution_status'])")
+            if [ "$state" = "COMPLETED" ] || [ "$state" = "ERROR" ] || [ "$state" = "UNKNOWN" ]; then
+              printf '%s\n' "$status"
+              test "$state" = "COMPLETED"
+              exit 0
+            fi
+            sleep 2
+          done
+          printf '%s\n' "$status"
+          exit 1
+      - name: Collect service logs
+        if: always()
+        run: docker compose -f deploy/compose.yaml logs --no-color
+      - name: Stop stack
+        if: always()
+        run: docker compose -f deploy/compose.yaml down --volumes

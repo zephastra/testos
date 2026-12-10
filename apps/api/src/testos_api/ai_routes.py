@@ -1,0 +1,485 @@
+import hashlib
+import json
+from datetime import UTC, datetime, timedelta
+from typing import Annotated, Any
+from urllib.parse import urlsplit
+
+from fastapi import APIRouter, Depends, HTTPException
+from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
+from testos_ai.provider import completion
+from testos_contracts import (
+    AccessContext,
+    AuditEvent,
+    BrowserScenario,
+    DatasetInput,
+    Permission,
+    PrincipalKind,
+    RequirementInput,
+    ResourceKind,
+    ResourceRef,
+    TargetAuthorization,
+    TestCaseInput,
+)
+from testos_contracts.ai import AIPlan, AIProviderInput, AITaskInput, plan_hash, validate_plan
+from testos_storage.ai import (
+    create_task,
+    get_task,
+    list_tasks,
+    provider_credentials,
+    provider_info,
+    save_provider,
+)
+from testos_storage.driver_lifecycle import node_access
+from testos_storage.drivers import list_nodes
+from testos_storage.models import AITargetModel, AITaskModel
+from testos_storage.session import SessionLocal
+from testos_storage.targets import LocalAuthorizationRegistry
+from testos_storage.tenancy import tenant_scope
+from testos_storage.traceability import get_asset
+
+from .assets import _save
+from .dependencies import get_access_context
+from .driver_routes import _check, _online, select_execution_binding
+from .driver_routes import _event as _driver_event
+from .routes import _submit_run
+
+
+def _event(
+    context: AccessContext, resource: str, action: str, metadata: dict[str, Any] | None = None
+) -> AuditEvent:
+    event = _driver_event(context, resource, action)
+    kind = (
+        ResourceKind.AI_PROVIDER
+        if resource == "ai-provider"
+        else ResourceKind.TARGET_AUTHORIZATION
+        if action == "ai.target_registered"
+        else ResourceKind.AI_TASK
+    )
+    return event.model_copy(
+        update={
+            "resource": ResourceRef(
+                kind=kind,
+                id=resource,
+                tenant_id=context.tenant_id,
+                owner_principal_id=context.principal_id,
+            ),
+            "metadata": metadata or {},
+        }
+    )
+
+
+router = APIRouter(prefix="/ai")
+Context = Annotated[AccessContext, Depends(get_access_context)]
+
+
+def _permission(context: AccessContext, permission: Permission) -> None:
+    from .routes import _authorize
+
+    _authorize(context, permission, None, "ai." + permission.value)
+
+
+def _task(context: AccessContext, task_id: str) -> dict[str, Any]:
+    row = get_task(context.tenant_id, task_id)
+    if not row or (
+        row["principal_id"] != context.principal_id
+        and (not context.roles.intersection({"owner", "admin"}))
+    ):
+        raise HTTPException(status_code=404, detail="AI 任务不存在")
+    _permission(context, Permission.SCENARIO_READ)
+    return row
+
+
+@router.get("/provider")
+def read_provider(context: Context) -> Any:
+    _check(context, Permission.DRIVER_MANAGE, "ai-provider")
+    return provider_info(context.tenant_id)
+
+
+@router.put("/provider")
+def configure_provider(payload: AIProviderInput, context: Context) -> Any:
+    _check(context, Permission.DRIVER_MANAGE, "ai-provider")
+    try:
+        return save_provider(
+            context.tenant_id, payload, _event(context, "ai-provider", "ai.provider_configured")
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+@router.post("/provider/test")
+def test_provider(context: Context) -> Any:
+    _check(context, Permission.DRIVER_MANAGE, "ai-provider")
+    try:
+        config, key = provider_credentials(context.tenant_id)
+        content, usage = completion(
+            config,
+            key,
+            [
+                {"role": "system", "content": 'Return JSON only: {"ok":true}.'},
+                {"role": "user", "content": "Test the configured model connection."},
+            ],
+            max_tokens=40,
+        )
+        if not isinstance(json.loads(content), dict):
+            raise ValueError("服务未返回 JSON 对象")
+        return {"connected": True, "model": usage["model"], "usage": usage["usage"]}
+    except Exception as exc:
+        raise HTTPException(
+            status_code=502,
+            detail=str(exc)
+            if isinstance(exc, ValueError)
+            else "模型连接失败，请检查服务地址和凭据",
+        ) from None
+
+
+@router.get("/capabilities")
+def capabilities(context: Context) -> Any:
+    _permission(context, Permission.SCENARIO_READ)
+    config = provider_info(context.tenant_id)
+    return {
+        "model_configured": config["configured"],
+        "model": config.get("model"),
+        "max_calls_per_plan": 1,
+        "replay_model_calls": 0,
+        "data_modes": ["page_checks", "isolated_reference"],
+    }
+
+
+class TargetInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str = Field(pattern="^[a-z][a-z0-9-]{1,60}$")
+    url: str = Field(min_length=1, max_length=2048)
+    authorized: bool = False
+
+
+@router.get("/targets")
+def targets(context: Context) -> Any:
+    _permission(context, Permission.SCENARIO_READ)
+    return [t.model_dump(mode="json") for t in LocalAuthorizationRegistry().list(context.tenant_id)]
+
+
+@router.post("/targets", status_code=201)
+def register_target(payload: TargetInput, context: Context) -> Any:
+    _check(context, Permission.DRIVER_MANAGE, "ai-targets")
+    u = urlsplit(payload.url)
+    if not payload.authorized:
+        raise HTTPException(status_code=422, detail="需要确认有权测试该目标")
+    if (
+        not u.hostname
+        or u.scheme not in {"http", "https"}
+        or u.username
+        or u.password
+        or u.query
+        or u.fragment
+    ):
+        raise HTTPException(status_code=422, detail="请提供没有凭据、查询参数的目标地址")
+    if payload.id in {"local-reference-target", "compose-reference-target"}:
+        raise HTTPException(status_code=409, detail="不能覆盖系统目标授权")
+    now = datetime.now(UTC)
+    target = TargetAuthorization(
+        id=payload.id,
+        target=payload.id,
+        host=u.hostname,
+        ports=[u.port or (443 if u.scheme == "https" else 80)],
+        schemes=[u.scheme],
+        path_prefixes=[u.path or "/"],
+        max_rate=5,
+        max_concurrency=1,
+        max_duration_seconds=180,
+        proof_type="user-authorized-test",
+        verified_at=now,
+        expires_at=now + timedelta(days=30),
+    )
+    from testos_storage.repository import _audit_model
+
+    with tenant_scope(context.tenant_id), SessionLocal() as s:
+        row = s.get(AITargetModel, (context.tenant_id, payload.id))
+        if row:
+            raise HTTPException(status_code=409, detail="目标标识已存在，请使用新标识登记新授权")
+        s.add(
+            AITargetModel(
+                tenant_id=context.tenant_id,
+                id=payload.id,
+                configuration=target.model_dump(mode="json"),
+            )
+        )
+        audit, _ = _audit_model(s, _event(context, payload.id, "ai.target_registered"))
+        s.add(audit)
+        s.commit()
+    return target
+
+
+@router.get("/tasks")
+def tasks(context: Context) -> Any:
+    _permission(context, Permission.SCENARIO_READ)
+    return list_tasks(
+        context.tenant_id,
+        None if context.roles.intersection({"owner", "admin"}) else context.principal_id,
+    )
+
+
+@router.post("/tasks", status_code=202)
+def generate(payload: AITaskInput, context: Context) -> Any:
+    _permission(context, Permission.SCENARIO_CREATE)
+    if context.principal_kind != PrincipalKind.HUMAN:
+        raise HTTPException(status_code=403, detail="首版 AI 任务需要人类用户发起")
+    configuration = provider_info(context.tenant_id)
+    if not configuration["configured"]:
+        raise HTTPException(status_code=409, detail="请先由管理员配置真实模型服务")
+    target = LocalAuthorizationRegistry().get(payload.authorization, context.tenant_id)
+    if not target or target.target != payload.target:
+        raise HTTPException(status_code=422, detail="目标未授权或目标标识不匹配")
+    access = {n["id"]: n for n in node_access(context.tenant_id)}
+    node = next(
+        (
+            n
+            for n in list_nodes()
+            if _online(n)
+            and access.get(n["id"], {}).get("enabled")
+            and any((d["manifest"]["id"] == "playwright" for d in n["drivers"]))
+        ),
+        None,
+    )
+    if not node:
+        raise HTTPException(status_code=503, detail="需要一个已启用并在线的浏览器执行节点")
+    try:
+        return create_task(
+            context.tenant_id,
+            context.principal_id,
+            node["id"],
+            payload,
+            configuration,
+            _event(context, "ai-tasks", "ai.plan_requested"),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+
+
+@router.get("/tasks/{task_id}")
+def read_task(task_id: str, context: Context) -> Any:
+    return _task(context, task_id)
+
+
+class ExecutePlan(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    plan_hash: str = Field(min_length=64, max_length=64)
+    confirm_acceptance: bool = False
+    confirm_data_effects: bool = False
+    idempotency_key: str = Field(min_length=16, max_length=80)
+
+
+def _asset_once(context: AccessContext, kind: str, payload: Any) -> Any:
+    existing = get_asset(context.tenant_id, kind, payload.id, 1)
+    if existing:
+        if existing.content != payload.model_dump(mode="json"):
+            raise HTTPException(status_code=409, detail="已保存资产与确认计划不一致")
+        return existing
+    return _save(context, kind, payload)
+
+
+@router.post("/tasks/{task_id}/execute")
+def execute(task_id: str, payload: ExecutePlan, context: Context) -> Any:
+    task = _task(context, task_id)
+    _permission(context, Permission.RUN_SUBMIT)
+    if (
+        context.principal_kind != PrincipalKind.HUMAN
+        or not payload.confirm_acceptance
+        or (not payload.confirm_data_effects)
+    ):
+        raise HTTPException(status_code=403, detail="请由人类确认验收标准、测试范围与数据处理方案")
+    if task["status"] != "READY":
+        raise HTTPException(status_code=409, detail="计划尚未就绪，或仍有待补充信息")
+    from testos_storage.repository import _audit_model
+
+    with tenant_scope(context.tenant_id), SessionLocal() as session:
+        row = session.scalar(
+            select(AITaskModel)
+            .where(AITaskModel.tenant_id == context.tenant_id, AITaskModel.id == task_id)
+            .with_for_update()
+        )
+        assert row is not None
+        plan = AIPlan.model_validate(row.data["plan"])
+        request = AITaskInput.model_validate(row.data["request"])
+        validate_plan(plan, request)
+        digest = plan_hash(plan)
+        if digest != payload.plan_hash or digest != row.data["plan_hash"] or plan.questions:
+            raise HTTPException(status_code=409, detail="计划内容已变化或仍有待确认问题")
+        prefix = "ai-" + task_id[:8] + "-" + digest[:8]
+        dataset = _asset_once(
+            context,
+            "dataset",
+            DatasetInput(
+                id=prefix + "-data",
+                title=plan.title + " · 数据策略",
+                description=plan.data_effects,
+                parameters={"mode": request.data_mode, "namespace_template": "__TESTOS_RUN__"}
+                if request.data_mode == "isolated_reference"
+                else {"mode": "page_checks"},
+                cleanup="系统删除隔离命名空间并验证不存在"
+                if request.data_mode == "isolated_reference"
+                else "关闭本次独立浏览器上下文",
+            ),
+        )
+        requirement_refs = {}
+        source_hash = hashlib.sha256(
+            (request.goal + "\n" + request.requirements).encode()
+        ).hexdigest()
+        for requirement in plan.requirements:
+            asset = _asset_once(
+                context,
+                "requirement",
+                RequirementInput.model_validate(
+                    {
+                        "id": prefix + "-" + requirement.id,
+                        "title": requirement.title,
+                        "description": requirement.source_quote,
+                        "source_kind": "document",
+                        "source_ref": "ai-task:" + task_id,
+                        "source_version": source_hash,
+                        "confirmed": True,
+                        "criteria": [
+                            {"id": "expected", "description": requirement.expected_result}
+                        ],
+                    }
+                ),
+            )
+            requirement_refs[requirement.id] = {
+                "id": asset.id,
+                "version": asset.version,
+                "criterion_id": "expected",
+            }
+        steps: list[dict[str, Any]] = []
+        case_refs = []
+        for case in plan.cases:
+            checks = []
+            for step in case.steps:
+                if step["type"] == "assert":
+                    checks.append(
+                        {
+                            "kind": "browser",
+                            "metric": "browser_assertion",
+                            "expression": json.dumps(
+                                step["assertion"],
+                                sort_keys=True,
+                                separators=(",", ":"),
+                                ensure_ascii=False,
+                            ),
+                            "step_index": len(steps),
+                            "requirement": requirement_refs[case.requirement_id],
+                        }
+                    )
+                steps.append(step)
+            steps.append({"type": "screenshot", "name": case.id})
+            asset = _asset_once(
+                context,
+                "test_case",
+                TestCaseInput.model_validate(
+                    {
+                        "id": prefix + "-" + case.id + "-case",
+                        "title": case.title,
+                        "steps": [json.dumps(step, ensure_ascii=False) for step in case.steps],
+                        "expected_result": next(
+                            r.expected_result
+                            for r in plan.requirements
+                            if r.id == case.requirement_id
+                        ),
+                        "dataset": {"id": dataset.id, "version": dataset.version},
+                        "checks": checks,
+                    }
+                ),
+            )
+            case_refs.append({"id": asset.id, "version": asset.version})
+        scenario = BrowserScenario.model_validate(
+            {
+                "id": prefix + "-scenario",
+                "target": request.target,
+                "environment": request.environment,
+                "authorization": request.authorization,
+                "target_url": request.target_url,
+                "timeout_seconds": request.timeout_seconds,
+                "steps": steps,
+                "test_cases": case_refs,
+                "data_policy": {"mode": request.data_mode},
+            }
+        )
+        bound = select_execution_binding(context.tenant_id, scenario.executor, "browser")
+        frozen = row.data.get("replay_binding")
+        signature = {
+            name: getattr(bound, name)
+            for name in (
+                "driver_id",
+                "driver_version",
+                "engine_version",
+                "engine_fingerprint",
+                "node_id",
+            )
+        }
+        if frozen and frozen != signature:
+            raise HTTPException(
+                status_code=409, detail="固定回放的驱动、引擎或节点版本已变化，请重新规划并确认"
+            )
+        run = _submit_run(
+            scenario,
+            context,
+            idempotency_key="ai:" + task_id + ":" + payload.idempotency_key,
+            data_prepared=True,
+            execution_binding=bound,
+        )
+        runs = list(row.data.get("runs", []))
+        if run.id not in [r["id"] for r in runs]:
+            runs.append(
+                {
+                    "id": run.id,
+                    "plan_hash": digest,
+                    "approved_by": context.principal_id,
+                    "approved_at": datetime.now(UTC).isoformat(),
+                    "scenario_hash": run.config_hash,
+                }
+            )
+        row.data = {**row.data, "runs": runs, "replay_binding": signature}
+        row.updated_at = datetime.now(UTC)
+        audit, _ = _audit_model(
+            session,
+            _event(
+                context,
+                task_id,
+                "ai.plan_approved_and_submitted",
+                {"plan_hash": digest, "run_id": run.id, "config_hash": run.config_hash},
+            ),
+        )
+        session.add(audit)
+        session.commit()
+        return run
+
+
+@router.post("/runs/{run_id}/retry-cleanup")
+def retry_cleanup(run_id: str, context: Context) -> dict[str, str]:
+    from testos_storage import get_run
+    from testos_storage.models import DataLeaseModel
+    from testos_storage.repository import _audit_model
+
+    _permission(context, Permission.RUN_SUBMIT)
+    run = get_run(run_id, context.tenant_id)
+    if not run or (
+        run.created_by != context.principal_id
+        and not context.roles.intersection({"owner", "admin"})
+    ):
+        raise HTTPException(status_code=404, detail="运行不存在")
+    if run.execution_status.value in {"PENDING", "RUNNING"}:
+        raise HTTPException(status_code=409, detail="任务尚未结束，不能提前清理")
+    with tenant_scope(context.tenant_id), SessionLocal() as s:
+        row = s.scalar(
+            select(DataLeaseModel)
+            .where(DataLeaseModel.tenant_id == context.tenant_id, DataLeaseModel.run_id == run_id)
+            .with_for_update()
+        )
+        if not row:
+            raise HTTPException(status_code=404, detail="此运行没有隔离数据租约")
+        if row.status != "CLEANED":
+            row.status = "RETRY_REQUESTED"
+            row.data = {**row.data, "cleanup_attempts": 0}
+        audit, _ = _audit_model(s, _event(context, run_id, "ai.data_cleanup_requested"))
+        s.add(audit)
+        s.commit()
+    return {"status": "requested"}

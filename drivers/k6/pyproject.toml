@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "testos-k6"
+version = "0.2.0"
+description = "TestOS k6 performance driver"
+requires-python = ">=3.12"
+dependencies = [
+    "testos-contracts",
+    "testos-driver-sdk",
+    "psutil>=5.9",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/testos_k6"]
+
+[project.entry-points."testos.drivers"]
+k6 = "testos_k6.plugin:register"

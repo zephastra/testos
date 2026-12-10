@@ -1,0 +1,118 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: testos
+      POSTGRES_PASSWORD: testos
+      POSTGRES_DB: testos
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U testos -d testos"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  minio:
+    image: minio/minio:latest
+    command: server /data --console-address ":9001"
+    environment:
+      MINIO_ROOT_USER: testos
+      MINIO_ROOT_PASSWORD: testos-secret
+    ports:
+      - "9000:9000"
+      - "9002:9001"
+    volumes:
+      - minio-data:/data
+
+  migrate:
+    build: .
+    command: alembic upgrade head
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://testos:testos@postgres:5432/testos
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  api:
+    build: .
+    command: uvicorn testos_api.main:app --host 0.0.0.0 --port 8000
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://testos:testos@postgres:5432/testos
+      TESTOS_API_URL: http://api:8000
+      TESTOS_AUTH_MODE: local
+      TESTOS_EVIDENCE_DIR: /app/artifacts
+      TESTOS_DEV_TENANT_ID: default
+      TESTOS_DEV_PRINCIPAL_ID: local-admin
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    ports:
+      - "8000:8000"
+    volumes:
+      - evidence-data:/app/artifacts:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      minio:
+        condition: service_started
+
+  worker:
+    build: .
+    command: python -m testos_worker.main
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://testos:testos@postgres:5432/testos
+      TESTOS_EVIDENCE_DIR: /app/artifacts
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4317
+    volumes:
+      - evidence-data:/app/artifacts
+    depends_on:
+      postgres:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+      reference-target:
+        condition: service_healthy
+
+  reference-target:
+    environment:
+      TESTOS_FIXTURE_KEY: ${TESTOS_FIXTURE_KEY:-}
+    build: .
+    command: python -c "from testos_reference_target import run; run()"
+    ports:
+      - "9001:9001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:9001/health')"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  web:
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      NEXT_PUBLIC_TESTOS_API_URL: http://localhost:8000
+    ports:
+      - "3000:3000"
+    depends_on:
+      api:
+        condition: service_started
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:latest
+    command: ["--config=/etc/otel/config.yaml"]
+    volumes:
+      - ./deploy/otel-collector.yaml:/etc/otel/config.yaml:ro
+    ports:
+      - "4317:4317"
+
+volumes:
+  postgres-data:
+  minio-data:
+  evidence-data:

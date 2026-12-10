@@ -1,0 +1,251 @@
+import asyncio
+import json
+import os
+from pathlib import Path
+from typing import Annotated
+
+import httpx
+import typer
+import yaml
+
+app = typer.Typer(help="TestOS command line interface")
+
+
+def _api_url() -> str:
+    return os.getenv("TESTOS_API_URL", "http://localhost:8000").rstrip("/")
+
+
+def _access_headers() -> dict[str, str]:
+    token = os.getenv("TESTOS_ACCESS_TOKEN")
+    if token:
+        return {"Authorization": f"Bearer {token}"}
+    if os.getenv("TESTOS_AUTH_MODE", "development") != "trusted_headers":
+        return {}
+    tenant_id = os.getenv("TESTOS_TENANT_ID")
+    principal_id = os.getenv("TESTOS_PRINCIPAL_ID")
+    roles = os.getenv("TESTOS_ROLES")
+    if not tenant_id or not principal_id or not roles:
+        raise typer.BadParameter(
+            "trusted header mode requires TESTOS_TENANT_ID, TESTOS_PRINCIPAL_ID and TESTOS_ROLES"
+        )
+    return {
+        "X-TestOS-Tenant-ID": tenant_id,
+        "X-TestOS-Principal-ID": principal_id,
+        "X-TestOS-Principal-Kind": os.getenv("TESTOS_PRINCIPAL_KIND", "HUMAN"),
+        "X-TestOS-Roles": roles,
+    }
+
+
+@app.command()
+def run(
+    scenario_file: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
+    api: str = typer.Option(_api_url, "--api", help="TestOS API URL"),
+    target_url: str | None = typer.Option(None, "--target-url", help="Override target URL"),
+    idempotency_key: str | None = typer.Option(None, "--idempotency-key"),
+) -> None:
+    data = yaml.safe_load(scenario_file.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise typer.BadParameter("scenario file must contain a YAML object")
+    if target_url:
+        data["target_url"] = target_url
+
+    headers = _access_headers()
+    if idempotency_key:
+        headers["Idempotency-Key"] = idempotency_key
+    with httpx.Client(timeout=30) as client:
+        response = client.post(f"{api}/runs", json=data, headers=headers)
+        response.raise_for_status()
+        typer.echo(json.dumps(response.json(), indent=2, ensure_ascii=False))
+
+
+@app.command()
+def status(
+    run_id: str = typer.Argument(...),
+    api: str = typer.Option(_api_url, "--api", help="TestOS API URL"),
+) -> None:
+    with httpx.Client(timeout=30) as client:
+        response = client.get(f"{api}/runs/{run_id}", headers=_access_headers())
+        response.raise_for_status()
+        typer.echo(json.dumps(response.json(), indent=2, ensure_ascii=False))
+
+
+@app.command()
+def report(
+    run_id: str = typer.Argument(...),
+    api: str = typer.Option(_api_url, "--api", help="TestOS API URL"),
+) -> None:
+    with httpx.Client(timeout=30) as client:
+        response = client.get(f"{api}/runs/{run_id}/report", headers=_access_headers())
+        response.raise_for_status()
+        typer.echo(json.dumps(response.json(), indent=2, ensure_ascii=False))
+
+
+@app.command()
+def bootstrap_owner(
+    email: str = typer.Option(..., "--email", envvar="TESTOS_BOOTSTRAP_EMAIL"),
+    display_name: str = typer.Option(..., "--display-name", envvar="TESTOS_BOOTSTRAP_NAME"),
+) -> None:
+    """Create the first local owner in the default tenant (one-time setup)."""
+    from testos_storage import bootstrap_owner as create_owner
+
+    password = os.getenv("TESTOS_BOOTSTRAP_PASSWORD")
+    if not password:
+        raise typer.BadParameter("set TESTOS_BOOTSTRAP_PASSWORD before bootstrapping")
+    try:
+        user_id = create_owner(email, display_name, password)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(json.dumps({"user_id": user_id, "tenant_id": "default"}, indent=2))
+
+
+@app.command()
+def audit_verify(
+    tenant_id: str = typer.Option("default", "--tenant-id", envvar="TESTOS_TENANT_ID"),
+) -> None:
+    """Recompute the tenant audit chain; suitable for an external scheduler."""
+    from testos_storage import verify_audit_chain
+
+    result = verify_audit_chain(tenant_id)
+    typer.echo(json.dumps(result, indent=2, ensure_ascii=False))
+    if not result["valid"]:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def audit_anchor(
+    tenant_id: str = typer.Option("default", "--tenant-id", envvar="TESTOS_TENANT_ID"),
+    external_reference: str | None = typer.Option(None, "--external-reference"),
+) -> None:
+    from testos_storage import anchor_audit_head
+
+    typer.echo(json.dumps(anchor_audit_head(tenant_id, external_reference), indent=2))
+
+
+@app.command()
+def faults(
+    latency_ms: float = typer.Option(0.0, "--latency-ms"),
+    error_rate: float = typer.Option(0.0, "--error-rate", min=0.0, max=1.0),
+    error_status: int = typer.Option(500, "--error-status", min=400, max=599),
+    target: str = typer.Option("http://127.0.0.1:9001", "--target"),
+) -> None:
+    payload = {
+        "latency_ms": latency_ms,
+        "error_rate": error_rate,
+        "error_status": error_status,
+        "empty_response": False,
+    }
+    with httpx.Client(timeout=30) as client:
+        response = client.post(f"{target.rstrip('/')}/faults", json=payload)
+        response.raise_for_status()
+        typer.echo(json.dumps(response.json(), indent=2, ensure_ascii=False))
+
+
+@app.command("gui-run")
+def gui_run(
+    scenario_file: Annotated[Path, typer.Argument(exists=True, dir_okay=False)],
+    allow_local_execution: bool = typer.Option(False, "--allow-local-execution"),
+    evidence_dir: Annotated[Path, typer.Option("--evidence-dir")] = Path("artifacts"),
+    timeout_seconds: float = typer.Option(300, "--timeout-seconds", min=1),
+) -> None:
+    """Execute a trusted local GUI scenario and retain step evidence and a report."""
+    from testos_contracts import GuiScenario, Outcome
+    from testos_cli.local_gui import run_gui
+
+    if not allow_local_execution:
+        raise typer.BadParameter("GUI execution requires --allow-local-execution")
+    scenario = GuiScenario.model_validate(yaml.safe_load(scenario_file.read_text(encoding="utf-8")))
+    result = asyncio.run(
+        run_gui(
+            scenario,
+            scenario_dir=scenario_file.parent,
+            evidence_dir=evidence_dir,
+            timeout_seconds=timeout_seconds,
+        )
+    )
+    typer.echo(result.model_dump_json(indent=2))
+    if result.outcome != Outcome.PASS:
+        raise typer.Exit(code=1)
+
+
+@app.command("ci")
+def ci_regression(
+    regression_id: str = typer.Argument(...),
+    request_id: str = typer.Option(..., "--request-id"),
+    build_ref: str = typer.Option(..., "--build-ref"),
+    commit_sha: str = typer.Option("", "--commit-sha"),
+    confirm_data_effects: bool = typer.Option(False, "--confirm-data-effects"),
+    timeout: float = typer.Option(600, "--timeout", min=1, max=7200),
+    output_dir: Path = typer.Option(Path("testos-results"), "--output-dir"),
+) -> None:
+    """Submit an approved regression, await evidence, export JSON/JUnit and enforce its gate.
+
+    Exit codes: 0=PASS, 1=BLOCK, 2=INCONCLUSIVE / timeout / request failure.
+    """
+    import time
+    import xml.etree.ElementTree as ET
+    from testos_cli.integrations import IntegrationClient
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        client = IntegrationClient()
+        submitted = client.submit(
+            regression_id, request_id, build_ref, commit_sha, confirm_data_effects
+        )
+        run_id = submitted["run"]["id"]
+        (output_dir / "submission.json").write_text(
+            json.dumps(submitted, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        deadline = time.monotonic() + timeout
+        while True:
+            result = client.result(regression_id, run_id)
+            state = result["report"]["run"]["execution_status"]
+            if state not in {"PENDING", "RUNNING"}:
+                break
+            if time.monotonic() >= deadline:
+                result["comparison"].update(
+                    gate="INCONCLUSIVE", warnings=["client_wait_timeout_run_not_cancelled"]
+                )
+                break
+            time.sleep(min(2, max(0.01, deadline - time.monotonic())))
+        (output_dir / "result.json").write_text(
+            json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        gate = result["comparison"]["gate"]
+        suite = ET.Element(
+            "testsuite",
+            name="TestOS regression",
+            tests="1",
+            failures="1" if gate == "BLOCK" else "0",
+            errors="1" if gate == "INCONCLUSIVE" else "0",
+        )
+        case = ET.SubElement(suite, "testcase", name=regression_id, classname="testos.regression")
+        if gate != "PASS":
+            ET.SubElement(
+                case, "failure" if gate == "BLOCK" else "error", message=gate
+            ).text = json.dumps(result["comparison"], ensure_ascii=False)
+        ET.SubElement(
+            case, "system-out"
+        ).text = f"run_id={run_id}; build_ref={build_ref}; gate={gate}"
+        ET.ElementTree(suite).write(
+            output_dir / "junit.xml", encoding="utf-8", xml_declaration=True
+        )
+        typer.echo(json.dumps({"run_id": run_id, "gate": gate, "output_dir": str(output_dir)}))
+    except (ValueError, RuntimeError, httpx.HTTPError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(2) from exc
+    raise typer.Exit({"PASS": 0, "BLOCK": 1}.get(gate, 2))
+
+
+@app.command("mcp")
+def mcp_stdio() -> None:
+    """Expose scoped regression tools to external Agents over MCP stdio."""
+    try:
+        from testos_cli.mcp_server import run as serve
+
+        serve()
+    except ImportError as exc:
+        raise typer.BadParameter("Install the testos-cli[mcp] optional dependency") from exc
+
+
+if __name__ == "__main__":
+    app()

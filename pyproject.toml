@@ -1,0 +1,77 @@
+[project]
+name = "testos"
+version = "0.1.0"
+description = "AI-native test operating system prototype"
+requires-python = ">=3.12"
+dependencies = [
+    "testos-api",
+    "testos-worker",
+    "testos-cli",
+    "testos-k6",
+    "testos-reference-target",
+    "alembic>=1.13",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.24",
+    "httpx>=0.27",
+    "ruff>=0.8",
+    "mypy>=1.13",
+]
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["apps/*", "packages/*", "drivers/*", "testing/*"]
+exclude = ["apps/web"]
+
+[tool.uv.sources]
+testos-ai = { workspace = true }
+testos-contracts = { workspace = true }
+testos-kernel = { workspace = true }
+testos-driver-sdk = { workspace = true }
+testos-evidence = { workspace = true }
+testos-policy = { workspace = true }
+testos-storage = { workspace = true }
+testos-observability = { workspace = true }
+testos-api = { workspace = true }
+testos-worker = { workspace = true }
+testos-cli = { workspace = true }
+testos-k6 = { workspace = true }
+testos-gui = { workspace = true }
+testos-reference-target = { workspace = true }
+
+[tool.pytest.ini_options]
+testpaths = ["tests", "packages", "drivers", "testing"]
+pythonpath = [
+    "packages/contracts/src",
+    "packages/ai/src",
+    "packages/kernel/src",
+    "packages/driver_sdk/src",
+    "packages/evidence/src",
+    "packages/policy/src",
+    "packages/storage/src",
+    "packages/observability/src",
+    "drivers/k6/src",
+    "drivers/gui/src",
+    "apps/cli/src",
+    "apps/api/src",
+    "apps/worker/src",
+    "testing/reference_target/src",
+]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+ignore_missing_imports = true

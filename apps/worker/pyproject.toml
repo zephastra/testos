@@ -1,0 +1,34 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "testos-worker"
+version = "0.1.0"
+description = "TestOS durable workflow worker"
+requires-python = ">=3.12"
+dependencies = [
+    "testos-ai",
+    "testos-contracts",
+    "testos-kernel",
+    "testos-driver-sdk",
+    "testos-evidence",
+    "testos-policy",
+    "testos-storage",
+    "testos-observability",
+    "dbos>=2.0",
+    "httpx>=0.29.0",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/testos_worker"]
+
+[[tool.uv.index]]
+url = "https://mirrors.aliyun.com/pypi/simple"
+
+[project.scripts]
+testos-worker = "testos_worker.main:main"
+
+[project.entry-points."testos.evaluators"]
+performance = "testos_worker.evaluation:performance_evaluator"
+browser = "testos_worker.evaluation:browser_evaluator"

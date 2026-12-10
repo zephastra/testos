@@ -1,0 +1,10 @@
+id: local-notepad-window
+target:
+  type: windows
+  windowTitle: ".*Notepad.*|.*记事本.*"
+steps:
+  - type: assert
+    assertion:
+      kind: window_exists
+  - type: screenshot
+    name: notepad-window

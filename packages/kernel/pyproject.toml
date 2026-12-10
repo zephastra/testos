@@ -1,0 +1,13 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "testos-kernel"
+version = "0.1.0"
+description = "Pure TestOS lifecycle, validity and verdict kernel"
+requires-python = ">=3.12"
+dependencies = ["testos-contracts"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/testos_kernel"]

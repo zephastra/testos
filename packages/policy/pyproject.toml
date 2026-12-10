@@ -1,0 +1,13 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "testos-policy"
+version = "0.1.0"
+description = "TestOS authorization, egress and quota policies"
+requires-python = ">=3.12"
+dependencies = ["testos-contracts"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/testos_policy"]

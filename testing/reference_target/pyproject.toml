@@ -1,0 +1,16 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "testos-reference-target"
+version = "0.1.0"
+description = "Reference target with injectable faults for TestOS"
+requires-python = ">=3.12"
+dependencies = ["fastapi>=0.115", "uvicorn>=0.30"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/testos_reference_target"]
+
+[project.scripts]
+testos-reference-target = "testos_reference_target:run"

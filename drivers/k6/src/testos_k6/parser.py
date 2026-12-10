@@ -1,0 +1,175 @@
+import json
+import statistics
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from testos_contracts import PerformanceScenario, RunObservations
+
+
+@dataclass(frozen=True)
+class K6RunResult:
+    summary_path: Path
+    points_path: Path
+    stdout_path: Path
+    stderr_path: Path
+    returncode: int
+    generator_cpu_max: float | None
+    generator_cpu_sustained_max_seconds: float | None
+    timed_out: bool
+    cancelled: bool
+
+
+def _metric_values(metrics: dict[str, Any], name: str) -> dict[str, Any]:
+    metric = metrics.get(name, {})
+    if "values" in metric:
+        return metric["values"]
+    return metric
+
+
+def _percentile(values: list[float], percentile: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    position = (len(ordered) - 1) * percentile / 100
+    lower = int(position)
+    upper = min(lower + 1, len(ordered) - 1)
+    weight = position - lower
+    return ordered[lower] * (1 - weight) + ordered[upper] * weight
+
+
+def _timestamp(value: str) -> float:
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+
+
+def parse_points(
+    points_path: Path,
+    *,
+    run_id: str,
+    scenario: PerformanceScenario,
+    generator_cpu_max: float | None = None,
+    generator_cpu_sustained_max_seconds: float | None = None,
+    dropped_iterations: int = 0,
+) -> RunObservations:
+    points: list[tuple[str, float, float]] = []
+    for line in points_path.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        payload = json.loads(line)
+        if payload.get("type") != "Point":
+            continue
+        data = payload.get("data", {})
+        points.append(
+            (
+                payload["metric"],
+                _timestamp(data["time"]),
+                float(data["value"]),
+            )
+        )
+
+    if not points:
+        raise ValueError("k6 output contains no metric points")
+
+    start_time = min(timestamp for _, timestamp, _ in points)
+    steady_seconds = scenario.steady_state_seconds
+    window_start = start_time + scenario.measurement.start_after_seconds
+    window_end = window_start + steady_seconds
+    window = [
+        (metric, value)
+        for metric, timestamp, value in points
+        if window_start <= timestamp < window_end
+    ]
+
+    durations = [value for metric, value in window if metric == "http_req_duration"]
+    failures = [value for metric, value in window if metric == "http_req_failed"]
+    request_count = len(durations)
+    error_count = sum(1 for value in failures if value > 0)
+
+    metrics: dict[str, float] = {}
+    if durations:
+        metrics.update(
+            {
+                "http_req_duration.avg": statistics.mean(durations),
+                "http_req_duration.med": _percentile(durations, 50),
+                "http_req_duration.p95": _percentile(durations, 95),
+                "http_req_duration.p99": _percentile(durations, 99),
+            }
+        )
+    metrics["http_req_failed.rate"] = error_count / request_count if request_count else 0.0
+
+    return RunObservations(
+        run_id=run_id,
+        metrics=metrics,
+        request_count=request_count,
+        error_count=error_count,
+        dropped_iterations=dropped_iterations,
+        achieved_rps=request_count / steady_seconds if steady_seconds > 0 else None,
+        expected_rps=scenario.expected_rps,
+        generator_cpu_max=generator_cpu_max,
+        generator_cpu_sustained_max_seconds=generator_cpu_sustained_max_seconds,
+        steady_state_seconds=steady_seconds,
+    )
+
+
+def parse_summary(
+    summary_path: Path,
+    *,
+    run_id: str,
+    scenario: PerformanceScenario,
+    generator_cpu_max: float | None = None,
+    generator_cpu_sustained_max_seconds: float | None = None,
+    points_path: Path | None = None,
+) -> RunObservations:
+    payload = json.loads(summary_path.read_text(encoding="utf-8"))
+    metrics = payload.get("metrics", {})
+    dropped = _metric_values(metrics, "dropped_iterations")
+
+    if points_path is not None and points_path.exists():
+        return parse_points(
+            points_path,
+            run_id=run_id,
+            scenario=scenario,
+            generator_cpu_max=generator_cpu_max,
+            generator_cpu_sustained_max_seconds=generator_cpu_sustained_max_seconds,
+            dropped_iterations=int(dropped.get("count", 0)),
+        )
+
+    duration = _metric_values(metrics, "http_req_duration")
+    failed = _metric_values(metrics, "http_req_failed")
+    requests = _metric_values(metrics, "http_reqs")
+    iterations = _metric_values(metrics, "iterations")
+    dropped = _metric_values(metrics, "dropped_iterations")
+
+    flat_metrics: dict[str, float] = {}
+    for key, value in duration.items():
+        if isinstance(value, (int, float)):
+            normalized = key.replace("p(", "p").replace(")", "")
+            flat_metrics[f"http_req_duration.{normalized}"] = float(value)
+    for key, value in failed.items():
+        if isinstance(value, (int, float)):
+            flat_metrics[f"http_req_failed.{key}"] = float(value)
+    for key, value in requests.items():
+        if isinstance(value, (int, float)):
+            flat_metrics[f"http_reqs.{key}"] = float(value)
+    for key, value in iterations.items():
+        if isinstance(value, (int, float)):
+            flat_metrics[f"iterations.{key}"] = float(value)
+
+    request_count = int(requests.get("count", iterations.get("count", 0)))
+    error_rate = float(failed.get("rate", 0.0))
+    error_count = int(failed.get("fails", round(error_rate * request_count)))
+    achieved_rps = requests.get("rate", iterations.get("rate"))
+
+    return RunObservations(
+        run_id=run_id,
+        metrics=flat_metrics,
+        request_count=request_count,
+        error_count=error_count,
+        dropped_iterations=int(dropped.get("count", 0)),
+        achieved_rps=float(achieved_rps) if achieved_rps is not None else None,
+        expected_rps=scenario.expected_rps,
+        generator_cpu_max=generator_cpu_max,
+        generator_cpu_sustained_max_seconds=generator_cpu_sustained_max_seconds,
+        steady_state_seconds=scenario.steady_state_seconds,
+    )

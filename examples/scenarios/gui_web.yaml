@@ -1,0 +1,14 @@
+id: local-web-title
+target:
+  type: web
+  headless: true
+steps:
+  - type: open
+    url: http://127.0.0.1:9001/health
+  - type: assert
+    assertion:
+      kind: text_contains
+      locator: {strategy: css, value: body}
+      text: ok
+  - type: screenshot
+    name: health-page

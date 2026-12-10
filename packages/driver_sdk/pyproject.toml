@@ -1,0 +1,13 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "testos-driver-sdk"
+version = "0.1.0"
+description = "TestOS target driver protocol and registry"
+requires-python = ">=3.12"
+dependencies = ["testos-contracts"]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/testos_driver_sdk"]
