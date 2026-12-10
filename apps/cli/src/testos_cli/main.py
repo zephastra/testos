@@ -149,6 +149,7 @@ def gui_run(
 ) -> None:
     """Execute a trusted local GUI scenario and retain step evidence and a report."""
     from testos_contracts import GuiScenario, Outcome
+
     from testos_cli.local_gui import run_gui
 
     if not allow_local_execution:
@@ -183,6 +184,7 @@ def ci_regression(
     """
     import time
     import xml.etree.ElementTree as ET
+
     from testos_cli.integrations import IntegrationClient
 
     output_dir.mkdir(parents=True, exist_ok=True)

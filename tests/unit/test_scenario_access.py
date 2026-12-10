@@ -1,7 +1,8 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 from fastapi import HTTPException
+from testos_api import routes
 from testos_contracts import (
     AccessContext,
     ObjectGrant,
@@ -12,8 +13,6 @@ from testos_contracts import (
     ScenarioRecord,
 )
 
-from testos_api import routes
-
 
 def _record(scenario_id: str) -> ScenarioRecord:
     return ScenarioRecord(
@@ -21,7 +20,7 @@ def _record(scenario_id: str) -> ScenarioRecord:
         tenant_id="tenant-a",
         owner_principal_id="owner-1",
         spec_hash="a" * 64,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
 
 

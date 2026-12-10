@@ -2,6 +2,7 @@
 import { translate as tr, useLocale } from "@/lib/i18n";
 import Link from "next/link";
 import { Suspense, useEffect, useRef, useState } from "react";
+import type { CSSProperties, PointerEvent } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Activity, ArrowRight, CheckCircle2, ChevronDown, Download, FileText, Focus, Image as ImageIcon, Layers, Maximize2, PanelLeft, PanelRight, Play, RefreshCw, Search, ShieldCheck, Sparkles, Terminal, TriangleAlert, X } from "lucide-react";
 import { useAuth, hasRole } from "@/components/providers";
@@ -21,6 +22,81 @@ type Step = {
     message?: string;
     details?: Record<string, unknown>;
 };
+type Diagnosis = {
+    model: string;
+    evidence: Record<string, { name?: string; value?: number; step?: number; index?: number }>;
+    diagnosis: {
+        findings: { observation: string; hypothesis: string; evidence_ids: string[] }[];
+        gaps: string[];
+        next_checks: string[];
+    };
+};
+
+type LocatorPreview = {
+    digest: string;
+    before: Record<string, unknown>;
+    after: Record<string, unknown>;
+    step: number;
+    source_version: string;
+};
+
+const defaultSizes = { tree: 210, assistant: 340, console: 180 };
+const paneLimits = { tree: [160, 340], assistant: [280, 860], console: [120, 420] } as const;
+type Pane = keyof typeof defaultSizes;
+
+function boundPane(pane: Pane, value: number) {
+    const [min, max] = paneLimits[pane];
+    return Math.round(Math.max(min, Math.min(max, value)));
+}
+
+function PaneDivider({ pane, value, onResize }: {
+    pane: Pane;
+    value: number;
+    onResize: (value: number) => void;
+}) {
+    const drag = useRef<{ coordinate: number; size: number; pointerId: number } | null>(null);
+    const horizontal = pane === "console";
+    const direction = pane === "tree" ? 1 : -1;
+    const label = tr(pane === "tree" ? "调整目录宽度" : horizontal ? "调整事件面板高度" : "调整助手宽度");
+    function coordinate(event: PointerEvent<HTMLDivElement>) {
+        return horizontal ? event.clientY : event.clientX;
+    }
+    function start(event: PointerEvent<HTMLDivElement>) {
+        if (event.button !== 0) return;
+        event.preventDefault();
+        event.currentTarget.focus();
+        const panel = event.currentTarget.parentElement?.querySelector(`.ws-${pane}`);
+        const bounds = panel?.getBoundingClientRect();
+        const size = bounds ? horizontal ? bounds.height : bounds.width : value;
+        drag.current = { coordinate: coordinate(event), size, pointerId: event.pointerId };
+        event.currentTarget.setPointerCapture(event.pointerId);
+    }
+    return <div className={`ws-divider ws-divider-${pane}`} role="separator" tabIndex={0}
+        aria-label={label} aria-orientation={horizontal ? "horizontal" : "vertical"}
+        aria-valuemin={paneLimits[pane][0]} aria-valuemax={paneLimits[pane][1]} aria-valuenow={value}
+        title={label} onPointerDown={start}
+        onPointerMove={event => {
+            const origin = drag.current;
+            if (origin?.pointerId === event.pointerId) {
+                onResize(origin.size + (coordinate(event) - origin.coordinate) * direction);
+            }
+        }}
+        onLostPointerCapture={() => { drag.current = null; }}
+        onDoubleClick={() => onResize(defaultSizes[pane])}
+        onKeyDown={event => {
+            const [decrease, increase] = horizontal ? ["ArrowDown", "ArrowUp"]
+                : pane === "tree" ? ["ArrowLeft", "ArrowRight"] : ["ArrowRight", "ArrowLeft"];
+            if (![decrease, increase, "Home", "End"].includes(event.key)) return;
+            event.preventDefault();
+            if (event.key === "Home" || event.key === "End") {
+                onResize(paneLimits[pane][event.key === "Home" ? 0 : 1]);
+            } else {
+                onResize(value + (event.key === increase ? 24 : -24));
+            }
+        }}
+    />;
+}
+
 const tabs = [{ id: "plan", get label() {
             return tr("测试计划");
         }, Icon: FileText }, { id: "evidence", get label() {
@@ -29,7 +105,7 @@ const tabs = [{ id: "plan", get label() {
             return tr("运行报告");
         }, Icon: Activity }];
 function Workspace() {
-    useLocale();
+    const { locale } = useLocale();
     const params = useSearchParams();
     const router = useRouter();
     const { session } = useAuth();
@@ -47,6 +123,35 @@ function Workspace() {
     const [assistant, setAssistant] = useState(false);
     const [consoleOpen, setConsoleOpen] = useState(false);
     const [focus, setFocus] = useState(false);
+    const [sizes, setSizes] = useState(defaultSizes);
+    const [sizesLoaded, setSizesLoaded] = useState<string | null>(null);
+    const sizesStorage = session ? `testos.pane-sizes:${session.tenant_id}:${session.principal_id}` : null;
+    useEffect(() => {
+        if (!sizesStorage) return;
+        try {
+            const saved = JSON.parse(localStorage.getItem(sizesStorage) ?? "{}");
+            setSizes({
+                tree: Number.isFinite(saved?.tree) ? boundPane("tree", saved.tree) : defaultSizes.tree,
+                assistant: Number.isFinite(saved?.assistant) ? boundPane("assistant", saved.assistant) : defaultSizes.assistant,
+                console: Number.isFinite(saved?.console) ? boundPane("console", saved.console) : defaultSizes.console,
+            });
+        } catch {
+            setSizes(defaultSizes);
+        }
+        setSizesLoaded(sizesStorage);
+    }, [sizesStorage]);
+    useEffect(() => {
+        if (!sizesStorage || sizesLoaded !== sizesStorage) return;
+        try { localStorage.setItem(sizesStorage, JSON.stringify(sizes)); } catch { }
+    }, [sizesStorage, sizesLoaded, sizes]);
+    const paneStyle = {
+        "--ws-tree-width": `${sizes.tree}px`,
+        "--ws-assistant-width": `${sizes.assistant}px`,
+        "--ws-console-height": `${sizes.console}px`,
+    } as CSSProperties;
+    function resizePane(pane: Pane, size: number) {
+        setSizes(previous => ({ ...previous, [pane]: boundPane(pane, size) }));
+    }
     const [tab, setTab] = useState("plan");
     const [panelTab, setPanelTab] = useState("events");
     const [selectedStep, setSelectedStep] = useState<number | null>(null);
@@ -62,14 +167,21 @@ function Workspace() {
     const [message, setMessage] = useState("");
     const [followup, setFollowup] = useState("");
     const [draft, setDraft] = useState("");
+    const [diagnosis, setDiagnosis] = useState<{ runId: string; result?: Diagnosis; error?: string } | null>(null);
+    const [diagnosing, setDiagnosing] = useState(false);
+    const [locator, setLocator] = useState("");
+    const [locatorPreview, setLocatorPreview] = useState<{ runId: string; testId: string; diff: LocatorPreview } | null>(null);
+    const [repairing, setRepairing] = useState(false);
     const key = useRef<string | null>(null);
-    const ready = useRef(false);
+    const [panelsLoaded, setPanelsLoaded] = useState<string | null>(null);
+    const panelsStorage = session ? `testos.panels:${session.tenant_id}:${session.principal_id}` : null;
     const plan = task.data?.data.plan;
     const run = report.data?.run;
     const artifacts = (report.data?.artifacts ?? []) as unknown as Artifact[];
     const shots = artifacts.map((a, i) => ({ ...a, index: i })).filter(a => a.kind === "screenshot");
     const steps = (report.data?.details?.steps ?? []) as Step[];
-    const failed = run?.outcome === "FAIL" || ["ERROR", "UNKNOWN"].includes(run?.execution_status ?? "");
+    const failed = run?.outcome === "FAIL" || ["ERROR", "UNKNOWN"].includes(run?.execution_status ?? "") ||
+        (run?.execution_status === "COMPLETED" && run.outcome === "NOT_ASSESSED");
     const firstFailure = steps.find(s => !s.passed)?.index ?? report.data?.checks?.find(c => !c.passed)?.index ?? null;
     const selectedCheck = report.data?.checks?.find(c => c.index === (selectedStep ?? firstFailure));
     const selectedRecord = steps.find(s => s.index === (selectedStep ?? firstFailure));
@@ -83,24 +195,21 @@ function Workspace() {
     const preferred = String(details.screenshot_path ?? "").split(/[\\/]/).at(-1);
     const shot = shots.find(a => a.index === imageIndex) ?? shots.find(a => preferred && a.path.split(/[\\/]/).at(-1) === preferred) ?? shots.at(-1);
     const title = plan?.title ?? run?.scenario_id ?? task.data?.data.request.goal ?? tr("测试工作区");
-    useEffect(() => { if (!session)
-        return; const storage = `testos.panels:${session.tenant_id}:${session.principal_id}`; try {
-        const saved = localStorage.getItem(storage);
-        if (saved) {
-            const value = JSON.parse(saved);
-            setTree(!!value.tree);
-            setAssistant(!!value.assistant);
-            setConsoleOpen(!!value.console);
-        }
-        else {
-            setTree(innerWidth >= 1500);
-            setAssistant(innerWidth >= 1280);
-            setConsoleOpen(innerHeight >= 900);
-        }
-    }
-    catch { } ready.current = true; }, [session]);
-    useEffect(() => { if (ready.current && session)
-        localStorage.setItem(`testos.panels:${session.tenant_id}:${session.principal_id}`, JSON.stringify({ tree, assistant, console: consoleOpen })); }, [tree, assistant, consoleOpen, session]);
+    useEffect(() => {
+        if (!panelsStorage) return;
+        let saved = null;
+        try { saved = JSON.parse(localStorage.getItem(panelsStorage) ?? "null"); } catch { }
+        setTree(saved?.tree ?? innerWidth >= 1500);
+        setAssistant(saved?.assistant ?? innerWidth >= 1280);
+        setConsoleOpen(saved?.console ?? innerHeight >= 900);
+        setPanelsLoaded(panelsStorage);
+    }, [panelsStorage]);
+    useEffect(() => {
+        if (!panelsStorage || panelsLoaded !== panelsStorage) return;
+        try {
+            localStorage.setItem(panelsStorage, JSON.stringify({ tree, assistant, console: consoleOpen }));
+        } catch { }
+    }, [tree, assistant, consoleOpen, panelsStorage, panelsLoaded]);
     useEffect(() => { setRunChoice(null); setSelectedStep(null); setImageIndex(null); setAccept(false); setDataAccept(false); key.current = null; setTab(suppliedRun ? "evidence" : "plan"); }, [taskId, suppliedRun]);
     useEffect(() => { if (firstFailure !== null) {
         setSelectedStep(firstFailure);
@@ -169,13 +278,74 @@ function Workspace() {
     function inspect(index: number) { setSelectedStep(index); setImageIndex(null); setTab("evidence"); setConsoleOpen(true); setPanelTab("logs"); setTimeout(() => document.getElementById(`workspace-step-${index}`)?.scrollIntoView({ block: "nearest", behavior: "smooth" }), 100); }
     function defect() { const content = tr("# 缺陷草稿：{0}\n\n状态：待人工复核，尚未发送到外部系统\n\n## 运行证据\n运行：{1}\n场景：{2}\n执行状态：{3}\n有效性：{4}\n结果：{5}\n\n## 观察到的问题\n{6}\n\n## 失败检查\n{7}\n\n## 固定步骤\n{8}\n\n## 截图证据与哈希\n{9}\n\n## 待确认\n业务缺陷、页面变化、环境或数据问题仍需复核；此草稿不代表已确认根因。", [title, runId, run?.scenario_id, run?.execution_status, run?.validity, run?.outcome, run?.reasons.join("\n") ?? "", JSON.stringify(report.data?.checks?.filter(c => !c.passed), null, 2), JSON.stringify(scenario.data?.spec?.steps ?? plan?.cases, null, 2), shots.map(a => `${a.path} · SHA256 ${a.sha256}`).join("\n")]); setDraft(content); download(`defect-${runId}.md`, content); }
     function repair() { setDraft(tr("排查建议草稿（基于规则与执行证据，非模型归因）\n\n观察：{0}\n定位：步骤 {1}\n证据：{2}\n\n建议：核对目标版本、元素定位、加载状态及测试数据；确认业务预期是否仍符合来源需求。\n修复边界：只提出定位或等待策略修改，不自动修改断言或验收标准；修改后作为新版本确认与执行。", [run?.reasons.join("；") ?? tr("尚无判定"), firstFailure ?? tr("未知"), JSON.stringify(details, null, 2)])); }
+    async function diagnose() {
+        if (!runId || diagnosing)
+            return;
+        setDiagnosing(true);
+        setDiagnosis(null);
+        try {
+            const result = await request<Diagnosis>(`/ai/runs/${encodeURIComponent(runId)}/diagnose`, token, {
+                method: "POST",
+                body: JSON.stringify({ language: locale === "en-US" ? "en" : "zh" }),
+            });
+            setDiagnosis({ runId, result });
+        }
+        catch (error) {
+            setDiagnosis({ runId, error: error instanceof Error ? error.message : String(error) });
+        }
+        finally {
+            setDiagnosing(false);
+        }
+    }
+    const currentDiagnosis = diagnosis?.runId === runId ? diagnosis : null;
+    const failedWait = run?.execution_status === "ERROR"
+        ? steps.find(step => !step.passed && step.action === "wait_for")
+        : undefined;
+    const repairPreview = locatorPreview?.runId === runId && locatorPreview?.testId === locator
+        ? locatorPreview.diff : null;
+    async function reviseLocator(approve: boolean) {
+        if (!runId || !failedWait || repairing || (approve && !repairPreview))
+            return;
+        setRepairing(true);
+        setMessage("");
+        try {
+            const path = "/ai/runs/" + encodeURIComponent(runId) + "/locator-repair/";
+            const input = { step: failedWait.index, test_id: locator };
+            if (approve && repairPreview) {
+                const candidate = await request<Run>(path + "approve", token, {
+                    method: "POST",
+                    body: JSON.stringify({ ...input, digest: repairPreview.digest }),
+                });
+                setLocatorPreview(null);
+                setLocator("");
+                router.push("/workspace?run=" + encodeURIComponent(candidate.id));
+                setMessage(tr("已提交新版本验证，请查看候选运行结果。"));
+            }
+            else {
+                const diff = await request<LocatorPreview>(path + "preview", token, {
+                    method: "POST",
+                    body: JSON.stringify(input),
+                });
+                setLocatorPreview({ runId, testId: locator, diff });
+            }
+        }
+        catch (error) {
+            setMessage(error instanceof Error ? error.message : String(error));
+        }
+        finally {
+            setRepairing(false);
+        }
+    }
     function continueTask() { sessionStorage.setItem(`testos.intent:${session?.tenant_id}:${session?.principal_id}`, JSON.stringify({ goal: followup || tr("分析运行 {0} 的失败原因", [runId]), requirements: tr("原始目标：{0}\n原始需求：{1}\n已有运行记录：{2}。请先核对原始验收标准，不得为了通过降低断言。", [task.data?.data.request.goal ?? title, task.data?.data.request.requirements ?? tr("请补充验收依据"), runId ?? tr("无")]) })); router.push("/ai-tests"); }
     const regressionLink = run?.execution_status === "COMPLETED" && run.outcome === "FAIL" && run.validity === "VALID" && canExecute
         ? `/regressions?source_run=${encodeURIComponent(run.id)}&step=${selectedCheck?.passed === false ? selectedCheck.index : report.data?.checks.find(check => !check.passed)?.index ?? ""}#save-regression`
         : null;
     const actualStatus = run ? `${run.execution_status} · ${run.outcome}` : task.data?.status ?? tr("等待任务");
-    return <div className="os-workspace" data-tree={!focus && tree} data-assistant={!focus && assistant} data-console={!focus && consoleOpen}>
- <div className="ws-toolbar"><div><span className="os-eyebrow">{taskId ? "AI TEST WORKSPACE" : "RUN WORKSPACE"}</span><h1>{title}</h1><p>{task.data?.data.plan_hash ? tr("固定计划 {0}", [task.data.data.plan_hash.slice(0, 10)]) : run?.config_hash ? tr("配置 {0}", [run.config_hash.slice(0, 10)]) : tr("尚未确认执行")} · <span className={`os-pill ${failed ? "danger" : run?.outcome === "PASS" ? "success" : ""}`}>{actualStatus}</span></p></div><div className="ws-tools"><button title={tr("任务目录")} aria-label={tr("切换任务目录")} aria-pressed={tree && !focus} onClick={() => { setFocus(false); setTree(v => !v); }}><PanelLeft size={17}/></button><button title={tr("上下文助手")} aria-label={tr("切换上下文助手")} aria-pressed={assistant && !focus} onClick={() => { setFocus(false); setAssistant(v => !v); }}><PanelRight size={17}/></button><button title={tr("运行事件")} aria-label={tr("切换运行事件")} aria-pressed={consoleOpen && !focus} onClick={() => { setFocus(false); setConsoleOpen(v => !v); }}><Terminal size={17}/></button><button title={tr("专注模式 Shift F")} aria-label={tr("切换专注模式")} aria-pressed={focus} onClick={() => setFocus(v => !v)}><Focus size={17}/></button>{canExecute ? <button className="button button-primary" disabled={busy || (taskId ? task.data?.status !== "READY" || !accept || !dataAccept : !scenario.data?.spec)} onClick={() => void execute()}><Play size={14}/>{runId ? tr("再次回放") : tr("确认并执行")}</button> : null}</div></div>
+    return <div className="os-workspace" style={paneStyle} data-tree={!focus && tree} data-assistant={!focus && assistant} data-console={!focus && consoleOpen}>
+        {(!focus && tree) ? <PaneDivider pane="tree" value={sizes.tree} onResize={value => resizePane("tree", value)} /> : null}
+        {(!focus && assistant) ? <PaneDivider pane="assistant" value={sizes.assistant} onResize={value => resizePane("assistant", value)} /> : null}
+        {(!focus && consoleOpen) ? <PaneDivider pane="console" value={sizes.console} onResize={value => resizePane("console", value)} /> : null}
+ <div className="ws-toolbar"><div><span className="os-eyebrow">{taskId ? "AI TEST WORKSPACE" : "RUN WORKSPACE"}</span><h1>{title}</h1><p>{task.data?.data.plan_hash ? tr("固定计划 {0}", [task.data.data.plan_hash.slice(0, 10)]) : run?.config_hash ? tr("配置 {0}", [run.config_hash.slice(0, 10)]) : tr("尚未确认执行")} · <span className={`os-pill ${failed ? "danger" : run?.outcome === "PASS" ? "success" : ""}`}>{actualStatus}</span></p></div><div className="ws-tools"><button title={tr("任务目录")} aria-label={tr("切换任务目录")} aria-pressed={tree && !focus} onClick={() => { setFocus(false); setTree(v => !v); }}><PanelLeft size={17}/></button><button title={tr("上下文助手")} aria-label={tr("切换上下文助手")} aria-pressed={assistant && !focus} onClick={() => { setFocus(false); setAssistant(v => !v); }}><PanelRight size={17}/></button>{failed && (!assistant || focus) ? <button type="button" className="button button-secondary" onClick={() => { setFocus(false); setAssistant(true); }}><Sparkles size={16}/>{tr("AI 诊断")}</button> : null}<button title={tr("运行事件")} aria-label={tr("切换运行事件")} aria-pressed={consoleOpen && !focus} onClick={() => { setFocus(false); setConsoleOpen(v => !v); }}><Terminal size={17}/></button><button title={tr("专注模式 Shift F")} aria-label={tr("切换专注模式")} aria-pressed={focus} onClick={() => setFocus(v => !v)}><Focus size={17}/></button>{canExecute ? <button className="button button-primary" disabled={busy || (taskId ? task.data?.status !== "READY" || !accept || !dataAccept : !scenario.data?.spec)} onClick={() => void execute()}><Play size={14}/>{runId ? tr("再次回放") : tr("确认并执行")}</button> : null}</div></div>
  {message ? <div className="ws-message" role="status">{message}<button aria-label={tr("关闭消息")} onClick={() => setMessage("")}><X size={14}/></button></div> : null}
  <aside className="ws-tree"><div className="ws-panel-heading"><Layers size={16}/>{tr("工作空间")}<button aria-label={tr("收起任务目录")} onClick={() => setTree(false)}><X size={14}/></button></div><Link className="ws-tree-new" href="/ai-tests">{tr("＋ 新建 AI 任务")}</Link><p className="os-eyebrow">{tr("测试任务")}</p>{allTasks.data.slice(0, 15).map(t => <Link className={t.id === taskId ? "selected" : ""} key={t.id} href={`/workspace?task=${t.id}`}><FileText size={14}/><span>{t.data.plan?.title ?? t.data.request.goal}</span></Link>)}<p className="os-eyebrow">{tr("测试资产")}</p><Link href="/test-design">{tr("需求、用例与数据")}</Link><Link href="/runs">{tr("证据与运行记录")}</Link><Link href="/drivers">{tr("测试工具")}</Link>{task.data?.data.runs.length ? <><p className="os-eyebrow">{tr("本任务的执行")}</p>{[...task.data.data.runs].reverse().map((r, i) => <button className={runId === r.id ? "selected" : ""} key={r.id} onClick={() => { setRunChoice(r.id); setImageIndex(null); setSelectedStep(null); }}>{i === 0 ? tr("最近执行") : tr("历史执行")} · {r.id.slice(0, 8)}</button>)}</> : null}</aside>
  <section className="ws-center"><div className="ws-tabs" role="tablist" aria-label={tr("工作区内容")}>{tabs.map(t => <button role="tab" aria-selected={tab === t.id} key={t.id} onClick={() => setTab(t.id)}><t.Icon size={15}/>{t.label}</button>)}<Link href="/ai-tests" title={tr("新建测试任务")}>＋</Link></div><div className="ws-content" role="tabpanel">{task.error ? <ErrorState message={task.error} retry={task.reload}/> : null}{report.error ? <ErrorState message={report.error} retry={report.reload}/> : null}
@@ -183,7 +353,47 @@ function Workspace() {
  {tab === "evidence" ? <><div className="ws-section-head"><div><h2>{tr("执行画面与检查证据")}</h2><p>{tr("运行时随步骤采集执行画面，完成后切换为证据截图；此处不会操作被测网站。")}</p></div>{focus ? <span className="os-pill">{tr("专注模式")}</span> : null}</div>{failed ? <div className="ws-failure-banner"><TriangleAlert size={18}/><div><strong>{run?.execution_status === "ERROR" ? tr("执行异常，结果无法作为通过依据") : tr("发现失败检查")}</strong><p>{run?.reasons.join("；")}</p></div><button onClick={() => firstFailure !== null && inspect(firstFailure)} disabled={firstFailure === null}>{tr("定位失败步骤")}<ArrowRight size={14}/></button>{regressionLink && <Link className="button button-secondary" href={regressionLink}>{tr("保存为缺陷回归")}</Link>}</div> : null}<div className="ws-browser-chrome"><span>● ● ●</span><span>{task.data?.data.request.target_url ?? scenario.data?.spec?.target_url ?? tr("等待执行目标")}</span><span>{liveUrl ? tr("采集更新中") : shot ? tr("证据截图") : tr("等待采集")}</span></div><div className="ws-browser-stage">{liveUrl ? <div className="ws-evidence-image"><img src={liveUrl} alt={tr("当前运行的步骤采集画面")}/></div> : imageError ? <ErrorState message={imageError}/> : imageUrl ? <div className="ws-evidence-image"><img src={imageUrl} alt={tr("实际执行截图 {0}", [shot?.path.split(/[\\/]/).at(-1)])} onLoad={e => setNatural({ width: e.currentTarget.naturalWidth, height: e.currentTarget.naturalHeight })}/>{region && imageIndex === null ? <div className="ws-error-region" aria-label={tr("失败元素位置")} style={{ left: `${region.x / natural.width * 100}%`, top: `${region.y / natural.height * 100}%`, width: `${region.width / natural.width * 100}%`, height: `${region.height / natural.height * 100}%` }}/> : null}</div> : <div className="ws-empty"><ImageIcon size={32}/><h3>{run?.execution_status === "RUNNING" ? tr("测试正在实际执行") : tr("尚未采集到截图")}</h3><p>{run?.execution_status === "RUNNING" ? tr("正在等待第一帧实际画面；可在下方查看执行状态。") : tr("这里会展示真实证据，不使用示例画面。")}</p></div>}</div>{liveUrl ? <p className="ws-muted">{tr("最近采集：")}{liveTime ? formatTime(liveTime) : tr("刚刚")}{tr("· 步骤截图，非视频流")}</p> : null}{shots.length ? <div className="ws-shot-picker">{shots.map((s, i) => <button key={s.index} className={s.index === shot?.index ? "selected" : ""} onClick={() => setImageIndex(s.index)}><ImageIcon size={14}/>{s.path.includes("failure-") ? tr("失败现场") : tr("画面 {0}", [i + 1])}<small>{s.path.split(/[\\/]/).at(-1)}</small></button>)}</div> : null}<div className="ws-section-head"><h3>{tr("实际检查")}</h3><span>{report.data?.checks?.length ?? 0}{tr("项")}</span></div>{report.data?.checks?.length ? <div className="ws-check-list">{report.data.checks.map(c => <button key={c.index} className={`${c.passed ? "passed" : "failed"} ${selectedStep === c.index ? "selected" : ""}`} onClick={() => inspect(c.index)}>{c.passed ? <CheckCircle2 size={17}/> : <TriangleAlert size={17}/>}<span>{tr("步骤")}{c.index} · {c.name}</span><strong>{c.passed ? tr("通过") : tr("失败")}</strong></button>)}</div> : <p className="ws-muted">{tr("尚无浏览器断言结果。性能测试可在运行报告中查看真实指标。")}</p>}{selectedCheck ? <details className="ws-case" open><summary>{tr("选中检查的实际与预期")}</summary><pre>{JSON.stringify(selectedCheck.details, null, 2)}</pre></details> : null}</> : null}
  {tab === "report" ? <>{report.loading ? <Loading /> : run ? <><div className="ws-section-head"><h2>{tr("运行报告")}</h2><Link href={`/runs/${run.id}`}>{tr("完整报告")}<ArrowRight size={14}/></Link></div><div className="ws-verdict">{[run.execution_status, run.validity, run.outcome, run.release_decision].map(s => <span className={`os-pill ${["FAIL", "ERROR", "INVALID", "BLOCK"].includes(s) ? "danger" : ["PASS", "VALID", "RELEASE", "COMPLETED"].includes(s) ? "success" : ""}`} key={s}>{s}</span>)}</div><dl className="ws-report-fields"><dt>{tr("运行 ID")}</dt><dd>{run.id}</dd><dt>{tr("开始 / 结束")}</dt><dd>{formatTime(run.started_at)} / {formatTime(run.finished_at)}</dd><dt>{tr("驱动与执行节点")}</dt><dd>{run.execution_binding ? `${run.execution_binding.driver_id}@${run.execution_binding.driver_version} · ${run.execution_binding.node_id}` : tr("历史记录未冻结执行绑定")}</dd><dt>{tr("判定原因")}</dt><dd>{run.reasons.join("；") || tr("尚未产生最终判定")}</dd></dl>{report.data?.observations ? <><h3>{tr("实际测量指标")}</h3><pre>{JSON.stringify(report.data.observations, null, 2)}</pre></> : null}<h3>{tr("数据生命周期")}</h3><pre>{JSON.stringify(report.data?.data_lease ?? report.data?.details?.data_lifecycle ?? tr("此运行未使用隔离数据提供者"), null, 2)}</pre><Link className="button button-secondary" href={regressionLink ?? `/regressions?source_run=${run.id}#save-regression`}>{tr("保存为固定回归 / 缺陷回归")}</Link><h3>{tr("需求追溯")}</h3>{report.data?.traceability ? <><p>{report.data.traceability.snapshot.requirements.length}{tr("项冻结需求 ·")}{report.data.traceability.snapshot.cases.length}{tr("个用例")}</p><Link href="/test-design">{tr("查看需求覆盖")}</Link></> : <p>{tr("本次未关联需求用例，不能据此宣称需求覆盖。")}</p>}<div className="ws-downloads"><button className="button button-secondary" onClick={() => download(`report-${run.id}.json`, JSON.stringify(report.data, null, 2), "application/json")}><Download size={14}/>{tr("导出报告")}</button>{scenario.data?.spec ? <button className="button button-secondary" onClick={() => download(`replay-${run.id}.json`, JSON.stringify(scenario.data?.spec, null, 2), "application/json")}>{tr("下载固定回放配置")}</button> : null}</div></> : <div className="ws-empty"><Activity size={30}/><p>{tr("确认计划并执行后，这里会展示真实运行报告。")}</p></div>}</> : null}
  </div></section>
- <aside className="ws-assistant"><div className="ws-panel-heading"><Sparkles size={17}/>{tr("上下文助手")}<button aria-label={tr("收起上下文助手")} onClick={() => setAssistant(false)}><X size={14}/></button></div><div className="ws-assistant-content"><span className="os-eyebrow">{failed ? "FAILURE TRIAGE" : "TASK CONTEXT"}</span><h2>{failed ? tr("从证据开始排查") : tr("围绕当前任务继续工作")}</h2><p>{failed ? tr("以下为执行记录与规则提示，尚未经过模型归因。") : tr("这里聚焦待确认事项和下一步操作；完整检查结果位于主工作区。")}</p>{failed ? <><div className="ws-assistant-card"><strong>{tr("已观察到")}</strong><p>{run?.reasons.join("；")}</p>{firstFailure !== null ? <button onClick={() => inspect(firstFailure)}>{tr("查看步骤")}{firstFailure}{tr("的现场")}</button> : null}</div><div className="ws-assistant-card"><strong>{tr("尚待验证")}</strong><p>{tr("可能与业务行为、定位或加载变化、环境和数据有关。当前证据不足以自动确认根因。")}</p></div><button className="button button-secondary" onClick={repair}>{tr("起草排查 / 修复建议")}</button><button className="button button-primary" onClick={defect}>{tr("生成缺陷草稿")}</button><small>{tr("草稿保存在本地，不自动改断言或向外部系统提单。")}</small></> : plan?.questions.length ? <div className="ws-assistant-card"><strong>{tr("先补齐关键事实")}</strong><p>{tr("计划有")}{plan.questions.length}{tr("个待补充问题。")}</p><button onClick={continueTask}>{tr("补充需求")}</button></div> : <div className="ws-assistant-card"><strong>{runId ? tr("继续复盘与回放") : tr("审查计划后执行")}</strong><p>{runId ? tr("查看未覆盖内容，必要时提交新的规划目标。固定回放不会再次调用模型。") : tr("核对验收来源、数据影响与执行时限；系统会保留确认记录。")}</p><button onClick={() => setTab("plan")}>{tr("查看计划与范围")}</button></div>}{draft ? <details className="ws-case" open><summary>{tr("本地草稿")}</summary><pre>{draft}</pre><button className="button button-secondary" onClick={() => download(`triage-${runId ?? "task"}.md`, draft)}>{tr("下载草稿")}</button></details> : null}</div><form className="ws-followup" onSubmit={e => { e.preventDefault(); continueTask(); }}><textarea aria-label={tr("继续描述测试目标")} value={followup} onChange={e => setFollowup(e.target.value)} placeholder={tr("继续描述目标，转到新计划审查…")} maxLength={4000}/><button aria-label={tr("创建后续测试目标")} disabled={!followup.trim()}><ArrowRight size={17}/></button></form></aside>
+ <aside className="ws-assistant"><div className="ws-panel-heading"><Sparkles size={17}/>{tr("上下文助手")}<button aria-label={tr("收起上下文助手")} onClick={() => setAssistant(false)}><X size={14}/></button></div><div className="ws-assistant-content"><span className="os-eyebrow">{failed ? "FAILURE TRIAGE" : "TASK CONTEXT"}</span><h2>{failed ? tr("从证据开始排查") : tr("围绕当前任务继续工作")}</h2><p>{failed ? tr("以下为执行记录与规则提示，尚未经过模型归因。") : tr("这里聚焦待确认事项和下一步操作；完整检查结果位于主工作区。")}</p>{failed ? <><div className="ws-assistant-card"><strong>{tr("已观察到")}</strong><p>{run?.reasons.join("；")}</p>{firstFailure !== null ? <button onClick={() => inspect(firstFailure)}>{tr("查看步骤")}{firstFailure}{tr("的现场")}</button> : null}</div><div className="ws-assistant-card"><strong>{tr("尚待验证")}</strong><p>{tr("可能与业务行为、定位或加载变化、环境和数据有关。当前证据不足以自动确认根因。")}</p></div><button className="button button-secondary" onClick={() => void diagnose()} disabled={diagnosing}>{tr(diagnosing ? "正在诊断" : "AI 诊断")}</button>
+    {currentDiagnosis?.error ? <p role="alert">{currentDiagnosis.error}</p> : null}
+    {currentDiagnosis?.result ? <div className="ws-assistant-card" aria-live="polite">
+        <strong>{tr("AI 诊断")} · {currentDiagnosis.result.model}</strong>
+        {currentDiagnosis.result.diagnosis.findings.map((finding, index) => <div key={index}>
+            <p>{finding.observation}</p>
+            <p><strong>{tr("可能原因")} </strong>{finding.hypothesis}</p>
+            {finding.evidence_ids.map(id => {
+                const item = currentDiagnosis.result!.evidence[id];
+                const step = item?.index ?? item?.step;
+                if (id.startsWith("artifact-") && step !== undefined) {
+                    const shotIndex = Number(id.slice("artifact-".length));
+                    return <button key={id} onClick={() => { setSelectedStep(step); setImageIndex(shotIndex); setTab("evidence"); }}>
+                        {tr("步骤 {0} 截图", [step])}
+                    </button>;
+                }
+                return step !== undefined
+                    ? <button key={id} onClick={() => inspect(step)}>{id}</button>
+                    : <small key={id}>{item?.name ? `${item.name} = ${item.value}` : id} </small>;
+            })}
+        </div>)}
+        {currentDiagnosis.result.diagnosis.gaps.length ? <details className="ws-diagnosis-gaps"><summary>{tr("证据缺口")} ({currentDiagnosis.result.diagnosis.gaps.length})</summary><ul>{currentDiagnosis.result.diagnosis.gaps.map((gap, i) => <li key={i}>{gap}</li>)}</ul></details> : null}
+        <strong>{tr("下一步验证")}</strong>
+        <ul>{currentDiagnosis.result.diagnosis.next_checks.map((check, i) => <li key={i}>{check}</li>)}</ul>
+    </div> : null}
+    {canExecute && failedWait ? <div className="ws-assistant-card">
+        <strong>{tr("等待步骤定位修订")}</strong>
+        <form onSubmit={event => { event.preventDefault(); void reviseLocator(false); }}>
+            <div className="form-field">
+                <label htmlFor="repair-test-id">data-testid</label>
+                <input id="repair-test-id" value={locator} onChange={event => setLocator(event.target.value)} pattern="[A-Za-z0-9_\-]{1,100}" required />
+            </div>
+            <button className="button button-secondary" disabled={repairing}>{tr("预览修订差异")}</button>
+        </form>
+        {repairPreview ? <>
+            <small>{tr("步骤")} {repairPreview.step} · {repairPreview.source_version.slice(0, 10)}</small>
+            <pre>{JSON.stringify({ before: repairPreview.before, after: repairPreview.after }, null, 2)}</pre>
+            <button className="button button-primary" disabled={repairing} onClick={() => void reviseLocator(true)}>{tr("批准并验证新版本")}</button>
+        </> : null}
+    </div> : null}
+    <button className="button button-secondary" onClick={repair}>{tr("起草排查 / 修复建议")}</button><button className="button button-primary" onClick={defect}>{tr("生成缺陷草稿")}</button><small>{tr("草稿保存在本地，不自动改断言或向外部系统提单。")}</small></> : plan?.questions.length ? <div className="ws-assistant-card"><strong>{tr("先补齐关键事实")}</strong><p>{tr("计划有")}{plan.questions.length}{tr("个待补充问题。")}</p><button onClick={continueTask}>{tr("补充需求")}</button></div> : <div className="ws-assistant-card"><strong>{runId ? tr("继续复盘与回放") : tr("审查计划后执行")}</strong><p>{runId ? tr("查看未覆盖内容，必要时提交新的规划目标。固定回放不会再次调用模型。") : tr("核对验收来源、数据影响与执行时限；系统会保留确认记录。")}</p><button onClick={() => setTab("plan")}>{tr("查看计划与范围")}</button></div>}{draft ? <details className="ws-case" open><summary>{tr("本地草稿")}</summary><pre>{draft}</pre><button className="button button-secondary" onClick={() => download(`triage-${runId ?? "task"}.md`, draft)}>{tr("下载草稿")}</button></details> : null}</div><form className="ws-followup" onSubmit={e => { e.preventDefault(); continueTask(); }}><textarea aria-label={tr("继续描述测试目标")} value={followup} onChange={e => setFollowup(e.target.value)} placeholder={tr("继续描述目标，转到新计划审查…")} maxLength={4000}/><button aria-label={tr("创建后续测试目标")} disabled={!followup.trim()}><ArrowRight size={17}/></button></form></aside>
  <section className="ws-console"><div className="ws-console-tabs">{[{ id: "events", label: tr("运行事件") }, { id: "logs", label: tr("步骤记录") }, { id: "data", label: tr("数据租约") }, { id: "resources", label: tr("执行资源") }].map(t => <button className={panelTab === t.id ? "active" : ""} key={t.id} onClick={() => setPanelTab(t.id)}>{t.label}</button>)}<button aria-label={tr("收起运行事件")} onClick={() => setConsoleOpen(false)}><ChevronDown size={16}/></button></div><div className="ws-console-content">{panelTab === "events" ? <>{task.data?.data.events.map((e, i) => <div className="ws-event" key={i}><time>{formatTime(e.at)}</time><span>{e.message}</span></div>)}{run ? <div className="ws-event"><time>{formatTime(run.finished_at ?? run.started_at)}</time><span>{tr("执行状态：")}{run.execution_status} · {run.outcome}</span></div> : <p>{tr("尚未开始执行。")}</p>}</> : panelTab === "logs" ? steps.length ? steps.map(s => <button id={`workspace-step-${s.index}`} key={s.index} className={`ws-step-log ${s.passed ? "" : "failed"} ${selectedStep === s.index ? "selected" : ""}`} onClick={() => { setSelectedStep(s.index); setImageIndex(null); setTab("evidence"); }}><span>{tr("步骤")}{s.index}</span><strong>{s.action}</strong><span>{s.message || (s.passed ? tr("执行完成") : tr("检查未通过"))}</span><small>{s.passed ? tr("完成") : tr("失败")}</small></button>) : <p>{tr("尚无步骤记录；不生成模拟日志。")}</p> : panelTab === "data" ? <pre>{JSON.stringify(report.data?.data_lease ?? tr("无隔离数据租约"), null, 2)}</pre> : <pre>{JSON.stringify(run?.execution_binding ?? tr("提交运行后冻结实际执行资源"), null, 2)}</pre>}</div></section>
  </div>;
 }

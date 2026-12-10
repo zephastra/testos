@@ -135,7 +135,7 @@ uv run testos-worker
 
 ## AI 测试与个人中心
 
-个人中心 `/account` 支持真实资料、密码与会话管理。`/ai-settings` 配置兼容 OpenAI 的模型及授权目标，`/ai-tests` 提交需求、审查计划、执行与下载固定回放配置。详见 [AI 测试首版](docs/ai-testing.md)，包含凭据配置、预算、数据隔离、清理失败处理和已知范围。
+个人中心 `/account` 支持真实资料、密码与会话管理。`/ai-settings` 配置兼容 OpenAI 的模型及授权目标，`/ai-tests` 提交需求、审查计划、执行与下载固定回放配置。详见 [AI 测试首版](docs/ai-testing.md) 和 [AI 测试演进方案](docs/ai-testing-roadmap.md)，包含凭据配置、预算、数据隔离、清理失败处理和已知范围。
 
 OS 风格系统主页、专注模式与失败态工作区说明见 [系统工作空间](docs/os-workspace.md)。
 

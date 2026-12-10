@@ -28,9 +28,9 @@ from testos_storage.drivers import publish_node
 from testos_storage.models import AIProviderModel, MembershipModel, TenantModel, UserModel
 from testos_storage.security import hash_password
 from testos_storage.session import SessionLocal
-from testos_worker.fixtures import recover_data_leases
 from testos_worker import RunService
 from testos_worker.ai_planner import process_one
+from testos_worker.fixtures import recover_data_leases
 
 pytestmark = pytest.mark.skipif(
     not os.getenv("TESTOS_DATABASE_URL") or os.getenv("TESTOS_RUN_GUI_INTEGRATION") != "1",
@@ -103,7 +103,8 @@ def workspace(tmp_path, monkeypatch):
         principal_kind=PrincipalKind.HUMAN,
         roles={"owner"},
     )
-    event = lambda: _event(context, "test-ai", "test")
+    def event():
+        return _event(context, "test-ai", "test")
     node = "node-" + uuid4().hex
     registry = discover_drivers()
     driver = registry.create("playwright")
@@ -526,92 +527,228 @@ def test_profile_is_self_scoped_and_password_revokes_sessions(workspace):
 def test_regression_baseline_machine_scope_and_actual_browser(workspace):
     import subprocess
     import sys
+
     from testos_storage.regressions import resolve_token
-    c=workspace["client"]
-    target=FastAPI();state={"text":"Broken"}
-    @target.get("/",response_class=HTMLResponse)
-    def page():return "<h1>"+state["text"]+"</h1>"
-    service=RunService(driver_registry=workspace["registry"],evidence_store=FileSystemEvidenceStore(workspace["tmp"]/"evidence"),node_id=workspace["node"])
+
+    c = workspace["client"]
+    target = FastAPI()
+    state = {"text": "Broken"}
+
+    @target.get("/", response_class=HTMLResponse)
+    def page():
+        return "<h1>" + state["text"] + "</h1>"
+
+    service = RunService(
+        driver_registry=workspace["registry"],
+        evidence_store=FileSystemEvidenceStore(workspace["tmp"] / "evidence"),
+        node_id=workspace["node"],
+    )
     with serve(target) as base:
-        response=c.post("/ai/targets",json={"id":"regression-target","url":base+"/","authorized":True});assert response.status_code==201,response.text
-        scenario={"kind":"browser","id":"source-"+uuid4().hex,"target":"regression-target","environment":"test","authorization":"regression-target","target_url":base+"/","steps":[{"type":"assert","assertion":{"kind":"text_contains","locator":{"strategy":"css","value":"h1"},"text":"Ready"}}],"data_policy":{"mode":"page_checks"}}
-        response=c.post("/runs",json=scenario);assert response.status_code==200,response.text
-        source=response.json();actual=service.execute(source["id"]);assert actual.outcome.value=="FAIL",actual
-        requirement={"id":"business-rule","title":"Readiness rule","description":"The page must show Ready","source_ref":"spec#ready","source_version":"v1","confirmed":True,"criteria":[{"id":"ready","description":"h1 contains Ready"}]}
-        assert c.post("/requirements",json=requirement).status_code==200
-        payload={"request_id":uuid4().hex,"source_run_id":source["id"],"kind":"defect","title":"Retain readiness regression","rule":{"id":"business-rule","version":1,"criterion_id":"ready"},"step_index":0}
-        response=c.post("/regressions",json=payload);assert response.status_code==200,response.text
-        regression=response.json();identifier=regression["id"]
-        assert regression["content"]["scenario"]["steps"]==scenario["steps"]
-        assert c.post("/regressions",json=payload).json()["id"]==identifier
-        read_token=c.post("/integration-tokens",json={"name":"read-only","regression_ids":[identifier]}).json()
-        token=c.post("/integration-tokens",json={"name":"CI","regression_ids":[identifier],"allow_execute":True}).json()
+        response = c.post(
+            "/ai/targets", json={"id": "regression-target", "url": base + "/", "authorized": True}
+        )
+        assert response.status_code == 201, response.text
+        scenario = {
+            "kind": "browser",
+            "id": "source-" + uuid4().hex,
+            "target": "regression-target",
+            "environment": "test",
+            "authorization": "regression-target",
+            "target_url": base + "/",
+            "steps": [
+                {
+                    "type": "assert",
+                    "assertion": {
+                        "kind": "text_contains",
+                        "locator": {"strategy": "css", "value": "h1"},
+                        "text": "Ready",
+                    },
+                }
+            ],
+            "data_policy": {"mode": "page_checks"},
+        }
+        response = c.post("/runs", json=scenario)
+        assert response.status_code == 200, response.text
+        source = response.json()
+        actual = service.execute(source["id"])
+        assert actual.outcome.value == "FAIL", actual
+        requirement = {
+            "id": "business-rule",
+            "title": "Readiness rule",
+            "description": "The page must show Ready",
+            "source_ref": "spec#ready",
+            "source_version": "v1",
+            "confirmed": True,
+            "criteria": [{"id": "ready", "description": "h1 contains Ready"}],
+        }
+        assert c.post("/requirements", json=requirement).status_code == 200
+        payload = {
+            "request_id": uuid4().hex,
+            "source_run_id": source["id"],
+            "kind": "defect",
+            "title": "Retain readiness regression",
+            "rule": {"id": "business-rule", "version": 1, "criterion_id": "ready"},
+            "step_index": 0,
+        }
+        response = c.post("/regressions", json=payload)
+        assert response.status_code == 200, response.text
+        regression = response.json()
+        identifier = regression["id"]
+        assert regression["content"]["scenario"]["steps"] == scenario["steps"]
+        assert c.post("/regressions", json=payload).json()["id"] == identifier
+        read_token = c.post(
+            "/integration-tokens", json={"name": "read-only", "regression_ids": [identifier]}
+        ).json()
+        token = c.post(
+            "/integration-tokens",
+            json={"name": "CI", "regression_ids": [identifier], "allow_execute": True},
+        ).json()
         assert "token" not in c.get("/integration-tokens").text
-        machine={"Authorization":"Bearer "+token["token"]}
-        request={"request_id":uuid4().hex,"build_ref":"baseline-build","confirm_data_effects":True}
-        endpoint="/integrations/v1/regressions/"+identifier
-        assert c.post(endpoint+"/execute",json=request,headers={"Authorization":"Bearer "+read_token["token"]}).status_code==403
-        assert c.get("/regressions",headers=machine).status_code==401
-        assert c.get("/integrations/v1/regressions/not-permitted",headers=machine).status_code==403
-        state["text"]="Ready"
-        first=c.post(endpoint+"/execute",json=request,headers=machine);assert first.status_code==200,first.text
-        first_id=first.json()["run"]["id"]
-        assert c.post(endpoint+"/execute",json=request,headers=machine).json()["run"]["id"]==first_id
-        assert service.execute(first_id).outcome.value=="PASS"
-        result_url=endpoint+"/runs/"+first_id+"/result"
-        assert c.get(result_url,headers=machine).json()["comparison"]["gate"]=="INCONCLUSIVE"
-        response=c.put("/regressions/"+identifier+"/baseline",json={"run_id":first_id});assert response.status_code==200,response.text
-        assert c.get(result_url,headers=machine).json()["comparison"]["gate"]=="INCONCLUSIVE"
-        request={**request,"request_id":uuid4().hex,"build_ref":"candidate-build"}
-        second=c.post(endpoint+"/execute",json=request,headers=machine).json()["run"]["id"]
-        assert service.execute(second).outcome.value=="PASS"
-        result=c.get(endpoint+"/runs/"+second+"/result",headers=machine).json();assert result["comparison"]["gate"]=="PASS",result
-        state["text"]="Broken"
-        third=c.post(endpoint+"/execute",json={**request,"request_id":uuid4().hex,"build_ref":"broken-build"},headers=machine).json()["run"]["id"]
-        assert service.execute(third).outcome.value=="FAIL"
-        result=c.get(endpoint+"/runs/"+third+"/result",headers=machine).json();assert result["comparison"]["gate"]=="BLOCK",result
-        assert result["comparison"]["checks"][0]["status"]=="REGRESSED"
-        artifacts=result["report"]["artifacts"];index=next(i for i,a in enumerate(artifacts) if a["kind"]=="screenshot")
-        assert c.get(f"/runs/{third}/artifacts/{index}").status_code==200
-        assert c.put("/regressions/"+identifier+"/baseline",json={"run_id":third}).status_code==422
+        machine = {"Authorization": "Bearer " + token["token"]}
+        request = {
+            "request_id": uuid4().hex,
+            "build_ref": "baseline-build",
+            "confirm_data_effects": True,
+        }
+        endpoint = "/integrations/v1/regressions/" + identifier
+        assert (
+            c.post(
+                endpoint + "/execute",
+                json=request,
+                headers={"Authorization": "Bearer " + read_token["token"]},
+            ).status_code
+            == 403
+        )
+        assert c.get("/regressions", headers=machine).status_code == 401
+        assert (
+            c.get("/integrations/v1/regressions/not-permitted", headers=machine).status_code == 403
+        )
+        state["text"] = "Ready"
+        first = c.post(endpoint + "/execute", json=request, headers=machine)
+        assert first.status_code == 200, first.text
+        first_id = first.json()["run"]["id"]
+        assert (
+            c.post(endpoint + "/execute", json=request, headers=machine).json()["run"]["id"]
+            == first_id
+        )
+        assert service.execute(first_id).outcome.value == "PASS"
+        result_url = endpoint + "/runs/" + first_id + "/result"
+        assert c.get(result_url, headers=machine).json()["comparison"]["gate"] == "INCONCLUSIVE"
+        response = c.put("/regressions/" + identifier + "/baseline", json={"run_id": first_id})
+        assert response.status_code == 200, response.text
+        assert c.get(result_url, headers=machine).json()["comparison"]["gate"] == "INCONCLUSIVE"
+        request = {**request, "request_id": uuid4().hex, "build_ref": "candidate-build"}
+        second = c.post(endpoint + "/execute", json=request, headers=machine).json()["run"]["id"]
+        assert service.execute(second).outcome.value == "PASS"
+        result = c.get(endpoint + "/runs/" + second + "/result", headers=machine).json()
+        assert result["comparison"]["gate"] == "PASS", result
+        state["text"] = "Broken"
+        third = c.post(
+            endpoint + "/execute",
+            json={**request, "request_id": uuid4().hex, "build_ref": "broken-build"},
+            headers=machine,
+        ).json()["run"]["id"]
+        assert service.execute(third).outcome.value == "FAIL"
+        result = c.get(endpoint + "/runs/" + third + "/result", headers=machine).json()
+        assert result["comparison"]["gate"] == "BLOCK", result
+        assert result["comparison"]["checks"][0]["status"] == "REGRESSED"
+        artifacts = result["report"]["artifacts"]
+        index = next(i for i, a in enumerate(artifacts) if a["kind"] == "screenshot")
+        assert c.get(f"/runs/{third}/artifacts/{index}").status_code == 200
+        assert (
+            c.put("/regressions/" + identifier + "/baseline", json={"run_id": third}).status_code
+            == 422
+        )
         # Exercise the actual CLI and official MCP client against the same real API.
         with serve(app) as api_base:
-            env={**os.environ,"TESTOS_API_URL":api_base,"TESTOS_INTEGRATION_TOKEN":token["token"]}
-            output=workspace["tmp"]/"ci-pass"
-            process=subprocess.run([sys.executable,"-m","testos_cli.main","ci",identifier,"--request-id",request["request_id"],"--build-ref",request["build_ref"],"--confirm-data-effects","--output-dir",str(output)],env=env,capture_output=True,text=True,timeout=30)
-            assert process.returncode==0,process.stderr+process.stdout
-            assert json.loads((output/"result.json").read_text())["comparison"]["gate"]=="PASS"
-            assert (output/"junit.xml").is_file()
-            assert token["token"] not in process.stdout+process.stderr
+            env = {
+                **os.environ,
+                "TESTOS_API_URL": api_base,
+                "TESTOS_INTEGRATION_TOKEN": token["token"],
+            }
+            output = workspace["tmp"] / "ci-pass"
+            process = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "testos_cli.main",
+                    "ci",
+                    identifier,
+                    "--request-id",
+                    request["request_id"],
+                    "--build-ref",
+                    request["build_ref"],
+                    "--confirm-data-effects",
+                    "--output-dir",
+                    str(output),
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            assert process.returncode == 0, process.stderr + process.stdout
+            assert json.loads((output / "result.json").read_text())["comparison"]["gate"] == "PASS"
+            assert (output / "junit.xml").is_file()
+            assert token["token"] not in process.stdout + process.stderr
             import asyncio
+
             async def protocol_check():
                 from mcp import ClientSession, StdioServerParameters
                 from mcp.client.stdio import stdio_client
-                parameters=StdioServerParameters(command=sys.executable,args=["-m","testos_cli.mcp_server"],env=env)
-                async with stdio_client(parameters) as (reader,writer):
-                    async with ClientSession(reader,writer) as mcp:
+
+                parameters = StdioServerParameters(
+                    command=sys.executable, args=["-m", "testos_cli.mcp_server"], env=env
+                )
+                async with stdio_client(parameters) as (reader, writer):
+                    async with ClientSession(reader, writer) as mcp:
                         await mcp.initialize()
-                        tools=await mcp.list_tools()
-                        assert {t.name for t in tools.tools}=={"list_regressions","get_regression","submit_regression","get_regression_result"}
-                        replay=await mcp.call_tool("submit_regression",{"regression_id":identifier,"request_id":request["request_id"],"build_ref":request["build_ref"],"confirm_data_effects":True})
+                        tools = await mcp.list_tools()
+                        assert {t.name for t in tools.tools} == {
+                            "list_regressions",
+                            "get_regression",
+                            "submit_regression",
+                            "get_regression_result",
+                        }
+                        replay = await mcp.call_tool(
+                            "submit_regression",
+                            {
+                                "regression_id": identifier,
+                                "request_id": request["request_id"],
+                                "build_ref": request["build_ref"],
+                                "confirm_data_effects": True,
+                            },
+                        )
                         assert not replay.isError
-                        listed=await mcp.call_tool("list_regressions",{})
+                        listed = await mcp.call_tool("list_regressions", {})
                         assert not listed.isError
-                        result=await mcp.call_tool("get_regression_result",{"regression_id":identifier,"run_id":second})
+                        result = await mcp.call_tool(
+                            "get_regression_result", {"regression_id": identifier, "run_id": second}
+                        )
                         assert not result.isError
                         assert "PASS" in str(result.content)
-                        denied=await mcp.call_tool("get_regression",{"regression_id":"outside-token-scope"})
+                        denied = await mcp.call_tool(
+                            "get_regression", {"regression_id": "outside-token-scope"}
+                        )
                         assert denied.isError
+
             asyncio.run(protocol_check())
-        tenant=workspace["tenant"]
+        tenant = workspace["tenant"]
         with SessionLocal() as session:
             from testos_storage.models import IntegrationTokenModel
-            row=session.get(IntegrationTokenModel,(tenant,token["id"]))
+
+            row = session.get(IntegrationTokenModel, (tenant, token["id"]))
             assert token["token"] not in row.token_hash
         assert resolve_token(token["token"]) is not None
-        assert c.delete("/integration-tokens/"+token["id"]).status_code==204
-        assert c.get(endpoint,headers=machine).status_code==401
+        assert c.delete("/integration-tokens/" + token["id"]).status_code == 204
+        assert c.get(endpoint, headers=machine).status_code == 401
         assert resolve_token(token["token"]) is None
         # Updating a business rule requires a new reviewed regression, not silent reuse.
-        c.post("/requirements",json={**requirement,"source_version":"v2"})
-        assert c.post("/regressions/"+identifier+"/execute",json={**request,"request_id":uuid4().hex}).status_code==409
+        c.post("/requirements", json={**requirement, "source_version": "v2"})
+        assert (
+            c.post(
+                "/regressions/" + identifier + "/execute",
+                json={**request, "request_id": uuid4().hex},
+            ).status_code
+            == 409
+        )

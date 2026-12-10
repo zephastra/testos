@@ -24,9 +24,16 @@ _ROLE_PERMISSIONS: dict[Role, frozenset[Permission]] = {
         }
     ),
     "viewer": frozenset(
-        {Permission.SCENARIO_READ, Permission.RUN_READ, Permission.REPORT_READ, Permission.DRIVER_READ}
+        {
+            Permission.SCENARIO_READ,
+            Permission.RUN_READ,
+            Permission.REPORT_READ,
+            Permission.DRIVER_READ,
+        }
     ),
-    "agent": frozenset({Permission.RUN_SUBMIT, Permission.RUN_READ, Permission.REPORT_READ, Permission.DRIVER_READ}),
+    "agent": frozenset(
+        {Permission.RUN_SUBMIT, Permission.RUN_READ, Permission.REPORT_READ, Permission.DRIVER_READ}
+    ),
     # Access management is intentionally not delegatable through object grants.
 }
 

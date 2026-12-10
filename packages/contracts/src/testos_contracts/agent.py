@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -111,4 +111,4 @@ class AgentActionDecision(BaseModel):
     reasons: tuple[str, ...] = ()
     approval_id: str | None = None
     policy_version: str = "agent-policy-v1"
-    decided_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    decided_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

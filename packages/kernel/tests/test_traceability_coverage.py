@@ -1,13 +1,15 @@
 from datetime import UTC, datetime
+from typing import Any, cast
 
-from testos_contracts import TestAsset as Asset
-from testos_kernel.traceability import project_coverage
-from testos_kernel.traceability import evaluate_linked_checks
 from testos_contracts import RunObservations, Validity
+from testos_contracts import TestAsset as Asset
+from testos_kernel.traceability import evaluate_linked_checks, project_coverage
 from testos_kernel.validity import ValidityResult
 
 
-def assets(confirmed=True, requirement_version=1, case_version=1):
+def assets(
+    confirmed: bool = True, requirement_version: int = 1, case_version: int = 1
+) -> tuple[Asset, Asset]:
     requirement = Asset(
         kind="requirement",
         id="req",
@@ -52,8 +54,13 @@ def assets(confirmed=True, requirement_version=1, case_version=1):
     return requirement, case
 
 
-def trace(case, outcome="PASS", state="COMPLETED", created="2026-12-10T00:00:00Z"):
-    check = case.content["checks"][0]
+def trace(
+    case: Asset,
+    outcome: str = "PASS",
+    state: str = "COMPLETED",
+    created: str = "2026-12-10T00:00:00Z",
+) -> dict[str, Any]:
+    check = cast(list[dict[str, Any]], case.content["checks"])[0]
     return {
         "run_id": "run",
         "created_at": created,
@@ -72,17 +79,17 @@ def trace(case, outcome="PASS", state="COMPLETED", created="2026-12-10T00:00:00Z
     }
 
 
-def status(requirement, cases, traces):
-    return project_coverage([requirement], cases, traces)[0]["status"]
+def status(requirement: Asset, cases: list[Asset], traces: list[dict[str, Any]]) -> str:
+    return str(project_coverage([requirement], cases, traces)[0]["status"])
 
 
-def test_design_is_not_execution():
+def test_design_is_not_execution() -> None:
     req, case = assets()
     assert status(req, [], []) == "NOT_DESIGNED"
     assert status(req, [case], []) == "NOT_RUN"
 
 
-def test_pass_requires_confirmed_current_requirement_and_case():
+def test_pass_requires_confirmed_current_requirement_and_case() -> None:
     req, case = assets()
     assert status(req, [case], [trace(case)]) == "PASS"
     req, _ = assets(confirmed=False)
@@ -93,7 +100,7 @@ def test_pass_requires_confirmed_current_requirement_and_case():
     assert status(req, [new_case], [trace(case)]) == "NOT_RUN"
 
 
-def test_invalid_or_newer_pending_run_does_not_reuse_old_pass():
+def test_invalid_or_newer_pending_run_does_not_reuse_old_pass() -> None:
     req, case = assets()
     assert status(req, [case], [trace(case, state="ERROR")]) == "NOT_ASSESSED"
     assert status(req, [case], [trace(case, outcome="NOT_ASSESSED")]) == "NOT_ASSESSED"
@@ -102,10 +109,12 @@ def test_invalid_or_newer_pending_run_does_not_reuse_old_pass():
     assert status(req, [case], [trace(case, outcome="FAIL")]) == "FAIL"
 
 
-def test_each_criterion_uses_its_own_actual_check_result():
+def test_each_criterion_uses_its_own_actual_check_result() -> None:
     req, case = assets()
-    req.content["criteria"].append({"id": "errors", "description": "Error rate below 1%"})
-    case.content["checks"].append(
+    criteria = cast(list[dict[str, Any]], req.content["criteria"])
+    checks = cast(list[dict[str, Any]], case.content["checks"])
+    criteria.append({"id": "errors", "description": "Error rate below 1%"})
+    checks.append(
         {
             "metric": "http_req_failed",
             "expression": "rate<0.01",

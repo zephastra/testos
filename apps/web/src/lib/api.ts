@@ -2,7 +2,7 @@ import { translate as tr, useLocale } from "@/lib/i18n";
 import type { LoginResponse } from "./types";
 export const API_URL = process.env.NEXT_PUBLIC_TESTOS_API_URL ?? "http://localhost:8000";
 export class ApiError extends Error {
-    constructor(message: string, public readonly status: number) {
+    constructor(message: string, public readonly status: number, public readonly detail?: unknown) {
         super(message);
         this.name = "ApiError";
     }
@@ -19,17 +19,24 @@ export async function request<T>(path: string, token?: string | null, init: Requ
     });
     if (!response.ok) {
         let detail = tr("请求失败（{0}）", [response.status]);
+        let diagnostics: unknown;
         try {
             const body = (await response.json()) as {
-                detail?: string;
+                detail?: unknown;
             };
-            if (body.detail)
-                detail = typeof body.detail === "string" ? body.detail : JSON.stringify(body.detail);
+            diagnostics = body.detail;
+            if (typeof diagnostics === "string")
+                detail = diagnostics;
+            else if (diagnostics && typeof diagnostics === "object" && "message" in diagnostics
+                && typeof diagnostics.message === "string")
+                detail = diagnostics.message;
+            else if (diagnostics)
+                detail = JSON.stringify(diagnostics);
         }
         catch {
             // Keep the status-based message for non-JSON errors.
         }
-        throw new ApiError(detail, response.status);
+        throw new ApiError(detail, response.status, diagnostics);
     }
     if (response.status === 204)
         return undefined as T;

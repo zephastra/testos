@@ -1,10 +1,8 @@
 import os
 import subprocess
 import time
-from pathlib import Path
 
 import psutil
-
 from testos_contracts import PerformanceScenario
 from testos_driver_sdk import DriverContext
 
@@ -13,7 +11,7 @@ from .parser import K6RunResult
 
 class K6Runner:
     def __init__(self, binary: str | None = None) -> None:
-        self.binary = binary or os.getenv("K6_BIN", "k6")
+        self.binary: str = binary or os.getenv("K6_BIN") or "k6"
 
     def run(
         self,

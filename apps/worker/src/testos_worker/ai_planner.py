@@ -163,7 +163,8 @@ def process_one(node: str) -> bool:
     task_id = task["id"]
     try:
         request = AITaskInput.model_validate(task["data"]["request"])
-        configuration, key = provider_credentials(tenant)
+        provider_id = task["data"].get("provider_id", "default")
+        configuration, key = provider_credentials(tenant, provider_id)
         if configuration["revision"] != task["data"]["provider_revision"]:
             raise ValueError("模型配置已变更，请重新提交规划任务")
         page = target_context(request, tenant)

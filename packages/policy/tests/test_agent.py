@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from pydantic import ValidationError
@@ -18,14 +18,13 @@ from testos_contracts import (
     ResourceKind,
     ResourceRef,
 )
-
 from testos_policy import (
     agent_request_hash,
     consume_agent_approval,
     evaluate_agent_action,
 )
 
-_NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 
 
 def _context(**updates: object) -> AccessContext:
@@ -191,12 +190,13 @@ def test_disabled_agent_is_denied() -> None:
 def test_object_grant_can_authorize_run_submit() -> None:
     request = _request()
     context = _context(roles=set())
+    resource = request.resource
+    assert resource is not None
     object_grant = ObjectGrant(
-        resource=request.resource,
+        resource=resource,
         principal_id="agent-1",
-        permissions={Permission.RUN_SUBMIT},
+        permissions=frozenset({Permission.RUN_SUBMIT}),
     )
-    assert request.resource is not None
     grant = context.model_copy(update={"object_grants": {object_grant}})
     decision = evaluate_agent_action(_profile(), grant, request, _approval(request), _NOW)
     assert decision.outcome == AgentActionOutcome.ALLOW

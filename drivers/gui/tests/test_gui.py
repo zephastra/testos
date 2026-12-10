@@ -5,9 +5,9 @@ from typing import Any
 
 import pytest
 from pydantic import ValidationError
+from testos_cli.local_gui import run_gui
 from testos_contracts import GuiScenario, Outcome, ReleaseDecision, Validity
 from testos_evidence import FileSystemEvidenceStore
-from testos_cli.local_gui import run_gui
 from testos_gui.base import DriverContext, StepExecutionResult
 from testos_gui.verifiers import verify_file_assertion
 

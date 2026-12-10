@@ -1,11 +1,13 @@
-from pathlib import Path
 import os
+from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Event, Thread
 
 import pytest
+from pydantic import HttpUrl
 from testos_contracts import BrowserScenario, ExecutionRequest
 from testos_driver_sdk import DriverContext
 from testos_gui.plugin import BrowserAdapter
@@ -17,9 +19,9 @@ pytestmark = pytest.mark.skipif(
 
 
 @contextmanager
-def target():
+def target() -> Iterator[str]:
     class Handler(BaseHTTPRequestHandler):
-        def do_GET(self):
+        def do_GET(self) -> None:
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
@@ -30,7 +32,7 @@ def target():
             )
             self.wfile.write(html)
 
-        def log_message(self, *args):
+        def log_message(self, format: str, *args: object) -> None:
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -45,14 +47,16 @@ def target():
 
 
 @pytest.mark.parametrize("expected,outcome", [("Hello TestOS", "PASS"), ("wrong", "FAIL")])
-def test_remote_browser_observations_are_evaluated_in_kernel(tmp_path, expected, outcome):
+def test_remote_browser_observations_are_evaluated_in_kernel(
+    tmp_path: Path, expected: str, outcome: str
+) -> None:
     with target() as url:
         scenario = BrowserScenario(
             id="browser",
             target="local",
             environment="local",
             authorization="test",
-            target_url=url,
+            target_url=HttpUrl(url),
             steps=[
                 {
                     "type": "assert",
@@ -65,7 +69,7 @@ def test_remote_browser_observations_are_evaluated_in_kernel(tmp_path, expected,
             ],
         )
 
-        def authorize(actual):
+        def authorize(actual: str) -> None:
             if not actual.startswith(url):
                 raise PermissionError("scope")
 
@@ -90,19 +94,19 @@ def test_remote_browser_observations_are_evaluated_in_kernel(tmp_path, expected,
             assert Path(failed.details["screenshot_path"]).is_file()
 
 
-def test_browser_blocks_out_of_scope_subrequests(tmp_path):
+def test_browser_blocks_out_of_scope_subrequests(tmp_path: Path) -> None:
     with target() as url:
         scenario = BrowserScenario(
             id="blocked",
             target="local",
             environment="local",
             authorization="test",
-            target_url=url + "/blocked",
+            target_url=HttpUrl(url + "/blocked"),
             steps=[{"type": "assert", "assertion": {"kind": "url_contains", "text": "blocked"}}],
         )
         denied = []
 
-        def authorize(actual):
+        def authorize(actual: str) -> None:
             if not actual.startswith(url):
                 denied.append(actual)
                 raise PermissionError("scope")

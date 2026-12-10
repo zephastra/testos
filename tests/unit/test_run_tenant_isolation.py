@@ -1,8 +1,7 @@
 import pytest
 from fastapi import HTTPException
-from testos_contracts import AccessContext, PrincipalKind, Run
-
 from testos_api import routes
+from testos_contracts import AccessContext, PrincipalKind, Run
 
 
 def _context() -> AccessContext:

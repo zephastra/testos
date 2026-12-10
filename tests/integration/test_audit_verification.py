@@ -3,7 +3,6 @@ from uuid import uuid4
 
 import pytest
 from sqlalchemy import text
-
 from testos_contracts import (
     AccessDecision,
     AuditEvent,

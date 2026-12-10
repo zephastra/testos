@@ -1,4 +1,4 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -17,4 +17,4 @@ class RunObservations(BaseModel):
     generator_cpu_sustained_max_seconds: float | None = Field(default=None, ge=0)
     clock_skew_ms: float | None = Field(default=None, ge=0)
     steady_state_seconds: float | None = Field(default=None, ge=0)
-    captured_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    captured_at: datetime = Field(default_factory=lambda: datetime.now(UTC))

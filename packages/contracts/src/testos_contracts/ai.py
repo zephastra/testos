@@ -10,6 +10,7 @@ from .browser import BrowserScenario
 
 class AIProviderInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    name: str | None = Field(default=None, min_length=1, max_length=80)
     base_url: str = Field(min_length=1, max_length=2048)
     model: str = Field(min_length=1, max_length=128)
     api_key: str | None = Field(default=None, max_length=4096, repr=False, exclude=True)

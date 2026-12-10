@@ -2,7 +2,6 @@ import os
 from uuid import uuid4
 
 import pytest
-
 from testos_contracts import LoginRequest, MemberInput, PrincipalStatus
 from testos_storage import (
     add_member,

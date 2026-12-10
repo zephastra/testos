@@ -43,6 +43,7 @@ def test_report_exposes_only_saved_measurements(monkeypatch, tmp_path) -> None:
 def test_artifact_preview_verifies_hash_scope_and_run_reference(monkeypatch, tmp_path):
     import hashlib
     from types import SimpleNamespace
+
     import pytest
     from fastapi import HTTPException
 
@@ -82,9 +83,10 @@ def test_artifact_preview_verifies_hash_scope_and_run_reference(monkeypatch, tmp
 
 def test_live_preview_requires_active_authorized_run(monkeypatch, tmp_path):
     from types import SimpleNamespace
+
     import pytest
     from fastapi import HTTPException
-    from testos_contracts import ExecutionStatus, AccessDecision
+    from testos_contracts import AccessDecision, ExecutionStatus
 
     context = AccessContext(
         tenant_id="tenant-a",

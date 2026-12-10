@@ -6,10 +6,14 @@ from fastapi.middleware.cors import CORSMiddleware
 from testos_observability import configure_observability
 from testos_storage import set_tenant_context
 
+from .account import router as account_router
 from .admin import router as admin_router
-from .routes import router
+from .ai_routes import router as ai_router
 from .assets import router as assets_router
 from .driver_routes import router as driver_router
+from .integration_routes import router as integration_router
+from .regression_routes import router as regression_router
+from .routes import router
 
 configure_observability("testos-api")
 
@@ -28,9 +32,7 @@ app.include_router(router)
 app.include_router(admin_router)
 app.include_router(assets_router)
 app.include_router(driver_router)
-from .account import router as account_router
 app.include_router(account_router)
-from .ai_routes import router as ai_router
 app.include_router(ai_router)
 
 
@@ -52,8 +54,7 @@ def run() -> None:
 
     uvicorn.run("testos_api.main:app", host="0.0.0.0", port=8000)
 
-from .regression_routes import router as regression_router
+
 app.include_router(regression_router)
 
-from .integration_routes import router as integration_router
 app.include_router(integration_router)

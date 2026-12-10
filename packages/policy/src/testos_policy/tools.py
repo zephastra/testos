@@ -4,7 +4,7 @@ import math
 import re
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from threading import RLock
 
 from testos_contracts import (
@@ -25,8 +25,8 @@ from testos_contracts import (
 )
 
 from .agent import agent_request_hash, evaluate_agent_action
-from .budget import AgentBudget, BudgetExceeded
 from .authorization import authorize
+from .budget import AgentBudget, BudgetExceeded
 
 
 class ToolArgumentError(ValueError):
@@ -197,7 +197,7 @@ class ToolExecutor:
         output_tokens: int = 0,
         wall_seconds: float = 0.0,
     ) -> ToolExecutionRecord:
-        executed_at = now or datetime.now(timezone.utc)
+        executed_at = now or datetime.now(UTC)
         if now is not None and now.tzinfo is None:
             raise ValueError("execution time must be timezone-aware")
         digest = _invocation_digest(invocation)
@@ -386,7 +386,7 @@ class ToolExecutor:
             update={
                 "status": status,
                 "reasons": reasons,
-                "finished_at": updates.pop("finished_at", datetime.now(timezone.utc)),
+                "finished_at": updates.pop("finished_at", datetime.now(UTC)),
                 **updates,
             }
         )

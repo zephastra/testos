@@ -1,4 +1,5 @@
 from datetime import UTC, datetime, timedelta
+from typing import Literal, cast
 from uuid import uuid4
 
 from sqlalchemy import delete, or_, select, text
@@ -12,6 +13,7 @@ from testos_contracts import (
     PrincipalKind,
     PrincipalStatus,
     Project,
+    Role,
     TenantMembership,
     TenantRecord,
     TenantStatus,
@@ -38,7 +40,7 @@ def _user_record(model: UserModel) -> UserIdentity:
         id=model.id,
         email=model.email,
         display_name=model.display_name,
-        provider=model.provider,
+        provider=cast(Literal["local", "oidc"], model.provider),
         subject=model.subject,
         status=PrincipalStatus(model.status),
         created_at=model.created_at,
@@ -50,7 +52,7 @@ def _membership_record(model: MembershipModel) -> TenantMembership:
         tenant_id=model.tenant_id,
         user_id=model.user_id,
         principal_id=model.principal_id,
-        roles=frozenset(model.roles),
+        roles=frozenset(cast(list[Role], model.roles)),
         status=PrincipalStatus(model.status),
     )
 
@@ -144,7 +146,7 @@ def authenticate(request: LoginRequest) -> LoginResponse:
             tenant_id=request.tenant_id,
             principal_id=membership.principal_id,
             display_name=user.display_name,
-            roles=frozenset(membership.roles),
+            roles=frozenset(cast(list[Role], membership.roles)),
         )
 
 
@@ -190,7 +192,7 @@ def context_from_token(token: str) -> AccessContext | None:
             principal_kind=PrincipalKind.HUMAN,
             tenant_status=TenantStatus(tenant.status),
             principal_status=PrincipalStatus(membership.status),
-            roles=frozenset(membership.roles),
+            roles=frozenset(cast(list[Role], membership.roles)),
             object_grants=frozenset(grants),
             authentication_mode="local",
             user_id=user.id,

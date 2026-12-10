@@ -1,3 +1,29 @@
+from .approvals import (
+    consume_approval,
+    create_approval,
+    decide_approval,
+    expire_approvals,
+    get_approval,
+    list_approvals,
+)
+from .identity import (
+    add_member,
+    authenticate,
+    bootstrap_owner,
+    context_from_token,
+    create_project,
+    create_workspace,
+    ensure_default_tenant,
+    list_members,
+    list_projects,
+    list_tenants,
+    list_workspaces,
+    remove_member,
+    revoke_session,
+    set_member_password,
+    set_tenant_status,
+    update_member,
+)
 from .models import (
     ArtifactModel,
     AuditEventModel,
@@ -32,32 +58,6 @@ from .repository import (
     verify_audit_chain,
 )
 from .session import SessionLocal, engine
-from .approvals import (
-    consume_approval,
-    create_approval,
-    decide_approval,
-    expire_approvals,
-    get_approval,
-    list_approvals,
-)
-from .identity import (
-    add_member,
-    authenticate,
-    bootstrap_owner,
-    context_from_token,
-    create_project,
-    create_workspace,
-    ensure_default_tenant,
-    list_members,
-    list_projects,
-    list_tenants,
-    list_workspaces,
-    remove_member,
-    revoke_session,
-    set_member_password,
-    set_tenant_status,
-    update_member,
-)
 from .tenancy import set_tenant_context, tenant_scope
 
 __all__ = [

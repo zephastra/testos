@@ -51,7 +51,9 @@ def upgrade():
         op.execute(f"ALTER TABLE {table} ENABLE ROW LEVEL SECURITY")
         op.execute(f"ALTER TABLE {table} FORCE ROW LEVEL SECURITY")
         op.execute(
-            f"CREATE POLICY testos_tenant_isolation ON {table} FOR ALL USING (tenant_id = nullif(current_setting('testos.tenant_id', true), '')) WITH CHECK (tenant_id = nullif(current_setting('testos.tenant_id', true), ''))"
+            f"CREATE POLICY testos_tenant_isolation ON {table} FOR ALL "
+            "USING (tenant_id = nullif(current_setting('testos.tenant_id', true), '')) "
+            "WITH CHECK (tenant_id = nullif(current_setting('testos.tenant_id', true), ''))"
         )
 
 

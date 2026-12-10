@@ -1,11 +1,10 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
-
 from testos_contracts import ExecutionBudget
 from testos_policy import AgentBudget, BudgetExceeded
 
-_NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 
 
 def test_reservation_prevents_double_spend() -> None:

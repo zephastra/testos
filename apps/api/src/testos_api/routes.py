@@ -4,22 +4,22 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query
+from fastapi.responses import Response
 from testos_contracts import (
     AccessContext,
     AccessDecision,
     AuditEvent,
     AuthorizationDecision,
-    ExecutionStatus,
     ExecutionBinding,
+    ExecutionStatus,
     ObjectGrant,
     Outcome,
-    PerformanceScenario,
-    Scenario,
     Permission,
     ReleaseDecision,
     ResourceKind,
     ResourceRef,
     Run,
+    Scenario,
     ScenarioRecord,
     Validity,
 )
@@ -39,12 +39,12 @@ from testos_storage import (
     save_object_grant,
     scenario_hash,
 )
-
-from .dependencies import get_access_context
-from .assets import resolve_trace
-from testos_storage.traceability import get_run_trace
-from .driver_routes import select_execution_binding
 from testos_storage.ai import get_data_lease
+from testos_storage.traceability import get_run_trace
+
+from .assets import resolve_trace
+from .dependencies import get_access_context
+from .driver_routes import select_execution_binding
 
 router = APIRouter()
 
@@ -241,10 +241,18 @@ def submit_run(
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
     data_prepared: bool = Query(default=False),
 ) -> Run:
-    return _submit_run(scenario,context,idempotency_key,data_prepared)
+    return _submit_run(scenario, context, idempotency_key, data_prepared)
 
 
-def _submit_run(scenario: Scenario,context: AccessContext,idempotency_key: str | None=None,data_prepared: bool=False,execution_binding: ExecutionBinding | None=None) -> Run:
+def _submit_run(
+    scenario: Scenario,
+    context: AccessContext,
+    idempotency_key: str | None = None,
+    data_prepared: bool = False,
+    execution_binding: ExecutionBinding | None = None,
+    *,
+    audit_metadata: dict[str, object] | None = None,
+) -> Run:
     key = idempotency_key or str(uuid4())
     requested_hash = scenario_hash(scenario)
     existing_run = get_run_by_idempotency_key(key, context.tenant_id)
@@ -281,7 +289,9 @@ def _submit_run(scenario: Scenario,context: AccessContext,idempotency_key: str |
         _authorize(context, Permission.SCENARIO_CREATE, None, "scenario.create")
     _authorize(context, Permission.RUN_SUBMIT, scenario_resource, "run.submit")
 
-    binding = execution_binding or select_execution_binding(context.tenant_id, scenario.executor, scenario.kind)
+    binding = execution_binding or select_execution_binding(
+        context.tenant_id, scenario.executor, scenario.kind
+    )
     run = Run(
         execution_binding=binding,
         id=str(uuid4()),
@@ -292,7 +302,8 @@ def _submit_run(scenario: Scenario,context: AccessContext,idempotency_key: str |
         environment=scenario.environment,
         dataset_version=(
             f"{traceability['dataset']['id']}@{traceability['dataset']['version']}"
-            if traceability and traceability.get("dataset") else getattr(scenario,"dataset",None)
+            if traceability and traceability.get("dataset")
+            else getattr(scenario, "dataset", None)
         ),
         executor_version=binding.driver_version if binding else "0.1.0",
         config_hash=requested_hash,
@@ -313,7 +324,7 @@ def _submit_run(scenario: Scenario,context: AccessContext,idempotency_key: str |
         run_resource,
         "run.submitted",
         "run created",
-        {"scenario_id": scenario.id, "config_hash": requested_hash},
+        {"scenario_id": scenario.id, "config_hash": requested_hash, **(audit_metadata or {})},
     )
     scenario_audit = _scenario_audit(
         context,
@@ -324,8 +335,9 @@ def _submit_run(scenario: Scenario,context: AccessContext,idempotency_key: str |
     )
     try:
         if traceability is not None:
-            return create_run_with_scenario(run, scenario, run_audit, scenario_audit,
-                                            traceability=traceability)
+            return create_run_with_scenario(
+                run, scenario, run_audit, scenario_audit, traceability=traceability
+            )
         return create_run_with_scenario(run, scenario, run_audit, scenario_audit)
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
@@ -442,7 +454,7 @@ def read_report(
         "checks": checks,
         "details": details,
         "artifacts": artifacts,
-        "data_lease":get_data_lease(context.tenant_id,run.id),
+        "data_lease": get_data_lease(context.tenant_id, run.id),
         "traceability": get_run_trace(context.tenant_id, run.id),
         "run": run.model_dump(mode="json"),
         "summary": {
@@ -517,40 +529,83 @@ def read_audit_events(
 
 
 @router.get("/runs/{run_id}/artifacts/{artifact_index}")
-def read_artifact(run_id: str,artifact_index: int,context: AccessContext=Depends(get_access_context)):
+def read_artifact(
+    run_id: str, artifact_index: int, context: AccessContext = Depends(get_access_context)
+) -> Response:
     import hashlib
-    from fastapi.responses import Response
-    report=read_report(run_id,context)
-    artifacts=report["artifacts"]
-    if not isinstance(artifacts,list) or artifact_index<0 or artifact_index>=len(artifacts):raise HTTPException(status_code=404,detail="artifact not found")
-    item=artifacts[artifact_index]
-    root=Path(os.getenv("TESTOS_EVIDENCE_DIR","artifacts")).resolve()/run_id
-    path=Path(item["path"]).resolve()
-    run=get_run(run_id,context.tenant_id)
-    if not run or path not in {Path(ref).resolve() for ref in run.evidence_refs} or not path.is_relative_to(root.resolve()) or not path.is_file():raise HTTPException(status_code=404,detail="artifact not found")
-    if path.stat().st_size>20_000_000:raise HTTPException(status_code=413,detail="artifact too large for preview")
-    content=path.read_bytes()
-    if hashlib.sha256(content).hexdigest()!=item["sha256"]:raise HTTPException(status_code=409,detail="artifact integrity check failed")
-    media="image/png" if item.get("kind")=="screenshot" and path.suffix.lower()==".png" else "application/octet-stream"
-    return Response(content,media_type=media,headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Content-Security-Policy":"default-src 'none'"})
+
+    report = read_report(run_id, context)
+    artifacts = report["artifacts"]
+    if not isinstance(artifacts, list) or artifact_index < 0 or artifact_index >= len(artifacts):
+        raise HTTPException(status_code=404, detail="artifact not found")
+    item = artifacts[artifact_index]
+    root = Path(os.getenv("TESTOS_EVIDENCE_DIR", "artifacts")).resolve() / run_id
+    path = Path(item["path"]).resolve()
+    run = get_run(run_id, context.tenant_id)
+    if (
+        not run
+        or path not in {Path(ref).resolve() for ref in run.evidence_refs}
+        or not path.is_relative_to(root.resolve())
+        or not path.is_file()
+    ):
+        raise HTTPException(status_code=404, detail="artifact not found")
+    if path.stat().st_size > 20_000_000:
+        raise HTTPException(status_code=413, detail="artifact too large for preview")
+    content = path.read_bytes()
+    if hashlib.sha256(content).hexdigest() != item["sha256"]:
+        raise HTTPException(status_code=409, detail="artifact integrity check failed")
+    media = (
+        "image/png"
+        if item.get("kind") == "screenshot" and path.suffix.lower() == ".png"
+        else "application/octet-stream"
+    )
+    return Response(
+        content,
+        media_type=media,
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'",
+        },
+    )
 
 
 @router.get("/runs/{run_id}/preview")
-def read_live_preview(run_id: str,context: AccessContext=Depends(get_access_context)):
-    from fastapi.responses import Response
+def read_live_preview(
+    run_id: str, context: AccessContext = Depends(get_access_context)
+) -> Response:
     from email.utils import formatdate
-    run=get_run(run_id,context.tenant_id)
-    if run is None:raise HTTPException(status_code=404,detail="run not found")
-    resource=ResourceRef(kind=ResourceKind.REPORT,id=run.id,tenant_id=context.tenant_id,owner_principal_id=run.created_by)
-    decision=authorize(context,Permission.REPORT_READ,resource)
-    if decision.decision!=AccessDecision.ALLOW:
-        _record_audit(context,"preview.read",resource,decision)
-        raise HTTPException(status_code=403,detail=decision.reason)
-    if run.execution_status!=ExecutionStatus.RUNNING:raise HTTPException(status_code=404,detail="run is not active")
-    evidence_root=Path(os.getenv("TESTOS_EVIDENCE_DIR","artifacts")).resolve()
-    path=(evidence_root/run.id/"live-preview.png").resolve()
-    if not path.is_relative_to(evidence_root) or not path.is_file():raise HTTPException(status_code=404,detail="preview not captured yet")
-    if path.stat().st_size>10_000_000:raise HTTPException(status_code=413,detail="preview too large")
-    content=path.read_bytes()
-    if not content.startswith(b"\x89PNG\r\n\x1a\n"):raise HTTPException(status_code=409,detail="invalid preview format")
-    return Response(content,media_type="image/png",headers={"Cache-Control":"no-store","X-Content-Type-Options":"nosniff","Last-Modified":formatdate(path.stat().st_mtime,usegmt=True)})
+
+    run = get_run(run_id, context.tenant_id)
+    if run is None:
+        raise HTTPException(status_code=404, detail="run not found")
+    resource = ResourceRef(
+        kind=ResourceKind.REPORT,
+        id=run.id,
+        tenant_id=context.tenant_id,
+        owner_principal_id=run.created_by,
+    )
+    decision = authorize(context, Permission.REPORT_READ, resource)
+    if decision.decision != AccessDecision.ALLOW:
+        _record_audit(context, "preview.read", resource, decision)
+        raise HTTPException(status_code=403, detail=decision.reason)
+    if run.execution_status != ExecutionStatus.RUNNING:
+        raise HTTPException(status_code=404, detail="run is not active")
+    evidence_root = Path(os.getenv("TESTOS_EVIDENCE_DIR", "artifacts")).resolve()
+    path = (evidence_root / run.id / "live-preview.png").resolve()
+    if not path.is_relative_to(evidence_root) or not path.is_file():
+        raise HTTPException(status_code=404, detail="preview not captured yet")
+    if path.stat().st_size > 10_000_000:
+        raise HTTPException(status_code=413, detail="preview too large")
+    content = path.read_bytes()
+    if not content.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise HTTPException(status_code=409, detail="invalid preview format")
+    return Response(
+        content,
+        media_type="image/png",
+        headers={
+            "Cache-Control": "no-store",
+            "X-Content-Type-Options": "nosniff",
+            "Last-Modified": formatdate(path.stat().st_mtime, usegmt=True),
+        },
+    )

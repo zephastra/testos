@@ -1,7 +1,7 @@
 import hashlib
 import json
-from datetime import UTC, datetime
 from collections.abc import Sequence
+from datetime import UTC, datetime
 from uuid import uuid4
 
 from sqlalchemy import select, text
@@ -9,16 +9,23 @@ from sqlalchemy.orm import Session
 from testos_contracts import (
     AuditEvent,
     ObjectGrant,
-    PerformanceScenario,
     Permission,
     ResourceKind,
     ResourceRef,
     Run,
+    Scenario,
     ScenarioRecord,
-    Scenario, parse_scenario,
+    parse_scenario,
 )
 
-from .models import AuditAnchorModel, AuditEventModel, ObjectGrantModel, RunModel, ScenarioModel, RunTraceModel
+from .models import (
+    AuditAnchorModel,
+    AuditEventModel,
+    ObjectGrantModel,
+    RunModel,
+    RunTraceModel,
+    ScenarioModel,
+)
 from .session import SessionLocal
 from .tenancy import tenant_scope
 
@@ -27,7 +34,7 @@ def scenario_hash(scenario: Scenario) -> str:
     excluded = {"created_at"}
     if not getattr(scenario, "test_cases", None):
         excluded.add("test_cases")
-    if getattr(scenario,"data_policy",None) is None:
+    if getattr(scenario, "data_policy", None) is None:
         excluded.add("data_policy")
     if not scenario.driver_options:
         excluded.add("driver_options")
@@ -167,7 +174,9 @@ def _run_model(run: Run) -> RunModel:
         finished_at=run.finished_at,
         reasons=run.reasons,
         evidence_refs=run.evidence_refs,
-        execution_binding=run.execution_binding.model_dump(mode="json") if run.execution_binding else None,
+        execution_binding=run.execution_binding.model_dump(mode="json")
+        if run.execution_binding
+        else None,
     )
 
 
@@ -210,10 +219,15 @@ def create_run_with_scenario(
         session.add(_run_model(run))
         if traceability is not None:
             session.flush()
-            session.add(RunTraceModel(
-                tenant_id=run.tenant_id, run_id=run.id, snapshot=traceability,
-                results=[], created_at=datetime.now(UTC),
-            ))
+            session.add(
+                RunTraceModel(
+                    tenant_id=run.tenant_id,
+                    run_id=run.id,
+                    snapshot=traceability,
+                    results=[],
+                    created_at=datetime.now(UTC),
+                )
+            )
         for event in (scenario_audit_event, audit_event):
             audit_model, _ = _audit_model(session, event)
             session.add(audit_model)
@@ -226,9 +240,7 @@ def get_run(run_id: str, tenant_id: str | None = None) -> Run | None:
     for candidate in tenant_ids:
         with tenant_scope(candidate), SessionLocal() as session:
             model = session.scalar(
-                select(RunModel).where(
-                    RunModel.id == run_id, RunModel.tenant_id == candidate
-                )
+                select(RunModel).where(RunModel.id == run_id, RunModel.tenant_id == candidate)
             )
             if model:
                 return _to_run(model)
@@ -309,7 +321,7 @@ def list_runs_for_scenario(
     tenant_id: str | None = None,
 ) -> Sequence[Run]:
     runs: list[Run] = []
-    for candidate in ([tenant_id] if tenant_id is not None else _tenant_ids()):
+    for candidate in [tenant_id] if tenant_id is not None else _tenant_ids():
         with tenant_scope(candidate), SessionLocal() as session:
             models = session.scalars(
                 select(RunModel).where(
@@ -409,6 +421,10 @@ def revoke_object_grant(
 
 
 def _audit_hash(event: AuditEvent) -> str:
+    # PostgreSQL can return the same instant with the session's timezone offset.
+    timestamp = event.occurred_at
+    if timestamp.tzinfo is not None:
+        event = event.model_copy(update={"occurred_at": timestamp.astimezone(UTC)})
     payload = event.model_dump(mode="json", exclude={"event_hash"})
     canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -511,9 +527,7 @@ def verify_audit_chain(tenant_id: str) -> dict[str, object]:
         }
 
 
-def anchor_audit_head(
-    tenant_id: str, external_reference: str | None = None
-) -> dict[str, object]:
+def anchor_audit_head(tenant_id: str, external_reference: str | None = None) -> dict[str, object]:
     """Persist a checkpoint that can be copied to external immutable storage."""
     with tenant_scope(tenant_id), SessionLocal() as session:
         result = verify_audit_chain(tenant_id)
