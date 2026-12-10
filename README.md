@@ -103,7 +103,7 @@ uv run testos run examples/scenarios/http_smoke_compose.yaml
 uv run testos report <run-id>
 ```
 
-Compose 会先运行数据库迁移，再启动 API、Worker 和 Web。Web 控制台暴露在 `http://127.0.0.1:3000`，参考应用暴露在 `http://127.0.0.1:9001`，MinIO 控制台暴露在 `http://127.0.0.1:9002`。
+Compose 会先运行数据库迁移，再启动 API、Worker 和 Web。Web 控制台暴露在 `http://127.0.0.1:3000`，参考应用暴露在 `http://127.0.0.1:9001`。默认使用共享证据卷。需要开发对象存储时，可以通过 `--profile object-storage` 启动 MinIO，并通过 `TESTOS_MINIO_IMAGE` 指定可拉取的镜像。
 
 本地开发时需要分别启动参考应用、API 和 Worker，并确保 PostgreSQL 已执行迁移：
 
