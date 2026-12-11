@@ -8,8 +8,8 @@ from testos_api.dependencies import get_access_context
 from testos_api.main import app
 from testos_contracts import AccessContext, PrincipalKind, RunObservations
 from testos_driver_sdk import DriverRegistry
-from testos_k6.plugin import K6Adapter, MANIFEST
 from testos_evidence import FileSystemEvidenceStore
+from testos_k6.plugin import MANIFEST, K6Adapter
 from testos_storage.models import TenantModel
 from testos_storage.session import SessionLocal
 from testos_worker import RunService

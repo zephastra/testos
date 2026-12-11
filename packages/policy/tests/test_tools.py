@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from testos_contracts import (
@@ -10,13 +10,14 @@ from testos_contracts import (
     CapabilityLevel,
     ExecutionBudget,
     HumanApproval,
+    ObjectGrant,
+    Permission,
     PrincipalKind,
     ResourceKind,
     ResourceRef,
     ToolDefinition,
     ToolInvocation,
 )
-
 from testos_policy import (
     AgentBudget,
     ToolArgumentError,
@@ -26,7 +27,7 @@ from testos_policy import (
     validate_tool_arguments,
 )
 
-_NOW = datetime(2026, 12, 9, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 12, 9, 12, 0, tzinfo=UTC)
 
 
 def _context() -> AccessContext:
@@ -34,7 +35,18 @@ def _context() -> AccessContext:
         tenant_id="tenant-a",
         principal_id="agent-1",
         principal_kind=PrincipalKind.AGENT,
-        roles={"agent"},
+        roles=frozenset({"agent"}),
+        object_grants=frozenset(
+            {
+                ObjectGrant(
+                    resource=ResourceRef(
+                        kind=ResourceKind.SCENARIO, id="scenario-1", tenant_id="tenant-a"
+                    ),
+                    principal_id="agent-1",
+                    permissions=frozenset({Permission.SCENARIO_READ}),
+                ),
+            }
+        ),
     )
 
 
@@ -54,9 +66,7 @@ def _invocation(**updates: object) -> ToolInvocation:
             request_id="request-1",
             agent_principal_id="agent-1",
             capability=AgentCapability.SCENARIO_READ,
-            resource=ResourceRef(
-                kind=ResourceKind.SCENARIO, id="scenario-1", tenant_id="tenant-a"
-            ),
+            resource=ResourceRef(kind=ResourceKind.SCENARIO, id="scenario-1", tenant_id="tenant-a"),
         ),
         "tool_name": "scenario_get",
     }
@@ -116,9 +126,12 @@ def test_tools_are_disabled_by_default() -> None:
 def test_idempotent_tool_execution_does_not_repeat_side_effects() -> None:
     calls: list[str] = []
     executor = ToolExecutor()
-    executor.register(
-        _tool(enabled=True), lambda invocation, context: calls.append("called") or {"ok": True}
-    )
+
+    def handler(invocation: ToolInvocation, context: AccessContext) -> dict[str, bool]:
+        calls.append("called")
+        return {"ok": True}
+
+    executor.register(_tool(enabled=True), handler)
     invocation = _invocation(arguments={"scenario_id": "scenario-1"})
     first = executor.execute(invocation, _profile(), _context(), now=_NOW)
     second = executor.execute(invocation, _profile(), _context(), now=_NOW)
@@ -165,7 +178,9 @@ def test_tool_budget_denial_does_not_call_handler() -> None:
 
 def test_approval_requires_consumer_and_cannot_be_replayed() -> None:
     executor = ToolExecutor()
-    executor.register(_tool(enabled=True), lambda invocation, context: {"ok": True})
+    executor.register(
+        _tool(enabled=True, max_calls_per_session=2), lambda invocation, context: {"ok": True}
+    )
     invocation = _invocation(arguments={"scenario_id": "scenario-1"})
     approval = _approval(invocation)
     first = executor.execute(
@@ -179,7 +194,7 @@ def test_approval_requires_consumer_and_cannot_be_replayed() -> None:
         _profile(CapabilityLevel.ASK_FIRST),
         _context(),
         approval,
-        approval_consumer=consume_agent_approval,
+        approval_consumer=lambda approval: consume_agent_approval(approval, now=_NOW),
         now=_NOW,
     )
     assert second.status == "SUCCEEDED"
@@ -188,7 +203,7 @@ def test_approval_requires_consumer_and_cannot_be_replayed() -> None:
         _profile(CapabilityLevel.ASK_FIRST),
         _context(),
         approval,
-        approval_consumer=consume_agent_approval,
+        approval_consumer=lambda approval: consume_agent_approval(approval, now=_NOW),
         now=_NOW,
     )
     assert third.status == "FAILED"
@@ -205,14 +220,14 @@ def test_external_side_effects_always_require_approval() -> None:
         _invocation(arguments={"scenario_id": "scenario-1"}), _profile(), _context(), now=_NOW
     )
     assert result.status == "CANCELLED"
-    assert result.reasons == ("external side effects require human approval",)
+    assert result.reasons == ("human approval required",)
     invocation = _invocation(arguments={"scenario_id": "scenario-1"})
     approved = executor.execute(
         invocation.model_copy(update={"invocation_id": "invocation-approved"}),
         _profile(),
         _context(),
         _approval(invocation),
-        approval_consumer=consume_agent_approval,
+        approval_consumer=lambda approval: consume_agent_approval(approval, now=_NOW),
         now=_NOW,
     )
     assert approved.status == "SUCCEEDED"
@@ -241,3 +256,14 @@ def test_audit_event_contains_traceability_fields() -> None:
     assert event.action == "agent.tool.execute"
     assert event.metadata["request_hash"] == result.request_hash
     assert event.decision.value == "ALLOW"
+
+
+def test_tool_requires_scenario_read_grant_for_agent() -> None:
+    executor = ToolExecutor()
+    executor.register(_tool(enabled=True), lambda invocation, context: {"unexpected": True})
+    context = _context().model_copy(update={"object_grants": frozenset()})
+    result = executor.execute(
+        _invocation(arguments={"scenario_id": "scenario-1"}), _profile(), context, now=_NOW
+    )
+    assert result.status == "FAILED"
+    assert result.reasons == ("no role or object grant permits access",)

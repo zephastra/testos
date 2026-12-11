@@ -1,6 +1,6 @@
 import os
 import shutil
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from threading import Event
 
 import pytest
@@ -35,7 +35,7 @@ def test_k6_executes_and_exports_raw_points(tmp_path) -> None:
     context = DriverContext(
         run_id="integration-k6-run",
         workdir=tmp_path,
-        deadline=datetime.now(timezone.utc) + timedelta(seconds=30),
+        deadline=datetime.now(UTC) + timedelta(seconds=30),
         cancel_event=Event(),
     )
     driver = K6Driver()

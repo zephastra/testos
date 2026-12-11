@@ -103,7 +103,7 @@ uv run testos run examples/scenarios/http_smoke_compose.yaml
 uv run testos report <run-id>
 ```
 
-Compose 会先运行数据库迁移，再启动 API、Worker 和 Web。Web 控制台暴露在 `http://127.0.0.1:3000`，参考应用暴露在 `http://127.0.0.1:9001`，MinIO 控制台暴露在 `http://127.0.0.1:9002`。
+Compose 会先运行数据库迁移，再启动 API、Worker 和 Web。Web 控制台暴露在 `http://127.0.0.1:3000`，参考应用暴露在 `http://127.0.0.1:9001`。默认使用共享证据卷。需要开发对象存储时，可以通过 `--profile object-storage` 启动 MinIO，并通过 `TESTOS_MINIO_IMAGE` 指定可拉取的镜像。
 
 本地开发时需要分别启动参考应用、API 和 Worker，并确保 PostgreSQL 已执行迁移：
 
@@ -135,7 +135,7 @@ uv run testos-worker
 
 ## AI 测试与个人中心
 
-个人中心 `/account` 支持真实资料、密码与会话管理。`/ai-settings` 配置兼容 OpenAI 的模型及授权目标，`/ai-tests` 提交需求、审查计划、执行与下载固定回放配置。详见 [AI 测试首版](docs/ai-testing.md)，包含凭据配置、预算、数据隔离、清理失败处理和已知范围。
+个人中心 `/account` 支持真实资料、密码与会话管理。`/ai-settings` 配置兼容 OpenAI 的模型及授权目标，`/ai-tests` 提交需求、审查计划、执行与下载固定回放配置。详见 [AI 测试首版](docs/ai-testing.md) 和 [AI 测试演进方案](docs/ai-testing-roadmap.md)，包含凭据配置、预算、数据隔离、清理失败处理和已知范围。
 
 OS 风格系统主页、专注模式与失败态工作区说明见 [系统工作空间](docs/os-workspace.md)。
 

@@ -2216,7 +2216,7 @@ provides-extras = ["web", "windows"]
 
 [[package]]
 name = "testos-k6"
-version = "0.2.0"
+version = "0.3.0"
 source = { editable = "drivers/k6" }
 dependencies = [
     { name = "psutil" },

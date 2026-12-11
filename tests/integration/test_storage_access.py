@@ -2,7 +2,6 @@ import os
 from uuid import uuid4
 
 import pytest
-
 from testos_contracts import (
     AccessDecision,
     AuditEvent,
@@ -79,7 +78,12 @@ def test_object_grants_are_tenant_scoped_and_revocable() -> None:
     )
     save_object_grant(grant, _event(tenant_id, resource, str(uuid4())))
 
-    assert list_object_grants(tenant_id, "operator-1") == [grant]
+    returned = list_object_grants(tenant_id, "operator-1")
+    assert returned == [
+        grant.model_copy(
+            update={"resource": resource.model_copy(update={"owner_principal_id": None})}
+        )
+    ]
     assert list_object_grants(f"other-{tenant_id}", "operator-1") == []
     assert [record.id for record in list_scenarios(tenant_id)] == [scenario.id]
     assert list_scenarios(f"other-{tenant_id}") == []

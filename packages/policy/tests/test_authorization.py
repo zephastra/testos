@@ -10,6 +10,7 @@ from testos_contracts import (
     ResourceRef,
     TenantStatus,
 )
+from testos_policy import authorize, require_permission
 
 
 def _context(**updates: object) -> AccessContext:
@@ -58,7 +59,7 @@ def test_object_grant_allows_specific_resource_only() -> None:
     grant = ObjectGrant(
         resource=resource,
         principal_id="user-1",
-        permissions={Permission.RUN_SUBMIT},
+        permissions=frozenset({Permission.RUN_SUBMIT}),
     )
     context = _context(object_grants={grant})
     assert authorize(context, Permission.RUN_SUBMIT, resource).decision == AccessDecision.ALLOW
@@ -72,7 +73,7 @@ def test_grant_matching_ignores_cached_owner_metadata() -> None:
     grant = ObjectGrant(
         resource=_resource(),
         principal_id="user-1",
-        permissions={Permission.RUN_READ},
+        permissions=frozenset({Permission.RUN_READ}),
     )
     context = _context(roles=set(), object_grants={grant})
     assert authorize(context, Permission.RUN_READ, resource).decision == AccessDecision.ALLOW
@@ -83,7 +84,7 @@ def test_access_management_cannot_be_delegated() -> None:
     grant = ObjectGrant(
         resource=resource,
         principal_id="user-1",
-        permissions={Permission.ACCESS_MANAGE},
+        permissions=frozenset({Permission.ACCESS_MANAGE}),
     )
     context = _context(roles=set(), object_grants={grant})
     assert authorize(context, Permission.ACCESS_MANAGE, resource).decision == AccessDecision.DENY

@@ -1,9 +1,8 @@
 import pytest
-
 from testos_contracts import ExecutionStatus, PerformanceScenario, Run, RunObservations
 from testos_driver_sdk import DriverContext, DriverRegistry
-from testos_k6.plugin import K6Adapter, MANIFEST
 from testos_evidence import FileSystemEvidenceStore
+from testos_k6.plugin import MANIFEST, K6Adapter
 from testos_worker import RunService
 
 

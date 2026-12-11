@@ -8,12 +8,11 @@ from uuid import uuid4
 
 from testos_contracts import ExecutionStatus, GuiReport, GuiScenario, GuiStepRecord
 from testos_evidence import FileSystemEvidenceStore
-from testos_kernel.functional import decide_functional
-
 from testos_gui.actions import action_type
 from testos_gui.base import DriverContext, TestDriver
 from testos_gui.web import WebPlaywrightDriver
 from testos_gui.windows import WindowsUIADriver
+from testos_kernel.functional import decide_functional
 
 
 async def run_gui(

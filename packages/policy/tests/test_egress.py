@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from testos_contracts import TargetAuthorization
 from testos_policy import EgressPolicy, normalize_host, validate_target_authorization
@@ -31,7 +31,7 @@ def test_private_network_is_blocked_by_default() -> None:
 
 
 def test_authorization_rejects_rate_above_limit() -> None:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     authorization = TargetAuthorization(
         id="auth-1",
         target="target-1",
@@ -101,7 +101,7 @@ def test_explicit_loopback_does_not_allow_other_private_addresses() -> None:
 
 
 def test_authorization_rejects_future_verification_time() -> None:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     authorization = TargetAuthorization(
         id="auth-1",
         target="target-1",
@@ -128,7 +128,7 @@ def test_authorization_rejects_future_verification_time() -> None:
 
 
 def test_malformed_authorization_url_returns_reason() -> None:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     authorization = TargetAuthorization(
         id="auth-1",
         target="target-1",

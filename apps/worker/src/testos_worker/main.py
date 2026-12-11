@@ -31,8 +31,9 @@ from .workflows import execute_run_workflow, service  # noqa: E402
 def main() -> None:
     _lease = acquire_node_lease(service.node_id)
     reconcile_node_runs(service.node_id)
-    from .fixtures import recover_data_leases
     from testos_storage.ai import reconcile_planning
+
+    from .fixtures import recover_data_leases
     recover_data_leases(service.node_id)
     reconcile_planning(service.node_id)
     runtime = NodeRuntime(service.node_id, service.drivers)

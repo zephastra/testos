@@ -1,6 +1,6 @@
 import hashlib
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from testos_contracts import (
     AccessContext,
@@ -57,7 +57,7 @@ def evaluate_agent_action(
     approval: HumanApproval | None = None,
     now: datetime | None = None,
 ) -> AgentActionDecision:
-    evaluated_at = now or datetime.now(timezone.utc)
+    evaluated_at = now or datetime.now(UTC)
     if profile.tenant_id != context.tenant_id:
         return _decision(request, AgentActionOutcome.DENY, "agent profile tenant mismatch")
     if context.principal_kind != PrincipalKind.AGENT:
@@ -118,7 +118,7 @@ def consume_agent_approval(
     approval: HumanApproval,
     now: datetime | None = None,
 ) -> HumanApproval:
-    consumed_at = now or datetime.now(timezone.utc)
+    consumed_at = now or datetime.now(UTC)
     if approval.status != ApprovalStatus.APPROVED:
         raise ValueError("only an approved approval can be consumed")
     if approval.expires_at <= consumed_at:

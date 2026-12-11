@@ -199,6 +199,9 @@ def acquire_node_lease(node_id: str) -> Connection:
     if not held:
         connection.close()
         raise RuntimeError(f"another Worker already owns node {node_id}")
+    # The advisory lock is session-scoped. End the transaction so DBOS can
+    # create indexes concurrently during startup while the node stays leased.
+    connection.commit()
     return connection
 
 

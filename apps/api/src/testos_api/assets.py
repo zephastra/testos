@@ -1,6 +1,5 @@
 import json
 from typing import Annotated, Any
-from testos_contracts.traceability import BrowserCaseCheck
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -8,6 +7,7 @@ from testos_contracts import (
     AccessContext,
     AccessDecision,
     AuditEvent,
+    BrowserScenario,
     DatasetInput,
     PerformanceScenario,
     Permission,
@@ -17,8 +17,8 @@ from testos_contracts import (
     ResourceRef,
     TestAsset,
     TestCaseInput,
-    BrowserScenario,
 )
+from testos_contracts.traceability import BrowserCaseCheck
 from testos_kernel.traceability import project_coverage
 from testos_policy import authorize
 from testos_storage import append_audit_event, get_run
@@ -175,11 +175,27 @@ def resolve_trace(
         cases.append(asset.model_dump(mode="json"))
         preparation_needed |= bool(case.preconditions.strip())
         for check in case.checks:
-            if isinstance(scenario,BrowserScenario):
-                if not isinstance(check,BrowserCaseCheck) or check.step_index>=len(scenario.steps):raise HTTPException(status_code=422,detail="浏览器场景需要有效的浏览器检查绑定")
-                step=scenario.steps[check.step_index]
-                if step.get("type")!="assert" or json.dumps(step.get("assertion"),sort_keys=True,separators=(",",":"),ensure_ascii=False)!=check.expression:raise HTTPException(status_code=422,detail="场景断言与用例冻结的断言不一致")
-            elif isinstance(check,BrowserCaseCheck):raise HTTPException(status_code=422,detail="性能场景不能绑定浏览器检查")
+            if isinstance(scenario, BrowserScenario):
+                if not isinstance(check, BrowserCaseCheck) or check.step_index >= len(
+                    scenario.steps
+                ):
+                    raise HTTPException(
+                        status_code=422, detail="浏览器场景需要有效的浏览器检查绑定"
+                    )
+                step = scenario.steps[check.step_index]
+                if (
+                    step.get("type") != "assert"
+                    or json.dumps(
+                        step.get("assertion"),
+                        sort_keys=True,
+                        separators=(",", ":"),
+                        ensure_ascii=False,
+                    )
+                    != check.expression
+                ):
+                    raise HTTPException(status_code=422, detail="场景断言与用例冻结的断言不一致")
+            elif isinstance(check, BrowserCaseCheck):
+                raise HTTPException(status_code=422, detail="性能场景不能绑定浏览器检查")
             ref = check.requirement
             requirement = _load(context, "requirement", ref.id, ref.version)
             if latest_requirements.get(ref.id) != ref.version:

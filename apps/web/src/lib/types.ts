@@ -15,8 +15,22 @@ export interface Session {
   roles: Role[];
 }
 
+interface PerformanceOperation {
+    id: string;
+    path: string;
+    contains: string;
+}
+
 export interface Scenario {
-  spec?: { test_cases?: VersionRef[]; target_url: string; [key: string]: unknown };
+  spec?: {
+    test_cases?: VersionRef[];
+    target_url: string;
+    stages?: { duration: string; target: number }[];
+    measurement?: { min_samples: number };
+    slo?: { metric: string; expression: string }[];
+    driver_options?: { operations?: PerformanceOperation[] };
+    [key: string]: unknown;
+  };
   id: string;
   tenant_id: string;
   owner_principal_id: string;
@@ -135,4 +149,18 @@ export interface AIRequirement {id:string;title:string;source_quote:string;expec
 export interface AIPlan {title:string;summary:string;requirements:AIRequirement[];cases:{id:string;title:string;requirement_id:string;steps:Record<string,unknown>[]}[];questions:string[];limitations:string[];data_effects:string;}
 export interface AITask {id:string;status:string;created_at:string;data:{request:{goal:string;requirements:string;target_url:string;target:string;authorization:string;environment:string;data_mode:string;timeout_seconds:number};plan?:AIPlan;plan_hash?:string;error?:string;model:string;events:{stage:string;at:string;message:string}[];model_call?:{model:string;usage?:{total_tokens?:number};calls:number};runs:{id:string;plan_hash:string;approved_by:string;approved_at:string}[]};}
 export interface AITarget {id:string;target:string;host:string;ports:number[];schemes:string[];path_prefixes:string[];expires_at:string;}
+export interface AIConnections {
+    encryption_ready: boolean;
+    max_daily_plans: number;
+    connections: {
+        id: string;
+        name: string;
+        model: string;
+        base_url: string;
+        revision: string;
+        max_output_tokens: number;
+        has_key: boolean;
+        is_default: boolean;
+    }[];
+}
 export interface AIProvider {configured:boolean;encryption_ready:boolean;has_key:boolean;base_url?:string;model?:string;max_output_tokens?:number;max_daily_plans?:number;}

@@ -7,6 +7,8 @@ from typing import Any
 
 from testos_contracts import PerformanceScenario, RunObservations
 
+from .operations import operations_for
+
 
 @dataclass(frozen=True)
 class K6RunResult:
@@ -23,9 +25,11 @@ class K6RunResult:
 
 def _metric_values(metrics: dict[str, Any], name: str) -> dict[str, Any]:
     metric = metrics.get(name, {})
-    if "values" in metric:
-        return metric["values"]
-    return metric
+    if isinstance(metric, dict):
+        values = metric.get("values", metric)
+        if isinstance(values, dict):
+            return values
+    return {}
 
 
 def _percentile(values: list[float], percentile: float) -> float:
@@ -52,7 +56,7 @@ def parse_points(
     generator_cpu_sustained_max_seconds: float | None = None,
     dropped_iterations: int = 0,
 ) -> RunObservations:
-    points: list[tuple[str, float, float]] = []
+    points: list[tuple[str, float, float, str | None]] = []
     for line in points_path.read_text(encoding="utf-8").splitlines():
         if not line.strip():
             continue
@@ -65,24 +69,25 @@ def parse_points(
                 payload["metric"],
                 _timestamp(data["time"]),
                 float(data["value"]),
+                (data.get("tags") or {}).get("operation"),
             )
         )
 
     if not points:
         raise ValueError("k6 output contains no metric points")
 
-    start_time = min(timestamp for _, timestamp, _ in points)
+    start_time = min(timestamp for _, timestamp, _, _ in points)
     steady_seconds = scenario.steady_state_seconds
     window_start = start_time + scenario.measurement.start_after_seconds
     window_end = window_start + steady_seconds
     window = [
-        (metric, value)
-        for metric, timestamp, value in points
+        (metric, value, operation)
+        for metric, timestamp, value, operation in points
         if window_start <= timestamp < window_end
     ]
 
-    durations = [value for metric, value in window if metric == "http_req_duration"]
-    failures = [value for metric, value in window if metric == "http_req_failed"]
+    durations = [value for metric, value, _ in window if metric == "http_req_duration"]
+    failures = [value for metric, value, _ in window if metric == "http_req_failed"]
     request_count = len(durations)
     error_count = sum(1 for value in failures if value > 0)
 
@@ -97,6 +102,25 @@ def parse_points(
             }
         )
     metrics["http_req_failed.rate"] = error_count / request_count if request_count else 0.0
+    operations = operations_for(scenario)
+    if operations:
+        workflows = [value for name, value, _ in window if name == "testos_workflow_failed"]
+        if workflows:
+            metrics["workflow_failed.rate"] = sum(workflows) / len(workflows)
+            metrics["workflow_completed.count"] = float(len(workflows))
+        for operation in operations:
+            samples = [value for metric, value, tag in window if tag == operation.id
+                       and metric == "testos_operation_result"]
+            elapsed = [value for metric, value, tag in window if tag == operation.id
+                       and metric == "http_req_duration"]
+            name = f"operation_{operation.id}"
+            metrics[f"{name}.count"] = float(len(samples))
+            if samples:
+                metrics[f"{name}.rate"] = sum(value > 0 for value in samples) / len(samples)
+                metrics[f"{name}.http_failed"] = float(samples.count(1))
+                metrics[f"{name}.assertion_failed"] = float(samples.count(2))
+            if elapsed:
+                metrics[f"{name}.p95"] = _percentile(elapsed, 95)
 
     return RunObservations(
         run_id=run_id,

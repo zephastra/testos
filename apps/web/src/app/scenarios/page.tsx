@@ -18,6 +18,7 @@ export default function ScenariosPage() {
     const cases = useData<TestAsset<CaseData>[]>("/test-cases?latest=false", []);
     const datasets = useData<TestAsset<DatasetData>[]>("/datasets?latest=false", []);
     const [open, setOpen] = useState(false);
+    const [operationCount, setOperationCount] = useState(0);
     const [busy, setBusy] = useState(false);
     const [actionError, setActionError] = useState<string | null>(null);
     const canCreate = hasRole(session?.roles ?? [], ["owner", "admin", "operator"]);
@@ -29,10 +30,22 @@ export default function ScenariosPage() {
         const duration = Number(f.get("duration"));
         const testCases = f.getAll("test_cases").map(value => { const [id, version] = String(value).split("@"); return { id, version: Number(version) }; });
         const spec = { test_cases: testCases, kind: "performance", id: String(f.get("id")), target: String(f.get("target")), environment: "local", authorization: String(f.get("authorization")), executor: String(f.get("executor")), target_url: String(f.get("url")), stages: [{ duration: "2s", target: Number(f.get("vus")) }, { duration: `${duration}s`, target: Number(f.get("vus")) }], measurement: { window: "steady_state", start_after_seconds: 2, steady_state_seconds: duration, min_samples: 10 }, slo: [{ metric: "http_req_duration", expression: `p(95)<${f.get("p95")}` }, { metric: "http_req_failed", expression: "rate<0.01" }] };
-        const payload = kind === "browser" ? { kind: "browser", id: spec.id, target: spec.target, environment: spec.environment, authorization: spec.authorization, executor: spec.executor, target_url: spec.target_url, timeout_seconds: 60, steps: [{ type: "assert", assertion: { kind: "text_contains", locator: { strategy: "css", value: "body" }, text: String(f.get("expected")) } }, { type: "screenshot", name: "result" }] } : spec;
+        const operations = Array.from({ length: kind === "performance" ? operationCount : 0 }, (_, index) => ({
+            id: String(f.get(`operation-id-${index}`)),
+            path: String(f.get(`operation-path-${index}`)),
+            contains: String(f.get(`operation-contains-${index}`)),
+        }));
+        const performance = operations.length ? {
+            ...spec,
+            driver_options: { operations },
+            measurement: { ...spec.measurement, min_samples: Number(f.get("min-samples")) },
+            slo: [...spec.slo, { metric: "workflow_failed", expression: `rate<=${Number(f.get("workflow-failed")) / 100}` }],
+        } : spec;
+        const payload = kind === "browser" ? { kind: "browser", id: spec.id, target: spec.target, environment: spec.environment, authorization: spec.authorization, executor: spec.executor, target_url: spec.target_url, timeout_seconds: 60, steps: [{ type: "assert", assertion: { kind: "text_contains", locator: { strategy: "css", value: "body" }, text: String(f.get("expected")) } }, { type: "screenshot", name: "result" }] } : performance;
         try {
             await request("/scenarios", session?.access_token, { method: "POST", body: JSON.stringify(payload) });
             setOpen(false);
+            setOperationCount(0);
             reload();
         }
         catch (e) {
@@ -49,6 +62,20 @@ export default function ScenariosPage() {
         if (refs.length && (cases.error || datasets.error || cases.loading || datasets.loading)) {
             setActionError(tr("用例和数据尚未加载，请稍后重试。"));
             return;
+        }
+        const operations = scenario.spec.driver_options?.operations ?? [];
+        if (operations.length) {
+            const stageSummary = scenario.spec.stages?.map(stage => `${stage.duration} · ${stage.target} VU`).join("\n");
+            const thresholds = scenario.spec.slo?.map(slo => `${slo.metric} ${slo.expression}`).join("\n");
+            if (!window.confirm([
+                tr("确认操作、负载、验收阈值和数据影响"),
+                scenario.spec.target_url,
+                ...operations.map(operation => `${operation.id} · GET ${operation.path} · ${tr("成功时响应应包含")} ${operation.contains}`),
+                stageSummary,
+                tr("最少请求样本") + " " + scenario.spec.measurement?.min_samples,
+                thresholds, tr("确认这些 GET 操作适合重复执行"),
+            ].filter(Boolean).join("\n")))
+                return;
         }
         const linked = cases.data.filter(c => refs.some(r => r.id === c.id && r.version === c.version));
         const preparation = linked.map(c => c.content.preconditions).filter(Boolean);
@@ -83,6 +110,18 @@ export default function ScenariosPage() {
   {kind === "browser" ? <div className="form-field"><label>{tr("页面应包含的文本")}</label><input name="expected" defaultValue="processed" required/></div> : <>
   <div className="form-row"><div className="form-field"><label>{tr("测量时长（秒）")}</label><input name="duration" type="number" min="2" max="60" defaultValue="5" required/></div><div className="form-field"><label>{tr("虚拟用户数（VU）")}</label><input name="vus" type="number" min="1" max="10" defaultValue="1" required/></div></div>
   <div className="form-field"><label>{tr("关联用例版本（可多选）")}</label><select name="test_cases" multiple size={4}>{cases.data.map(c => <option key={`${c.id}@${c.version}`} value={`${c.id}@${c.version}`}>{c.content.title} · {c.id}@{c.version}</option>)}</select><p className="form-hint">{tr("关联检查会实际参与判定。同次运行的用例必须引用相同的数据版本。")}<Link href="/test-design">{tr("管理需求、用例与数据")}</Link></p></div>
-  <div className="form-field"><label>{tr("p95 延迟上限（ms）")}</label><input name="p95" type="number" min="1" defaultValue="500" required/></div></>}
+  <div className="form-field"><label>{tr("p95 延迟上限（ms）")}</label><input name="p95" type="number" min="1" defaultValue="500" required/></div>
+  <h3>{tr("只读业务操作")}</h3>
+  {Array.from({ length: operationCount }, (_, index) => <div className="form-row" key={index}>
+    <div className="form-field"><label htmlFor={`operation-id-${index}`}>{tr("操作名称")}</label><input id={`operation-id-${index}`} name={`operation-id-${index}`} pattern="[a-z][a-z0-9_\-]{0,31}" required/></div>
+    <div className="form-field"><label htmlFor={`operation-path-${index}`}>{tr("目标内路径")}</label><input id={`operation-path-${index}`} name={`operation-path-${index}`} placeholder="/orders" maxLength={200} required/></div>
+    <div className="form-field"><label htmlFor={`operation-contains-${index}`}>{tr("成功时响应应包含")}</label><input id={`operation-contains-${index}`} name={`operation-contains-${index}`} maxLength={120} required/></div>
+  </div>)}
+  {operationCount > 0 ? <div className="form-row">
+    <div className="form-field"><label htmlFor="min-samples">{tr("最少请求样本")}</label><input id="min-samples" name="min-samples" type="number" min="1" defaultValue="3" required/></div>
+    <div className="form-field"><label htmlFor="workflow-failed">{tr("流程失败率上限（%）")}</label><input id="workflow-failed" name="workflow-failed" type="number" min="0" max="100" step="0.1" defaultValue="0" required/></div></div> : null}
+  <button type="button" className="button button-secondary" disabled={operationCount === 8} onClick={() => setOperationCount(operationCount + 1)}>{tr("添加操作")}</button>
+  {operationCount ? <button type="button" className="button button-secondary" onClick={() => setOperationCount(operationCount - 1)}>{tr("移除操作")}</button> : null}
+  </>}
   {actionError ? <p role="alert">{actionError}</p> : null}</div><div className="modal-footer"><button type="button" className="button button-secondary" onClick={() => setOpen(false)}>{tr("取消")}</button><button className="button button-primary" disabled={busy}>{tr("保存场景")}</button></div></form></Modal></>;
 }

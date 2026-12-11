@@ -5,9 +5,9 @@ from typing import Any
 
 import pytest
 from pydantic import ValidationError
+from testos_cli.local_gui import run_gui
 from testos_contracts import GuiScenario, Outcome, ReleaseDecision, Validity
 from testos_evidence import FileSystemEvidenceStore
-from testos_cli.local_gui import run_gui
 from testos_gui.base import DriverContext, StepExecutionResult
 from testos_gui.verifiers import verify_file_assertion
 
@@ -210,7 +210,7 @@ def test_cli_requires_local_execution_flag(tmp_path: Path) -> None:
 
     file = tmp_path / "scenario.json"
     file.write_text(scenario().model_dump_json())
-    result = CliRunner().invoke(app, ["gui-run", str(file)])
+    result = CliRunner().invoke(app, ["gui-run", str(file)], standalone_mode=False)
     assert result.exit_code != 0
-    assert "--allow-local-execution" in result.output
+    assert "GUI execution requires --allow-local-execution" in str(result.exception)
     assert not (tmp_path / "evidence").exists()

@@ -2,10 +2,15 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import entry_points
 from typing import Any
-from testos_contracts import TestCaseInput
-from testos_contracts.traceability import BrowserCaseCheck
 
-from testos_contracts import BrowserScenario, DriverResult, PerformanceScenario, Scenario
+from testos_contracts import (
+    BrowserScenario,
+    DriverResult,
+    PerformanceScenario,
+    Scenario,
+    TestCaseInput,
+)
+from testos_contracts.traceability import BrowserCaseCheck
 from testos_kernel import decide, evaluate_validity
 from testos_kernel.functional import decide_functional
 from testos_kernel.traceability import evaluate_linked_checks

@@ -1,5 +1,4 @@
 import pytest
-
 from testos_evidence import FileSystemEvidenceStore, redact_text
 
 

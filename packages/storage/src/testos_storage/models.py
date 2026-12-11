@@ -1,11 +1,11 @@
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import (
+    JSON,
     BigInteger,
     DateTime,
     Identity,
-    JSON,
     String,
     Text,
     UniqueConstraint,
@@ -46,7 +46,7 @@ class ScenarioModel(Base):
     spec: Mapped[dict[str, Any]] = mapped_column(JSON)
     spec_hash: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
 
 
@@ -118,7 +118,7 @@ class ArtifactModel(Base):
     retention_class: Mapped[str] = mapped_column(String(64), default="default")
     legal_hold: Mapped[bool] = mapped_column(default=False)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
 
 
@@ -173,7 +173,7 @@ class UserModel(Base):
     status: Mapped[str] = mapped_column(String(32), default="ACTIVE", index=True)
     password_hash: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
 
 
@@ -200,7 +200,7 @@ class WorkspaceModel(Base):
     name: Mapped[str] = mapped_column(String(256))
     status: Mapped[str] = mapped_column(String(32), default="ACTIVE")
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
 
 
@@ -214,7 +214,7 @@ class ProjectModel(Base):
     name: Mapped[str] = mapped_column(String(256))
     status: Mapped[str] = mapped_column(String(32), default="ACTIVE")
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
 
 
@@ -227,7 +227,7 @@ class SessionModel(Base):
     tenant_id: Mapped[str] = mapped_column(String(128), index=True)
     principal_id: Mapped[str] = mapped_column(String(128), index=True)
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -262,7 +262,7 @@ class AuditAnchorModel(Base):
     event_hash: Mapped[str] = mapped_column(String(64))
     anchor_hash: Mapped[str] = mapped_column(String(64), unique=True)
     anchored_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
     external_reference: Mapped[str | None] = mapped_column(Text, nullable=True)
 
@@ -280,13 +280,15 @@ class ExperimentModel(Base):
     statistical_method: Mapped[str] = mapped_column(String(128), default="median_bootstrap")
     conclusion: Mapped[str] = mapped_column(String(32), default="INCONCLUSIVE")
     created_at: Mapped[datetime] = mapped_column(
-        DateTime(timezone=True), default=lambda: datetime.now(timezone.utc)
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
     )
 
 
 class DriverInstallationModel(Base):
     __tablename__ = "driver_installations"
-    __table_args__ = (UniqueConstraint("tenant_id", "driver_id", "node_id", name="uq_driver_installation"),)
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "driver_id", "node_id", name="uq_driver_installation"),
+    )
     id: Mapped[str] = mapped_column(String(128), primary_key=True)
     tenant_id: Mapped[str] = mapped_column(String(128), index=True)
     driver_id: Mapped[str] = mapped_column(String(128))
@@ -309,38 +311,40 @@ class NodeAccessModel(Base):
 
 
 class AIProviderModel(Base):
-    __tablename__="ai_providers"
-    tenant_id: Mapped[str]=mapped_column(String(128),primary_key=True)
-    configuration: Mapped[dict[str,Any]]=mapped_column(JSON)
-    encrypted_key: Mapped[str | None]=mapped_column(Text,nullable=True)
+    __tablename__ = "ai_providers"
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    configuration: Mapped[dict[str, Any]] = mapped_column(JSON)
+    encrypted_key: Mapped[str | None] = mapped_column(Text, nullable=True)
+
 
 class AITaskModel(Base):
-    __tablename__="ai_tasks"
-    id: Mapped[str]=mapped_column(String(128),primary_key=True)
-    tenant_id: Mapped[str]=mapped_column(String(128),index=True)
-    principal_id: Mapped[str]=mapped_column(String(128))
-    node_id: Mapped[str]=mapped_column(String(128))
-    status: Mapped[str]=mapped_column(String(32),index=True)
-    data: Mapped[dict[str,Any]]=mapped_column(JSON)
-    created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True))
-    updated_at: Mapped[datetime]=mapped_column(DateTime(timezone=True))
+    __tablename__ = "ai_tasks"
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), index=True)
+    principal_id: Mapped[str] = mapped_column(String(128))
+    node_id: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(32), index=True)
+    data: Mapped[dict[str, Any]] = mapped_column(JSON)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+
 
 class DataLeaseModel(Base):
-    __tablename__="data_leases"
-    run_id: Mapped[str]=mapped_column(String(128),primary_key=True)
-    tenant_id: Mapped[str]=mapped_column(String(128),index=True)
-    node_id: Mapped[str]=mapped_column(String(128))
-    provider: Mapped[str]=mapped_column(String(128))
-    status: Mapped[str]=mapped_column(String(32))
-    data: Mapped[dict[str,Any]]=mapped_column(JSON)
-    updated_at: Mapped[datetime]=mapped_column(DateTime(timezone=True))
+    __tablename__ = "data_leases"
+    run_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(128), index=True)
+    node_id: Mapped[str] = mapped_column(String(128))
+    provider: Mapped[str] = mapped_column(String(128))
+    status: Mapped[str] = mapped_column(String(32))
+    data: Mapped[dict[str, Any]] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
 
 
 class AITargetModel(Base):
-    __tablename__="ai_targets"
-    tenant_id: Mapped[str]=mapped_column(String(128),primary_key=True)
-    id: Mapped[str]=mapped_column(String(128),primary_key=True)
-    configuration: Mapped[dict[str,Any]]=mapped_column(JSON)
+    __tablename__ = "ai_targets"
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    configuration: Mapped[dict[str, Any]] = mapped_column(JSON)
 
 
 class RegressionModel(Base):

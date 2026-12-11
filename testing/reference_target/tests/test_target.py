@@ -1,5 +1,4 @@
 from fastapi.testclient import TestClient
-
 from testos_reference_target.main import app, state
 
 

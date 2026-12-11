@@ -1,8 +1,7 @@
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from uuid import uuid4
 
 from sqlalchemy import select
-
 from testos_contracts import (
     ApprovalStatus,
     HumanApproval,
@@ -39,7 +38,7 @@ def create_approval(
 ) -> HumanApproval:
     if not 60 <= expires_in_seconds <= 3600:
         raise ValueError("approval lifetime must be between 60 and 3600 seconds")
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     model = ApprovalModel(
         approval_id=str(uuid4()),
         request_hash=request_hash,
@@ -84,7 +83,7 @@ def decide_approval(
     approve: bool,
     reason: str,
 ) -> HumanApproval:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with tenant_scope(tenant_id), SessionLocal() as session:
         model = session.scalar(
             select(ApprovalModel)
@@ -129,7 +128,7 @@ def consume_approval(tenant_id: str, approval: HumanApproval) -> HumanApproval:
         )
         if model is None or model.status != ApprovalStatus.APPROVED.value:
             raise ValueError("approval is no longer approved")
-        if model.expires_at <= datetime.now(timezone.utc):
+        if model.expires_at <= datetime.now(UTC):
             model.status = ApprovalStatus.EXPIRED.value
             session.commit()
             raise ValueError("approval has expired")
@@ -141,7 +140,7 @@ def consume_approval(tenant_id: str, approval: HumanApproval) -> HumanApproval:
 
 
 def expire_approvals(tenant_id: str) -> int:
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     with tenant_scope(tenant_id), SessionLocal() as session:
         models = list(
             session.scalars(

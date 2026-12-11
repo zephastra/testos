@@ -13,11 +13,12 @@ from testos_driver_sdk import DriverContext, DriverRegistration
 from testos_driver_sdk.probes import probe_executable
 
 from .driver import K6Driver
+from .operations import operation_urls, operations_for
 
 MANIFEST = DriverManifest(
     id="k6",
     name="k6 HTTP 性能测试",
-    version="0.2.0",
+    version="0.3.0",
     engine="Grafana k6",
     kinds=["performance"],
     platforms=["windows", "linux", "darwin"],
@@ -74,8 +75,9 @@ class K6Adapter:
         if request.kind != "performance":
             raise ValueError("k6 driver supports performance scenarios only")
         scenario = PerformanceScenario.model_validate(request.spec)
-        if scenario.driver_options:
-            raise ValueError("this driver version does not accept custom driver_options")
+        operations = operations_for(scenario)
+        if operations and not any(slo.metric == "workflow_failed" for slo in scenario.slo):
+            raise ValueError("multi-step scenarios require a workflow_failed rate SLO")
         self.engine.validate(scenario)
         return ExecutionResources(
             duration_seconds=scenario.total_duration_seconds,
@@ -88,6 +90,12 @@ class K6Adapter:
 
     def execute(self, context: DriverContext, request: ExecutionRequest) -> DriverResult:
         scenario = PerformanceScenario.model_validate(request.spec)
+        operations = operations_for(scenario)
+        if operations:
+            if context.authorize_url is None:
+                raise PermissionError("multi-step scenarios require target authorization")
+            for url in operation_urls(scenario, operations):
+                context.authorize_url(url)
         self.engine.stimulate(context, scenario)
         health = self.engine.health(context)
         if (

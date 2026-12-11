@@ -1,5 +1,4 @@
 import pytest
-
 from testos_storage.security import (
     create_session_token,
     hash_password,
