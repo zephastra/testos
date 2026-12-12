@@ -16,6 +16,8 @@ reports/
 work/
 
 testos-results/
+/.codex/hooks.json
+/.codebuddy/settings.local.json
 
 .workbuddy/
 node_modules/

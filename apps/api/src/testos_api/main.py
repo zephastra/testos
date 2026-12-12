@@ -11,6 +11,8 @@ from .admin import router as admin_router
 from .ai_routes import router as ai_router
 from .assets import router as assets_router
 from .driver_routes import router as driver_router
+from .impact import router as impact_router
+from .independent import router as independent_router
 from .integration_routes import router as integration_router
 from .regression_routes import router as regression_router
 from .routes import router
@@ -56,5 +58,7 @@ def run() -> None:
 
 
 app.include_router(regression_router)
+app.include_router(impact_router)
+app.include_router(independent_router)
 
 app.include_router(integration_router)

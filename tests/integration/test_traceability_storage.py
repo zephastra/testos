@@ -70,6 +70,7 @@ def test_versioned_links_data_and_coverage_roundtrip(tmp_path, monkeypatch):
         requirement = {
             "id": "req",
             "title": "Response latency",
+            "code_scope": {"repository": "team/shop", "paths": ["orders/"]},
             "description": "Latency requirement",
             "source_ref": "spec#latency",
             "source_version": "v1",
@@ -133,6 +134,42 @@ def test_versioned_links_data_and_coverage_roundtrip(tmp_path, monkeypatch):
         report = client.get(f"/runs/{run['id']}/report").json()
         assert report["traceability"]["snapshot"]["dataset"]["version"] == 1
         assert report["traceability"]["results"][0]["outcome"] == "PASS"
+        monkeypatch.setattr(
+            "testos_api.impact.changed_files",
+            lambda _, **kwargs: [{"path": "orders/read.py", "previous": "", "status": "modified"}],
+        )
+        query = {"repository": "team/shop", "head": "b" * 40, "base": "a" * 40}
+
+        def analyze():
+            response = client.post("/change-impact", json=query)
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        assert analyze()["rules"][0]["status"] == "NO_REGRESSION"
+        saved = client.post(
+            "/regressions",
+            json={"request_id": uuid4().hex, "source_run_id": run["id"], "title": "Order speed"},
+        )
+        assert saved.status_code == 200, saved.text
+        assert analyze()["rules"][0]["status"] == "NOT_RUN"
+        reg_id = saved.json()["id"]
+        submitted = client.post(
+            f"/regressions/{reg_id}/execute",
+            json={
+                "request_id": uuid4().hex,
+                "build_ref": "staging",
+                "commit_sha": query["head"],
+                "confirm_data_effects": True,
+            },
+        )
+        assert submitted.status_code == 200, submitted.text
+        candidate = submitted.json()["run"]["id"]
+        service.execute(candidate)
+        data = analyze()
+        assert data["rules"][0]["tests"][0]["run_id"] == candidate
+        assert data["gate"] == "INCONCLUSIVE"  # No baseline at submission.
+        query["head"] = "c" * 40
+        assert analyze()["rules"][0]["status"] == "NOT_RUN"
         requirement["source_version"] = "v2"
         assert client.post("/requirements", json=requirement).json()["version"] == 2
         assert client.get("/requirements/coverage").json()[0]["status"] == "NEEDS_REVIEW"
@@ -147,6 +184,7 @@ def test_versioned_links_data_and_coverage_roundtrip(tmp_path, monkeypatch):
         assert len(client.get("/requirements?latest=false").json()) == 2
         # A draft requirement can have passing measurements, but cannot release.
         requirement["confirmed"] = False
+        requirement.pop("code_scope")
         assert client.post("/requirements", json=requirement).json()["version"] == 3
         case["checks"][0]["requirement"]["version"] = 3
         assert client.post("/test-cases", json=case).json()["version"] == 2
@@ -157,6 +195,9 @@ def test_versioned_links_data_and_coverage_roundtrip(tmp_path, monkeypatch):
         assert result.outcome.value == "PASS"
         assert result.release_decision.value == "UNDECIDED"
         assert client.get("/requirements/coverage").json()[0]["status"] == "NEEDS_REVIEW"
+        pending = analyze()
+        assert pending["gate"] == "INCONCLUSIVE"
+        assert pending["rules"][0]["status"] == "NEEDS_REVIEW"
         # One run cannot silently mix different dataset bindings.
         case["id"] = "case-without-data"
         case["dataset"] = None
@@ -173,6 +214,7 @@ def test_versioned_links_data_and_coverage_roundtrip(tmp_path, monkeypatch):
         )
         app.dependency_overrides[get_access_context] = lambda: other
         assert client.get("/requirements").json() == []
+        assert analyze()["rules"] == []
         assert client.post("/test-cases", json=case).status_code == 422
     finally:
         app.dependency_overrides.clear()

@@ -7,7 +7,7 @@ export const osApps = [
             return tr("首页");
         }, get description() {
             return tr("启动与恢复工作");
-        }, href: "/", Icon: Home },
+        }, href: "/console", Icon: Home },
     { id: "ai", get title() {
             return tr("AI 测试");
         }, get short() {

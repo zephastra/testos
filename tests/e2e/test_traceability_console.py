@@ -28,13 +28,13 @@ def test_traceability_console_roundtrip():
             errors = []
             page.on("pageerror", lambda error: errors.append(str(error)))
             try:
-                await page.goto(base)
+                await page.goto(base + "/console")
                 await page.wait_for_url("**/login")
                 await page.get_by_label("邮箱", exact=True).fill(os.environ["TESTOS_E2E_EMAIL"])
                 await page.get_by_label("密码", exact=True).fill(os.environ["TESTOS_E2E_PASSWORD"])
                 await page.get_by_role("button", name="进入控制台").click()
-                await page.wait_for_url(base + "/")
-                await page.get_by_role("link", name="需求与用例", exact=True).click()
+                await page.wait_for_url(base + "/console")
+                await page.get_by_role("link", name="资产", exact=True).click()
                 await page.get_by_role("button", name="新建需求", exact=True).click()
                 await page.locator("input[name=id]").fill(req_id)
                 await page.locator("input[name=title]").fill("验收：本机接口延迟")
@@ -93,7 +93,7 @@ def test_traceability_console_roundtrip():
                 assert report["traceability"]["snapshot"]["dataset"]["id"] == data_id
                 assert report["traceability"]["snapshot"]["preparation_confirmed_by"]
                 assert report["traceability"]["results"][0]["outcome"] == "PASS"
-                await page.get_by_role("link", name="需求与用例", exact=True).click()
+                await page.get_by_role("link", name="资产", exact=True).click()
                 row = page.get_by_role("row").filter(has_text=req_id)
                 await row.get_by_text("关联检查通过", exact=True).wait_for()
                 await row.get_by_role("button", name="修订").click()

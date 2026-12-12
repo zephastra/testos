@@ -8,7 +8,14 @@ import httpx
 import typer
 import yaml
 
+from .agent_commands import register_agent
+from .local_check import register
+from .start import register_start
+
 app = typer.Typer(help="TestOS command line interface")
+register(app)
+register_agent(app)
+register_start(app)
 
 
 def _api_url() -> str:
@@ -236,6 +243,67 @@ def ci_regression(
         typer.echo(str(exc), err=True)
         raise typer.Exit(2) from exc
     raise typer.Exit({"PASS": 0, "BLOCK": 1}.get(gate, 2))
+
+
+@app.command("impact-gate")
+def impact_gate(repository: str, pr: int, expected_head: str) -> None:
+    """Recalculate the live PR gate for a pinned revision using an authorized user session."""
+    from urllib.parse import urlsplit
+
+    url = _api_url().rstrip("/")
+    token = os.getenv("TESTOS_ACCESS_TOKEN")
+    try:
+        parsed = urlsplit(url)
+        if (
+            not token
+            or not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+            or (
+                parsed.scheme != "https"
+                and not (
+                    parsed.scheme == "http" and parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+                )
+            )
+        ):
+            raise ValueError("Set TESTOS_ACCESS_TOKEN and a trusted TESTOS_API_URL")
+        with httpx.Client(timeout=90, follow_redirects=False, trust_env=False) as client:
+            response = client.post(
+                url + "/change-impact",
+                headers={"Authorization": "Bearer " + token},
+                json={"repository": repository.lower(), "number": pr},
+            )
+            response.raise_for_status()
+            report = response.json()
+        if (
+            report["head"] != expected_head.lower()
+            or report["repository"] != repository.lower()
+            or report["pull_number"] != pr
+        ):
+            raise ValueError("PR changed. Recheck the reviewed revision.")
+        code = {"PASS": 0, "BLOCK": 1, "INCONCLUSIVE": 2}[report["gate"]]
+    except (ValueError, KeyError, TypeError, httpx.HTTPError) as exc:
+        typer.echo("Could not verify the pinned PR. " + str(exc), err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(json.dumps(report, ensure_ascii=False))
+    raise typer.Exit(code)
+
+
+@app.command("test-strength")
+def test_strength(source: Path, contract: Path) -> None:
+    """Check an integer predicate and measure the supplied examples against operator mutants."""
+    from testos_kernel.strength import Contract, strength
+
+    try:
+        report = strength(
+            source.read_text(encoding="utf8"), Contract.model_validate_json(contract.read_bytes())
+        )
+    except (OSError, ValueError, SyntaxError, TypeError) as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    typer.echo(json.dumps(report, ensure_ascii=False))
+    raise typer.Exit({"PASS": 0, "BLOCK": 1, "INCONCLUSIVE": 2}[report["gate"]])
 
 
 @app.command("mcp")

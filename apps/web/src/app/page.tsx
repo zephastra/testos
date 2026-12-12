@@ -1,32 +1,67 @@
 "use client";
-import { translate as tr, useLocale } from "@/lib/i18n";
 import Link from "next/link";
 import { useState } from "react";
-import { useRouter } from "next/navigation";
-import { ArrowRight, Sparkles, Play, ScanSearch, FileCheck2, Clock3, Server, Plug, Plus } from "lucide-react";
-import { useAuth, hasRole } from "@/components/providers";
-import { useData } from "@/lib/use-data";
-import { osApps } from "@/lib/os-apps";
-import { ErrorState, Loading, formatTime } from "@/components/ui";
-import type { AITask, Run, ExecutionNode, DriverInfo } from "@/lib/types";
-export default function SystemHome() {
-    useLocale();
-    const { session } = useAuth();
-    const router = useRouter();
-    const [goal, setGoal] = useState("");
-    const tasks = useData<AITask[]>("/ai/tasks", [], 5000, true);
-    const runs = useData<Run[]>("/runs", [], 5000, true);
-    const admin = hasRole(session?.roles ?? [], ["owner", "admin"]);
-    const nodes = useData<ExecutionNode[]>(admin ? "/execution-nodes" : null, [], 5000);
-    const drivers = useData<DriverInfo[]>(admin ? "/drivers" : null, [], 5000);
-    const apps = osApps.filter(a => a.id !== "home" && (!("admin" in a) || !a.admin || admin));
-    function start(value = goal) { if (value.trim())
-        sessionStorage.setItem(`testos.intent:${session?.tenant_id}:${session?.principal_id}`, JSON.stringify({ goal: value })); router.push("/ai-tests"); }
-    const ready = tasks.data.filter(t => t.status === "READY" && t.data.runs.length === 0);
-    const failed = runs.data.filter(r => ["ERROR", "UNKNOWN"].includes(r.execution_status) || r.outcome === "FAIL");
-    const needs = drivers.data.filter(d => d.availability !== "READY" && d.availability !== "DISABLED");
-    return <div className="os-home"><section className="os-home-hero"><span className="os-eyebrow">TESTING WORKSPACE</span><h1>{tr("今天，你想验证什么？")}</h1><p>{tr("从业务目标开始，让 AI 规划，让测试留下证据。")}</p><form className="os-intent-composer" onSubmit={e => { e.preventDefault(); start(); }}><textarea aria-label={tr("测试目标")} value={goal} onChange={e => setGoal(e.target.value)} placeholder={tr("例如：检查本次更新是否影响优惠券下单…")} maxLength={4000}/><div><span><FileCheck2 size={15}/>{tr("下一步可补充需求与测试环境")}</span><button className="button button-primary"><ArrowRight size={16}/>{tr("创建测试任务")}</button></div></form><div className="os-quick-actions"><button onClick={() => start(tr("验证核心业务流程"))}><Sparkles size={15}/>{tr("验证核心流程")}</button><Link href="/ai-tests"><Play size={15}/>{tr("回放已有测试")}</Link><Link href="/runs"><ScanSearch size={15}/>{tr("分析失败证据")}</Link></div></section>
- <div className="os-home-grid"><section className="os-panel"><div className="os-panel-heading"><h2><Clock3 size={18}/>{tr("继续工作")}</h2><Link href="/ai-tests">{tr("全部任务")}<ArrowRight size={14}/></Link></div>{tasks.error ? <ErrorState message={tasks.error} retry={tasks.reload}/> : tasks.loading ? <Loading /> : tasks.data.length ? tasks.data.slice(0, 4).map(t => <Link key={t.id} className="os-recent-task" href={`/workspace?task=${t.id}`}><div className="os-app-icon"><FileCheck2 size={22}/></div><div><strong>{t.data.plan?.title ?? t.data.request.goal}</strong><p>{formatTime(t.created_at)} · {t.data.runs.length}{tr("次执行")}</p></div><span className={`os-pill ${t.status === "ERROR" ? "danger" : t.status === "READY" ? "success" : "warning"}`}>{({ READY: tr("计划就绪"), PLANNING: tr("规划中"), QUEUED: tr("排队中"), NEEDS_INPUT: tr("待补充"), ERROR: tr("规划失败") } as Record<string, string>)[t.status] ?? t.status}</span><ArrowRight size={17}/></Link>) : <div className="os-home-empty"><Sparkles size={25}/><h3>{tr("你的第一个测试任务，从这里开始")}</h3><p>{tr("描述目标后，系统会先给出可审查的计划。")}</p><button className="button button-secondary" onClick={() => start()}>{tr("创建 AI 测试任务")}</button></div>}{!tasks.data.length && runs.data.length ? <div className="os-existing-runs"><h3>{tr("已有运行记录")}</h3>{runs.data.slice(0, 3).map(r => <Link key={r.id} href={`/workspace?run=${r.id}`}>{r.scenario_id}<span>{r.execution_status} · {r.outcome}</span><ArrowRight size={14}/></Link>)}</div> : null}</section>
- <section className="os-panel"><div className="os-panel-heading"><h2>{tr("需要你关注")}</h2></div><Link className="os-attention" href="/ai-tests"><FileCheck2 size={20}/><div><strong>{tasks.error ? tr("任务状态读取失败") : tr("{0} 份计划待首次执行", [ready.length])}</strong><p>{tr("审查验收标准与数据影响")}</p></div></Link><Link className="os-attention" href="/runs"><ScanSearch size={20}/><div><strong>{runs.error ? tr("运行状态读取失败") : tr("{0} 项失败或不明运行", [failed.length])}</strong><p>{tr("根据真实证据定位问题")}</p></div></Link>{admin ? <Link className="os-attention" href="/drivers"><Plug size={20}/><div><strong>{drivers.error ? tr("驱动状态读取失败") : tr("{0} 个驱动待处理", [needs.length])}</strong><p>{tr("配置与自检后可用于新任务")}</p></div></Link> : null}<div className="os-resource-summary"><Server size={17}/><span>{admin ? (nodes.error ? tr("节点状态不可用") : tr("{0} 个已启用节点在线", [nodes.data.filter(n => n.online && n.attached && n.enabled).length])) : tr("资源由管理员维护")}</span><small>{tr("实际状态 · 自动刷新")}</small></div></section></div>
- <section className="os-applications"><div className="os-panel-heading"><h2>{tr("应用与能力")}</h2><span>{tr("模块化工作空间")}</span></div><div className="os-app-tiles">{apps.filter(a => ["ai","regressions","integrations","assets","evidence","drivers"].includes(a.id)).map(a => <Link key={a.id} href={a.href}><div className="os-app-icon"><a.Icon size={24}/></div><div><strong>{a.title}</strong><p>{a.description}</p></div></Link>)}{admin ? <Link href="/drivers"><div className="os-app-icon"><Plus size={24}/></div><div><strong>{tr("添加能力")}</strong><p>{tr("接入已部署的测试适配器")}</p></div></Link> : null}</div></section></div>;
+import { ArrowRight, ArrowUpRight, Layers, GitPullRequest, ScanLine, Workflow, Check, Copy, RotateCcw, CircleX, CircleCheck } from "lucide-react";
+import { useAuth } from "@/components/providers";
+import { useLocale } from "@/lib/i18n";
+import ui from "./landing.module.css";
+
+const repo="https://github.com/zephastra/testos";
+const setup="git clone https://github.com/zephastra/testos.git\ncd testos\nuv sync --all-packages\nuv run testos start";
+const samples=[9999,10000,10001];
+export default function Landing() {
+    const {session}=useAuth();
+    const {locale,setLocale}=useLocale();
+    const en=locale==="en-US";
+    const t=(zh:string,english:string)=>en?english:zh;
+    const [fixed,fix]=useState(false);
+    const [copy,setCopy]=useState("");
+    const checks=samples.map(value=>({value,expected:value>10000?10:0,actual:(fixed?value>10000:value>=10000)?10:0}));
+    const passed=checks.filter(c=>c.expected===c.actual).length;
+    const steps=[
+        [GitPullRequest,t("从改动找到风险","Trace the change"),t("输入 GitHub PR 编号，查看哪些需求受影响，哪些文件还没有关联测试。","Enter a GitHub PR number to find affected requirements and files with no mapped checks.")],
+        [ScanLine,t("独立定义预期","Define the expected result"),t("从已确认的业务规则生成验收草稿。开发代码和现有测试不会进入这次模型输入。","Draft cases from a confirmed criterion. Implementation code and existing tests stay out of the prompt.")],
+        [Workflow,t("用证据决定下一步","Review the evidence"),t("用 Playwright 回放流程，用 k6 测量性能。检查失败时，回到原始步骤、指标和截图。","Replay flows with Playwright and measure performance with k6. Inspect the failed steps, metrics and screenshots.")],
+    ] as const;
+    return <main className={ui.site} lang={en?"en":"zh-CN"}>
+        <header className={ui.nav}>
+            <a href="#top" className={ui.brand}><Layers size={26}/>TestOS</a>
+            <nav><a href="#workflow">{t("工作原理","Workflow")}</a><a href="#start">{t("快速开始","Quick start")}</a><a href={repo}>GitHub ↗</a></nav>
+            <button aria-label={t("切换到英文","Switch to Chinese")} onClick={()=>setLocale(en?"zh-CN":"en-US")}>{en?"中文":"EN"}</button>
+            <Link className={ui.login} href={session?"/console":"/login"}>{session?t("进入工作台","Workspace"):t("登录","Sign in")} <ArrowUpRight size={15}/></Link>
+        </header>
+        <div id="top" className={ui.hero}>
+            <section>
+                <div className={ui.kicker}><i/> OPEN SOURCE &nbsp; / &nbsp; MIT</div>
+                <h1>{t("AI 写代码。","AI builds.")}<br/><span>{t("TestOS 验证。","TestOS verifies.")}</span></h1>
+                <p>{t("从业务规则出发，独立验证每次代码变更。找到漏测的边界，复现失败，带着证据做发布决策。","Verify AI-generated changes against your business rules. Catch missed edge cases, replay failures and review the evidence before you ship.")}</p>
+                <div className={ui.actions}><a href="#start">{t("在本地开始","Start locally")}<ArrowRight size={18}/></a><a href={repo}>{t("查看源代码","View on GitHub")}<ArrowUpRight size={17}/></a></div>
+            </section>
+            <section className={ui.lab} aria-label={t("交互示例","Interactive example")}>
+                <div className={ui.bar}><span>◈ &nbsp; {t("交互示例","Interactive example")}</span><code>checkout.py</code></div>
+                <div className={ui.inner}>
+                    <h2>{t("超过 100 元，优惠 10 元","¥10 off orders over ¥100")}</h2>
+                    <p>{t("刚好 100 元，也该优惠吗？","What happens at exactly ¥100?")}</p>
+                    <div className={ui.code}><code><b>if</b> amount <em>{fixed?">":">="}</em> 100:</code><code>　discount = <strong>10</strong></code></div>
+                    <table><thead><tr><th>{t("订单金额","Order")}</th><th>{t("预期优惠","Expected")}</th><th>{t("实际优惠","Actual")}</th><th>{t("检查","Check")}</th></tr></thead>
+                    <tbody>{checks.map(c=><tr key={c.value} className={c.actual!==c.expected?ui.err:""}><td>¥{(c.value/100).toFixed(2)}</td><td>¥{c.expected}</td><td>¥{c.actual}</td><td>{c.expected===c.actual?<CircleCheck aria-label="PASS" size={17}/>:<CircleX aria-label="FAIL" size={17}/>}</td></tr>)}</tbody></table>
+                    <div className={ui.result}><span aria-live="polite">{passed}/3 {t("通过","passed")}</span><button onClick={()=>fix(!fixed)}>{fixed?<><RotateCcw size={15}/>{t("重现错误","Reset example")}</>:<>{t("改成 > 再测","Retry with >")}<ArrowRight size={15}/></>}</button></div>
+                </div>
+            </section>
+        </div>
+        <section id="workflow" className={ui.workflow}>
+            <div className={ui.kicker}>01 &nbsp; / &nbsp; WORKFLOW</div>
+            <h2>{t("每个结论，都能追溯到依据。","Trace every verdict to evidence.")}</h2>
+            <div className={ui.steps}>{steps.map(([Icon,title,desc])=><article key={title}><Icon size={26}/><h3>{title}</h3><p>{desc}</p></article>)}</div>
+        </section>
+        <section className={ui.start} id="start">
+            <div><div className={ui.kicker}>02 &nbsp; / &nbsp; QUICK START</div>
+                <h2>{t("先做一次本地检查","Run a local check")}</h2>
+                <p>{t("需要 Git、Python 3.12+ 和 uv。打开本地菜单，确认后运行项目测试。无需账号或模型密钥。","Requires Git, Python 3.12+ and uv. Open the local menu and confirm before running project tests. No account or model key needed.")}</p>
+                <a href={repo+(en?"#quick-start":"/blob/main/README.zh-CN.md")}>{t("完整安装说明","Installation guide")} ↗</a>
+            </div>
+            <div className={ui.commands}><button onClick={async()=>{try{await navigator.clipboard.writeText(setup);setCopy("ok")}catch{setCopy("manual")}}}>{copy==="ok"?<Check size={15}/>:<Copy size={15}/>} {copy==="ok"?t("已复制","Copied"):copy?t("请手动复制","Copy manually"):t("复制","Copy")}</button><pre>{setup}</pre></div>
+        </section>
+        <footer><span>TestOS · Zephastra · MIT</span><a href={repo+"/issues"}>{t("反馈问题","Report an issue")} ↗</a></footer>
+    </main>
 }

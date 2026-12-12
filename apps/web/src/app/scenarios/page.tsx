@@ -15,6 +15,8 @@ export default function ScenariosPage() {
     const { data, loading, error, reload } = useData<Scenario[]>("/scenarios", []);
     const drivers = useData<DriverInfo[]>("/drivers", [], 5000);
     const [kind, setKind] = useState("performance");
+    const ready = drivers.data.filter(d => d.manifest.kinds.includes(kind) && d.availability === "READY");
+    const connected = ready.length > 0 && !drivers.error;
     const cases = useData<TestAsset<CaseData>[]>("/test-cases?latest=false", []);
     const datasets = useData<TestAsset<DatasetData>[]>("/datasets?latest=false", []);
     const [open, setOpen] = useState(false);
@@ -24,6 +26,7 @@ export default function ScenariosPage() {
     const canCreate = hasRole(session?.roles ?? [], ["owner", "admin", "operator"]);
     async function create(event: React.FormEvent<HTMLFormElement>) {
         event.preventDefault();
+        if (!connected) return;
         setBusy(true);
         setActionError(null);
         const f = new FormData(event.currentTarget);
@@ -102,7 +105,8 @@ export default function ScenariosPage() {
   <div className="notice" style={{ marginTop: 20 }}>{tr("当前已登记授权目标为本机参考应用。其他目标需要先登记授权，未授权的运行将被拒绝。")}</div>
   <Modal open={open} title={tr("新建测试场景")} onClose={() => setOpen(false)}><form onSubmit={create}><div className="modal-body">
   <div className="form-field"><label>{tr("测试类型")}</label><select value={kind} onChange={e => setKind(e.target.value)}><option value="performance">{tr("性能测试")}</option><option value="browser">{tr("浏览器功能测试")}</option></select></div>
-  <div className="form-field"><label>{tr("执行驱动")}</label><select name="executor" key={kind} required>{drivers.data.filter(d => d.manifest.kinds.includes(kind)).map(d => <option key={d.manifest.id} value={d.manifest.id} disabled={d.availability !== "READY"}>{d.manifest.name} · {d.availability}</option>)}</select><p className="form-hint"><Link href="/drivers">{tr("管理驱动")}</Link></p></div>
+  <div className="form-field"><label>{tr("执行驱动")}</label><select name="executor" key={kind} required disabled={!connected}>{ready.map(d => <option key={d.manifest.id} value={d.manifest.id} disabled={d.availability !== "READY"}>{d.manifest.name} · {d.availability}</option>)}</select>{drivers.error ? <p role="alert">{drivers.error}</p> : !connected && !drivers.loading ? <p role="alert">{tr("暂无可用驱动，请先连接执行节点，完成驱动自检并启用。")}</p> : null}
+  <p className="form-hint"><Link href="/drivers">{tr("管理驱动")}</Link></p></div>
   <div className="form-field"><label>{tr("场景 ID")}</label><input name="id" required pattern="[a-z0-9][a-z0-9-]+" placeholder="my-first-test"/></div>
   <div className="form-field"><label>{tr("目标标识")}</label><input name="target" defaultValue="reference-target" required/></div>
   <div className="form-field"><label>{tr("目标 URL")}</label><input name="url" type="url" defaultValue="http://127.0.0.1:9001/work" required/></div>
@@ -123,5 +127,5 @@ export default function ScenariosPage() {
   <button type="button" className="button button-secondary" disabled={operationCount === 8} onClick={() => setOperationCount(operationCount + 1)}>{tr("添加操作")}</button>
   {operationCount ? <button type="button" className="button button-secondary" onClick={() => setOperationCount(operationCount - 1)}>{tr("移除操作")}</button> : null}
   </>}
-  {actionError ? <p role="alert">{actionError}</p> : null}</div><div className="modal-footer"><button type="button" className="button button-secondary" onClick={() => setOpen(false)}>{tr("取消")}</button><button className="button button-primary" disabled={busy}>{tr("保存场景")}</button></div></form></Modal></>;
+  {actionError ? <p role="alert">{actionError}</p> : null}</div><div className="modal-footer"><button type="button" className="button button-secondary" onClick={() => setOpen(false)}>{tr("取消")}</button><button className="button button-primary" disabled={busy || !connected}>{tr("保存场景")}</button></div></form></Modal></>;
 }

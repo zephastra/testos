@@ -1,5 +1,6 @@
 "use client";
 import { translate as tr, useLocale } from "@/lib/i18n";
+import { IndependentReview, type Draft } from "@/components/independent-review";
 import Link from "next/link";
 import { useState } from "react";
 import { hasRole, useAuth } from "@/components/providers";
@@ -48,6 +49,7 @@ export default function TestDesignPage() {
     const [tab, setTab] = useState<Tab>("requirements");
     const [open, setOpen] = useState(false);
     const [editing, setEditing] = useState<Asset | null>(null);
+    const [draft,setDraft]=useState<Draft|null>(null);
     const [checks, setChecks] = useState<CaseCheck[]>([]);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -63,6 +65,7 @@ export default function TestDesignPage() {
             setHistory([record]);
             return;
         }
+        setDraft(null);
         setEditing(record);
         setError(null);
         setOpen(true);
@@ -82,7 +85,10 @@ export default function TestDesignPage() {
                     const separator = line.indexOf("|");
                     return separator < 0 ? { id: `ac-${index + 1}`, description: line.trim() } : { id: line.slice(0, separator).trim(), description: line.slice(separator + 1).trim() };
                 });
-                payload = { ...common, description: String(f.get("description")), source_kind: String(f.get("source_kind")), source_ref: String(f.get("source_ref")), source_version: String(f.get("source_version")), confirmed: f.get("confirmed") === "on", criteria };
+                const repository = String(f.get("repository")).trim().toLowerCase();
+                const paths = String(f.get("paths")).split("\n").map(p => p.trim()).filter(Boolean);
+                if (!!repository !== !!paths.length) throw new Error(tr("请同时填写仓库和路径"));
+                payload = { ...common, code_scope: repository ? {repository, paths} : null, description: String(f.get("description")), source_kind: String(f.get("source_kind")), source_ref: String(f.get("source_ref")), source_version: String(f.get("source_version")), confirmed: f.get("confirmed") === "on", criteria };
             }
             else if (tab === "datasets") {
                 const parameters = JSON.parse(String(f.get("parameters") || "{}"));
@@ -119,25 +125,27 @@ export default function TestDesignPage() {
     }
     const reqForm = editing?.content as RequirementData | undefined;
     const dataForm = editing?.content as DatasetData | undefined;
-    const caseForm = editing?.content as CaseData | undefined;
+    const caseForm = (editing?.content ?? draft) as CaseData | undefined;
     return <>
     <PageHeader title={tr("需求与用例")} description={tr("保存测试依据、验收检查和数据版本，追溯到实际执行结果。")} actions={canEdit ? <button className="button button-primary" onClick={() => showEditor(null)}>{tr("新建")}{titles[tab]}</button> : undefined}/>
     <div className="toolbar">{(Object.keys(titles) as Tab[]).map(key => <button className={`button ${tab === key ? "button-primary" : "button-secondary"}`} key={key} onClick={() => { setTab(key); setError(null); }}>{titles[key]}</button>)}<Link href="/scenarios" className="button button-secondary">{tr("配置场景并执行")}</Link></div>
     {[source.error, coverage.error, error].filter(Boolean).map((message, i) => <ErrorState key={i} message={message!} retry={() => { source.reload(); coverage.reload(); }}/>)}
     <div className="notice">{tr("当前自动执行支持 HTTP 性能验收。用例步骤、前置条件和数据准备/清理说明不会被当成已自动执行；只有绑定的指标检查会回填结果。关联检查通过不代表需求已被充分验证。")}</div>
     {source.loading ? <Loading /> : all.length === 0 ? <div className="card"><EmptyState title={tr("暂无{0}", [titles[tab]])} description={tr("先创建需求和验收点，再编写关联用例；需要固定输入时创建测试数据。")}/></div> : <div className="card table-wrap"><table><thead><tr><th>{tr("标识 / 版本")}</th><th>{tr("名称")}</th><th>{tr("关联与状态")}</th><th>{tr("操作")}</th></tr></thead><tbody>{all.map(record => <tr key={refValue(record)}><td>{record.id}<div className="cell-sub">v{record.version}</div></td><td>{record.content.title}</td><td>{tab === "requirements" ? <State value={coverage.data.find(c => c.requirement.id === record.id)?.status ?? "NOT_DESIGNED"}/> : tab === "test-cases" ? <div>{(record.content as CaseData).checks.map((c, i) => <div key={i}>{refValue(c.requirement)} / {c.requirement.criterion_id}</div>)}<small>{tr("数据：")}{(record.content as CaseData).dataset ? refValue((record.content as CaseData).dataset!) : tr("无")}</small></div> : <span>{Object.keys((record.content as DatasetData).parameters).length}{tr("个非敏感查询参数")}</span>}</td><td>{canEdit ? <button className="button button-secondary" onClick={() => showEditor(record)}>{tr("修订")}</button> : null} <button className="button button-secondary" onClick={() => void showHistory(record)}>{tr("历史")}</button></td></tr>)}</tbody></table></div>}
-    {tab === "requirements" ? coverage.data.map(item => <section className="card" style={{ marginTop: 20 }} key={refValue(item.requirement)}><div className="card-header"><h2>{item.requirement.content.title} · v{item.requirement.version}</h2><State value={item.status}/></div><div className="card-body"><p>{tr("来源：")}{item.requirement.content.source_ref} · {item.requirement.content.source_version} · {item.requirement.content.confirmed ? tr("人工已确认") : tr("尚未确认")}</p>{item.criteria.map(c => <div key={c.id} style={{ marginTop: 12 }}><strong>{c.id}：{c.description}</strong> <State value={c.status}/>{c.checks.map((check, i) => <p className="cell-muted" key={i}>{check.case_id}@{check.case_version} · {check.run_id ? <Link href={`/runs/${check.run_id}`}>{tr("查看运行")}</Link> : tr("尚未运行")}</p>)}</div>)}</div></section>) : null}
+    {tab === "requirements" ? coverage.data.map(item => <section className="card" style={{ marginTop: 20 }} key={refValue(item.requirement)}><div className="card-header"><h2>{item.requirement.content.title} · v{item.requirement.version}</h2><State value={item.status}/></div><div className="card-body"><p>{tr("来源：")}{item.requirement.content.source_ref} · {item.requirement.content.source_version} · {item.requirement.content.confirmed ? tr("人工已确认") : tr("尚未确认")}</p>{item.requirement.content.code_scope && <p>{item.requirement.content.code_scope.repository} · {item.requirement.content.code_scope.paths.join(", ")}</p>}{item.criteria.map(c => <div key={c.id} style={{ marginTop: 12 }}><strong>{c.id}：{c.description}</strong> <State value={c.status}/>{canEdit && item.requirement.content.confirmed && <IndependentReview criterion={{id:item.requirement.id,version:item.requirement.version,criterion_id:c.id}} useDraft={v=>{setTab("test-cases"); setEditing(null);setError(null);setDraft(v);setChecks([{metric:"http_req_duration",expression:"",requirement:{id:item.requirement.id,version:item.requirement.version,criterion_id:c.id}}]);setOpen(true);}}/>}{c.checks.map((check, i) => <p className="cell-muted" key={i}>{check.case_id}@{check.case_version} · {check.run_id ? <Link href={`/runs/${check.run_id}`}>{tr("查看运行")}</Link> : tr("尚未运行")}</p>)}</div>)}</div></section>) : null}
     <Modal open={open} title={`${editing ? tr("修订") : tr("新建")}${titles[tab]}${editing ? tr(" · 将创建 v{0}", [editing.version + 1]) : ""}`} onClose={() => setOpen(false)}>
       <form onSubmit={save} key={`${tab}-${editing?.id}-${editing?.version}`}><div className="modal-body">
         <div className="form-field"><label>{tr("标识 ID")}</label><input name="id" defaultValue={editing?.id} readOnly={Boolean(editing)} required pattern="[a-zA-Z0-9_-]+" placeholder={tr("例如 REQ-001")}/></div>
-        <div className="form-field"><label>{tr("名称")}</label><input name="title" defaultValue={editing?.content.title} required/></div>
+        <div className="form-field"><label>{tr("名称")}</label><input name="title" defaultValue={editing?.content.title ?? draft?.title} required/></div>
         {tab === "requirements" ? <>
           <div className="form-field"><label>{tr("需求描述")}</label><textarea name="description" defaultValue={reqForm?.description} required/></div>
           <div className="form-field"><label>{tr("来源类型")}</label><select name="source_kind" defaultValue={reqForm?.source_kind ?? "human_spec"}><option value="human_spec">{tr("人工定义")}</option><option value="document">{tr("文档或契约")}</option><option value="ai_inferred">{tr("AI 推测（需要复核）")}</option></select></div>
           <div className="form-field"><label>{tr("来源位置")}</label><input name="source_ref" defaultValue={reqForm?.source_ref} required placeholder={tr("需求文档地址、章节或说明")}/></div>
           <div className="form-field"><label>{tr("来源版本")}</label><input name="source_version" defaultValue={reqForm?.source_version} required placeholder={tr("文档版本号或内容哈希")}/></div>
           <div className="form-field"><label>{tr("验收点（每行：固定 ID | 描述）")}</label><textarea name="criteria" rows={5} defaultValue={reqForm?.criteria.map(c => `${c.id} | ${c.description}`).join("\n")} placeholder={tr("latency | 稳态 p95 延迟小于 500ms")} required/></div>
-          <label><input name="confirmed" type="checkbox" defaultChecked={reqForm?.confirmed ?? false}/>{tr("我已确认本版本的需求和验收依据")}</label>
+          <div className="form-field"><label htmlFor="repo">{tr("GitHub 仓库（可选）")}</label><input id="repo" name="repository" defaultValue={reqForm?.code_scope?.repository} placeholder="owner/repo"/></div>
+          <div className="form-field"><label htmlFor="paths">{tr("关联文件或目录，每行一个，目录以 / 结尾")}</label><textarea id="paths" name="paths" rows={3} defaultValue={reqForm?.code_scope?.paths.join("\n")} placeholder="src/orders/"/></div>
+          <label><input name="confirmed" type="checkbox"/>{tr("我已确认本版本的需求和验收依据")}</label>
           <p className="form-hint">{tr("修订会保留旧版。新增版本后，旧用例与旧运行不会自动证明新版需求通过。")}</p>
         </> : tab === "datasets" ? <>
           <div className="form-field"><label>{tr("数据说明")}</label><textarea name="description" defaultValue={dataForm?.description}/></div>
@@ -151,12 +159,12 @@ export default function TestDesignPage() {
           <div className="form-field"><label>{tr("测试步骤（每行一步，作为执行说明）")}</label><textarea name="steps" rows={4} defaultValue={caseForm?.steps.join("\n")} required/></div>
           <div className="form-field"><label>{tr("预期结果")}</label><textarea name="expected_result" defaultValue={caseForm?.expected_result} required/></div>
           <div className="form-field"><label>{tr("数据版本")}</label><select name="dataset" defaultValue={caseForm?.dataset ? refValue(caseForm.dataset) : ""}><option value="">{tr("不使用固定数据")}</option>{datasets.data.map(d => <option value={refValue(d)} key={refValue(d)}>{d.content.title} · {refValue(d)}</option>)}{caseForm?.dataset && !datasets.data.some(d => refValue(d) === refValue(caseForm.dataset!)) ? <option value={refValue(caseForm.dataset)}>{tr("历史版本")}{refValue(caseForm.dataset)}</option> : null}</select></div>
-          <h3>{tr("自动验收检查")}</h3>{checks.map((check, index) => {
+          {draft && <p className="notice">{tr("请核对原文并手动设置适用的指标，无法量化的用例请保留为草稿。")} · {draft.basis}</p>}<h3>{tr("自动验收检查")}</h3>{checks.map((check, index) => {
                 const req = requirements.data.find(r => refValue(r) === refValue(check.requirement));
                 return <fieldset key={index} style={{ marginBottom: 16, padding: 12, border: "1px solid var(--border)" }}>
             <div className="form-field"><label>{tr("关联需求版本")}</label><select required value={refValue(check.requirement)} onChange={e => { const ref = parseRef(e.target.value); const record = requirements.data.find(r => r.id === ref.id); updateCheck(index, { requirement: { ...ref, criterion_id: record?.content.criteria[0]?.id ?? "" } }); }}><option value="">{tr("请选择")}</option>{requirements.data.map(r => <option key={refValue(r)} value={refValue(r)}>{r.content.title} · {refValue(r)}</option>)}{!req && check.requirement.id ? <option value={refValue(check.requirement)}>{tr("历史版本")}{refValue(check.requirement)}{tr("（建议更新）")}</option> : null}</select></div>
             <div className="form-field"><label>{tr("关联验收点")}</label><select required value={check.requirement.criterion_id} onChange={e => updateCheck(index, { requirement: { ...check.requirement, criterion_id: e.target.value } })}>{req?.content.criteria.map(c => <option key={c.id} value={c.id}>{c.id} · {c.description}</option>)}{!req ? <option value={check.requirement.criterion_id}>{check.requirement.criterion_id || tr("请先创建需求")}</option> : null}</select></div>
-            <div className="form-field"><label>{tr("指标")}</label><select value={check.metric} onChange={e => updateCheck(index, { metric: e.target.value, expression: e.target.value === "http_req_failed" ? "rate<0.01" : "p(95)<500" })}><option value="http_req_duration">{tr("请求延迟")}</option><option value="http_req_failed">{tr("HTTP 错误率")}</option></select></div>
+            <div className="form-field"><label>{tr("指标")}</label><select value={check.metric} onChange={e => updateCheck(index, { metric: e.target.value, expression: draft ? "" : e.target.value === "http_req_failed" ? "rate<0.01" : "p(95)<500" })}><option value="http_req_duration">{tr("请求延迟")}</option><option value="http_req_failed">{tr("HTTP 错误率")}</option></select></div>
             <div className="form-field"><label>{tr("判定表达式")}</label><input value={check.expression} onChange={e => updateCheck(index, { expression: e.target.value })} required/></div>
             {checks.length > 1 ? <button type="button" className="button button-secondary" onClick={() => setChecks(items => items.filter((_, i) => i !== index))}>{tr("移除此检查")}</button> : null}
           </fieldset>;
