@@ -129,7 +129,7 @@ export interface RunReport {data_lease?:{status:string;data:Record<string,unknow
 
 export interface VersionRef { id: string; version: number; }
 export interface CriterionRef extends VersionRef { criterion_id: string; }
-export interface RequirementData { id:string;title:string;description:string;source_kind:"human_spec"|"document"|"ai_inferred";source_ref:string;source_version:string;confirmed:boolean;criteria:{id:string;description:string}[]; }
+export interface RequirementData { code_scope?:{repository:string;paths:string[]}|null; id:string;title:string;description:string;source_kind:"human_spec"|"document"|"ai_inferred";source_ref:string;source_version:string;confirmed:boolean;criteria:{id:string;description:string}[]; }
 export interface DatasetData { id:string;title:string;description:string;parameters:Record<string,string>;preparation:string;cleanup:string; }
 export interface CaseCheck {kind?:string;step_index?:number;metric:string;expression:string;requirement:CriterionRef;}
 export interface CaseData {id:string;title:string;preconditions:string;steps:string[];expected_result:string;dataset:VersionRef|null;checks:CaseCheck[];}

@@ -16,6 +16,26 @@ class Criterion(BaseModel):
     description: str = Field(min_length=1, max_length=4000)
 
 
+class CodeScope(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    repository: str = Field(max_length=150, pattern=r"^[A-Za-z0-9-]+/[A-Za-z0-9_-][A-Za-z0-9_.-]*$")
+    paths: list[str] = Field(min_length=1, max_length=50)
+
+    @model_validator(mode="after")
+    def normalize(self) -> Self:
+        self.repository = self.repository.lower()
+        for path in self.paths:
+            if (
+                len(path) > 512
+                or not path.isprintable()
+                or any(c in path for c in "\\*?[]")
+                or any(p in {"", ".", ".."} for p in path.removesuffix("/").split("/"))
+            ):
+                raise ValueError("Use a relative file or directory ending in /, without globs")
+        self.paths = list(dict.fromkeys(self.paths))
+        return self
+
+
 class RequirementInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     id: str = Field(min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_-]+$")
@@ -25,6 +45,7 @@ class RequirementInput(BaseModel):
     source_ref: str = Field(min_length=1, max_length=2000)
     source_version: str = Field(min_length=1, max_length=256)
     confirmed: bool = False
+    code_scope: CodeScope | None = None
     criteria: list[Criterion] = Field(min_length=1, max_length=50)
 
     @model_validator(mode="after")
