@@ -1,5 +1,6 @@
 import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from testos_cli import start
@@ -68,7 +69,10 @@ def test_auto_once_per_snapshot(project: Path, monkeypatch: pytest.MonkeyPatch) 
         calls.append(suite)
         return 0, "1 passed"
 
-    monkeypatch.setattr(start.time, "sleep", delay)
+    # Keep subprocess polling on the real clock, especially on POSIX.
+    clock = Mock(wraps=start.time)
+    clock.sleep.side_effect = delay
+    monkeypatch.setattr(start, "time", clock)
     monkeypatch.setattr(start, "run_suite", record)
     result = CliRunner().invoke(app, ["start", str(project)], input="2\ny\n0\n")
     assert result.exit_code == 0, result.output

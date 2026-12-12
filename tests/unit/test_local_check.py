@@ -1,6 +1,7 @@
 import json
 import subprocess
 from pathlib import Path
+from unittest.mock import Mock
 
 import pytest
 from testos_cli import local_check
@@ -55,6 +56,9 @@ def test_watch_deduplicates(project: Path, monkeypatch: pytest.MonkeyPatch) -> N
         if len(ticks) == 4:
             raise KeyboardInterrupt
 
-    monkeypatch.setattr(local_check.time, "sleep", delay)
+    # Keep subprocess polling on the real clock, especially on POSIX.
+    clock = Mock(wraps=local_check.time)
+    clock.sleep.side_effect = delay
+    monkeypatch.setattr(local_check, "time", clock)
     result = CliRunner().invoke(app, ["watch", str(project)])
     assert result.output.count('"snapshot"') == 1
