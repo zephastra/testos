@@ -15,7 +15,8 @@ from typing import Annotated, Any
 
 import typer
 
-from .agent_hook import configure, disconnect, read, registered, state_dir, write
+from .agent_hook import configure, digest, disconnect, read, registered, state_dir, write
+from .local_acceptance import assess, explain, policy_for
 from .local_check import discover, inspect_changes, repository
 
 echo = typer.echo
@@ -116,8 +117,16 @@ def save_report(state: Path, result: dict[str, Any]) -> None:
         title, summary, stamp, snapshot = (
             html.escape(str(row[k])) for k in ("title", "summary", "time", "snapshot")
         )
+        detail = ""
+        if row.get("acceptance"):
+            raw = json.dumps(row["acceptance"], ensure_ascii=False, indent=2)
+            detail = (
+                "<details><summary>验收依据与反例</summary><pre style='white-space:pre-wrap;"
+                "overflow-wrap:anywhere'>" + html.escape(raw) + "</pre></details>"
+            )
         cards.append(
-            f"<article><small>{stamp} · {snapshot[:12]}</small><h2>{title}</h2>{summary}</article>"
+            f"<article><small>{stamp} · {snapshot[:12]}</small>"
+            f"<h2>{title}</h2>{summary}{detail}</article>"
         )
     write(
         state / "local.html",
@@ -135,6 +144,9 @@ background:#152238;margin:16px 0;padding:20px}h2{margin:6px 0}small{color:#9acbe
 
 def verify(root: Path, suite: str, snapshot: dict[str, Any]) -> int:
     start = time.monotonic()
+    state = state_dir(root)
+    policy = policy_for(root, state)
+    acceptance = assess(root, policy)
     checks = snapshot["checks"]
     bad = [c for c in checks if c["status"] == "INVALID_SYNTAX"]
     if bad:
@@ -142,13 +154,28 @@ def verify(root: Path, suite: str, snapshot: dict[str, Any]) -> int:
         label = "语法检查"
     elif suite:
         code, summary = run_suite(root, suite)
-        label = suite
+        label = "综合验收" if acceptance is not None else suite
+        if acceptance is not None:
+            summary = f"{suite} {summary}"
+    elif acceptance is not None:
+        label = "独立验收"
+        code, summary = 0, "仅检查固定规则与变更语法"
     else:
         count = sum(c["status"] == "VALID_SYNTAX" for c in checks)
         code = 2
         summary = f"已检查 {count} 个文件，未覆盖 {len(checks) - count} 个文件，未执行项目测试"
         label = "语法检查"
-    if snapshot["snapshot"] != inspect_changes(root)["snapshot"]:
+    changed = snapshot["snapshot"] != inspect_changes(root)["snapshot"]
+    if policy_for(root, state) != policy or (changed and acceptance is not None):
+        acceptance = {"gate": "INCONCLUSIVE", "gap": "执行期间项目或验收配置发生变化，请复核。"}
+        code = 2
+    if acceptance is not None:
+        summary += " · " + explain(acceptance)
+        if acceptance["gate"] == "BLOCK":
+            code = 1
+        elif acceptance["gate"] != "PASS" and code == 0:
+            code = 2
+    if changed:
         code = 2
         summary += " · 测试期间代码已改变，请重新测试"
     verdict = ["通过", "失败", "未完成"][code]
@@ -159,8 +186,8 @@ def verify(root: Path, suite: str, snapshot: dict[str, Any]) -> int:
         snapshot=snapshot["snapshot"],
         time=datetime.now().astimezone().isoformat(timespec="seconds"),
         exit_code=code,
+        acceptance=acceptance,
     )
-    state = state_dir(root)
     save_report(state, result)
     echo(f"\n{title}  {result['summary']}\n报告  {state / 'local.html'}")
     return code
@@ -229,12 +256,18 @@ def menu(root: Path, run: bool) -> None:
         raise typer.Exit(verify(root, suite, inspect_changes(root)))
     while True:
         echo(f"\n  TestOS   /   本地测试工作台\n\n  当前项目    {root}")
-        echo(f"  项目类型    {kind}\n  测试范围    {suite or '仅变更语法'}")
+        policy = policy_for(root, state)
+        scope_label = suite or "变更语法"
+        if policy is not None:
+            scope_label += " + 独立验收" if policy else " + 规则待复核"
+        echo(f"  项目类型    {kind}\n  测试范围    {scope_label}")
         echo(f"  开发工具    {connection(root, state)}")
         history = sorted((state / "local-runs").glob("*.json"))
         if history:
             last = read(history[-1])
             stale = last["snapshot"] != inspect_changes(root)["snapshot"]
+            previous = (last.get("acceptance") or {}).get("digest")
+            stale = stale or previous != (digest(policy) if policy is not None else None)
             echo(f"  上次测试    {last['title']} · {last['summary']}")
             if stale:
                 echo("              代码已有变化，建议重新测试。")
@@ -256,7 +289,7 @@ def menu(root: Path, run: bool) -> None:
                     continue
             if choice == "1":
                 verify(root, suite, inspect_changes(root))
-            elif suite:
+            elif suite or policy:
                 watch(root, suite)
             else:
                 echo("未发现 pytest 或根目录 npm test，暂时无法启动自动测试。")

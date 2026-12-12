@@ -14,6 +14,14 @@ Run `testos start` when the CLI is on PATH, or `uv run testos start` from the ch
 
 对于受信任项目，可以对开发 Agent 说「用 testos start --run 测试当前项目。若测试失败，先解释原因，只修复本次改动并复测，保留原验收规则。」该参数授权本次执行项目代码，退出码 0 表示所选套件成功，1 表示失败，2 表示未完成。通过不代表覆盖全部业务或前端。
 
+## Independent local acceptance · 本地独立验收
+
+When a project has a pinned integer rule, both **1** and **2** check it alongside the selected suite. The result includes the original rule digest, inputs and counterexamples. This also works with `testos start --run` and does not depend on a client event.
+
+在有固定规则的项目里，菜单 1、菜单 2 和 `testos start --run` 会同时核对独立规则和项目测试。没有套件时仅检查已登记的整数规则和语法。报告与客户端事件分开，手动运行不会被记为客户端触发。
+
+用 [订单试用项目](agent-quickstart.md) 验证这一流程。初版应报告 10000 分的反例。只修复比较符再复测，检查两次报告的规则摘要一致。如果规则在运行期间变化，结果为 INCONCLUSIVE。只覆盖受支持的简单整数比较，不证明完整订单流程。正式验收仍需隔离执行并由独立人员审核规则。
+
 ## CLI
 
 Run these commands from the TestOS checkout with Git, Python 3.12+ and uv installed. Replace ../app with a Git worktree. TestOS uses the repository root even when you select a subdirectory.
