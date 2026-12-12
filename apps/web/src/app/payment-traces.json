@@ -1,0 +1,304 @@
+{
+  "original": {
+    "driver": "payment-sqlite/v1",
+    "source_sha256": "1353059c24b83fb605e8dc124fe2b023d927df4ec2c0277a51418c52cee89a06",
+    "gate": "BLOCK",
+    "cases": [
+      {
+        "case": "normal",
+        "steps": [
+          {
+            "order": "A",
+            "event": "evt-1",
+            "status": 200,
+            "stock": 9,
+            "expected_stock": 9,
+            "shipments": [
+              "A"
+            ],
+            "expected_shipments": [
+              "A"
+            ],
+            "issues": []
+          }
+        ],
+        "gate": "PASS"
+      },
+      {
+        "case": "retry",
+        "steps": [
+          {
+            "order": "A",
+            "event": "evt-1",
+            "status": 200,
+            "stock": 9,
+            "expected_stock": 9,
+            "shipments": [
+              "A"
+            ],
+            "expected_shipments": [
+              "A"
+            ],
+            "issues": []
+          },
+          {
+            "order": "A",
+            "event": "evt-1",
+            "status": 200,
+            "stock": 9,
+            "expected_stock": 9,
+            "shipments": [
+              "A"
+            ],
+            "expected_shipments": [
+              "A"
+            ],
+            "issues": []
+          }
+        ],
+        "gate": "PASS"
+      },
+      {
+        "case": "redelivery",
+        "steps": [
+          {
+            "order": "A",
+            "event": "evt-1",
+            "status": 200,
+            "stock": 9,
+            "expected_stock": 9,
+            "shipments": [
+              "A"
+            ],
+            "expected_shipments": [
+              "A"
+            ],
+            "issues": []
+          },
+          {
+            "order": "A",
+            "event": "evt-2",
+            "status": 200,
+            "stock": 8,
+            "expected_stock": 9,
+            "shipments": [
+              "A",
+              "A"
+            ],
+            "expected_shipments": [
+              "A"
+            ],
+            "issues": [
+              "inventory",
+              "shipments"
+            ]
+          }
+        ],
+        "gate": "BLOCK"
+      },
+      {
+        "case": "interleaved",
+        "steps": [
+          {
+            "order": "A",
+            "event": "evt-1",
+            "status": 200,
+            "stock": 9,
+            "expected_stock": 9,
+            "shipments": [
+              "A"
+            ],
+            "expected_shipments": [
+              "A"
+            ],
+            "issues": []
+          },
+          {
+            "order": "B",
+            "event": "evt-2",
+            "status": 200,
+            "stock": 8,
+            "expected_stock": 8,
+            "shipments": [
+              "A",
+              "B"
+            ],
+            "expected_shipments": [
+              "A",
+              "B"
+            ],
+            "issues": []
+          },
+          {
+            "order": "A",
+            "event": "evt-3",
+            "status": 200,
+            "stock": 7,
+            "expected_stock": 8,
+            "shipments": [
+              "A",
+              "A",
+              "B"
+            ],
+            "expected_shipments": [
+              "A",
+              "B"
+            ],
+            "issues": [
+              "inventory",
+              "shipments"
+            ]
+          }
+        ],
+        "gate": "BLOCK"
+      }
+    ]
+  },
+  "fixed": {
+    "driver": "payment-sqlite/v1",
+    "source_sha256": "0329712b91345646e8da96e3dbeed11ded5f182e1e7fe526672d684feadbe7df",
+    "gate": "PASS",
+    "cases": [
+      {
+        "case": "normal",
+        "steps": [
+          {
+            "order": "A",
+            "event": "evt-1",
+            "status": 200,
+            "stock": 9,
+            "expected_stock": 9,
+            "shipments": [
+              "A"
+            ],
+            "expected_shipments": [
+              "A"
+            ],
+            "issues": []
+          }
+        ],
+        "gate": "PASS"
+      },
+      {
+        "case": "retry",
+        "steps": [
+          {
+            "order": "A",
+            "event": "evt-1",
+            "status": 200,
+            "stock": 9,
+            "expected_stock": 9,
+            "shipments": [
+              "A"
+            ],
+            "expected_shipments": [
+              "A"
+            ],
+            "issues": []
+          },
+          {
+            "order": "A",
+            "event": "evt-1",
+            "status": 200,
+            "stock": 9,
+            "expected_stock": 9,
+            "shipments": [
+              "A"
+            ],
+            "expected_shipments": [
+              "A"
+            ],
+            "issues": []
+          }
+        ],
+        "gate": "PASS"
+      },
+      {
+        "case": "redelivery",
+        "steps": [
+          {
+            "order": "A",
+            "event": "evt-1",
+            "status": 200,
+            "stock": 9,
+            "expected_stock": 9,
+            "shipments": [
+              "A"
+            ],
+            "expected_shipments": [
+              "A"
+            ],
+            "issues": []
+          },
+          {
+            "order": "A",
+            "event": "evt-2",
+            "status": 200,
+            "stock": 9,
+            "expected_stock": 9,
+            "shipments": [
+              "A"
+            ],
+            "expected_shipments": [
+              "A"
+            ],
+            "issues": []
+          }
+        ],
+        "gate": "PASS"
+      },
+      {
+        "case": "interleaved",
+        "steps": [
+          {
+            "order": "A",
+            "event": "evt-1",
+            "status": 200,
+            "stock": 9,
+            "expected_stock": 9,
+            "shipments": [
+              "A"
+            ],
+            "expected_shipments": [
+              "A"
+            ],
+            "issues": []
+          },
+          {
+            "order": "B",
+            "event": "evt-2",
+            "status": 200,
+            "stock": 8,
+            "expected_stock": 8,
+            "shipments": [
+              "A",
+              "B"
+            ],
+            "expected_shipments": [
+              "A",
+              "B"
+            ],
+            "issues": []
+          },
+          {
+            "order": "A",
+            "event": "evt-3",
+            "status": 200,
+            "stock": 8,
+            "expected_stock": 8,
+            "shipments": [
+              "A",
+              "B"
+            ],
+            "expected_shipments": [
+              "A",
+              "B"
+            ],
+            "issues": []
+          }
+        ],
+        "gate": "PASS"
+      }
+    ]
+  }
+}

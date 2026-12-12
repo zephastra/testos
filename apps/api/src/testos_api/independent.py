@@ -38,8 +38,26 @@ class RiskInput(Consent):
     path: str = Field(min_length=1, max_length=4096)
 
 
+class IntentInput(Consent):
+    requirement: Text
+
+
 class DraftInput(Consent):
     criterion: CriterionRef
+
+
+class ProposedCase(Strict):
+    basis: Text
+    check: Text
+    expected: Text
+
+
+class Proposal(Strict):
+    driver: Literal[
+        "payment-sqlite/v1", "integer-predicate/v1", "order-reconciliation/v1", "manual"
+    ]
+    cases: list[ProposedCase] = Field(max_length=8)
+    gaps: list[Text] = Field(max_length=8)
 
 
 class Risk(Strict):
@@ -138,6 +156,13 @@ def run_review(
             if any(r.category not in data["categories"] for r in review.risks):
                 raise ValueError
             result = review.model_dump()
+        elif isinstance(request, IntentInput):
+            proposal = Proposal.model_validate_json(raw)
+            if not proposal.cases and not proposal.gaps:
+                raise ValueError
+            if any(item.basis not in request.requirement for item in proposal.cases):
+                raise ValueError
+            result = proposal.model_dump()
         else:
             draft = Drafts.model_validate_json(raw)
             if not draft.cases and not draft.gaps:
@@ -193,4 +218,25 @@ def acceptance(payload: DraftInput, context: Context) -> dict[str, Any]:
         "Put ambiguities into gaps. basis must quote the exact criterion or a verbatim substring. "
         'Return {"cases":[{"title":"...","preconditions":"...","steps":["..."],'
         '"expected_result":"...","basis":"..."}],"gaps":["..."]}.',
+    )
+
+
+@router.post("/requirements/intent")
+def plan_intent(payload: IntentInput, context: Context) -> dict[str, Any]:
+    _human(context)
+    _permission(context, Permission.SCENARIO_CREATE)
+    return run_review(
+        context,
+        payload,
+        {"requirement": payload.requirement},
+        "Independently derive acceptance cases from the requirement only. "
+        "Use payment-sqlite/v1 only for one item per paid order with exactly one inventory "
+        "decrement and one shipment even after duplicate delivery with another event ID. "
+        "Use integer-predicate/v1 only for one integer threshold predicate. "
+        "Use order-reconciliation/v1 only for cancelled refunded orders with delayed or repeated "
+        "inventory messages, restoring stock and zeroing payments and sales. No capacity SLO. "
+        "Otherwise use manual. Put all unsupported conditions or unknown rules in gaps. "
+        "For each check quote the requirement verbatim in basis. Never return code. "
+        'Return {"driver":"manual","cases":[{"basis":"...","check":"...","expected":"..."}],'
+        '"gaps":["..."]}.',
     )

@@ -27,11 +27,16 @@ jobs:
       - name: Install workspace and browser adapter
         run: uv sync --all-packages --dev --extra mcp --extra web
       - name: Install headless browser
-        run: uv run python -m playwright install --with-deps chromium --only-shell
+        run: uv run --no-sync python -m playwright install --with-deps chromium --only-shell
       - name: Test GUI evidence and real browser execution
         env:
           TESTOS_RUN_GUI_INTEGRATION: "1"
-        run: uv run pytest drivers/gui/tests -q
+        run: uv run --no-sync pytest drivers/gui/tests -q
+      - uses: grafana/setup-k6-action@v1
+      - name: Replay ERP-017 with Chromium, k6 and SQL reconciliation
+        env:
+          TESTOS_ERP_E2E: "1"
+        run: uv run --no-sync pytest tests/unit/test_order_lab.py -q
 
   quality:
     name: Static checks and tests

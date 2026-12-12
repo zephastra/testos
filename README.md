@@ -6,13 +6,11 @@
 
 **AI builds. TestOS verifies.** TestOS is an open-source workspace for checking code changes against independently reviewed business rules. Link a requirement to a test, replay it on a new build, and see which evidence supports a release decision.
 
-![Interactive checkout example showing an incorrect discount at exactly ¥100](docs/images/testos-en.png)
+![ERP reconciliation replay](docs/images/testos-en.png)
 
-## Why independent checks matter
+## Would you ship after 88 successful requests?
 
-A shop offers ¥10 off orders **over** ¥100. The implementation uses `>=`. Tests at ¥50 and ¥150 both pass. The smallest useful counterexample is an order for exactly ¥100. TestOS keeps the original criterion visible so reviewers can tell which behavior is wrong.
-
-Switch the comparison in the homepage example. It recalculates three cases in your browser without touching a live store.
+In the [local reference ERP](examples/erp/README.md), a delayed inventory job ran after a refund. Every k6 request succeeded, yet the candidate deducted nine extra items and overstated sales by ¥891. TestOS connects browser actions, the queue, cache and SQL ledgers by order ID. The corrected control reconciled, but its single-run P95 was higher. The homepage replays recorded local evidence. It does not measure production performance.
 
 ## Quick start
 

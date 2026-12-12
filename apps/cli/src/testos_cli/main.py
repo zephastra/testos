@@ -8,6 +8,7 @@ import httpx
 import typer
 import yaml
 
+from .accept import register_accept
 from .agent_commands import register_agent
 from .local_check import register
 from .start import register_start
@@ -16,6 +17,7 @@ app = typer.Typer(help="TestOS command line interface")
 register(app)
 register_agent(app)
 register_start(app)
+register_accept(app)
 
 
 def _api_url() -> str:

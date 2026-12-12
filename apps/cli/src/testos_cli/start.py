@@ -246,7 +246,7 @@ def reports(state: Path) -> None:
     webbrowser.open(path.as_uri())
 
 
-def menu(root: Path, run: bool) -> None:
+def menu(root: Path, run: bool, folder: Path | None = None) -> None:
     kind, suites = describe(root)
     state = state_dir(root)
     settings = state / "local-settings.json"
@@ -276,7 +276,7 @@ def menu(root: Path, run: bool) -> None:
         echo(
             "\n  [1] 立即测试       [2] 开启自动测试\n"
             "  [3] 开发工具连接   [4] 查看报告\n"
-            "  [5] 测试设置       [0] 退出\n"
+            "  [5] 测试设置       [6] 独立验收\n  [0] 退出\n"
         )
         choice = typer.prompt("请选择", default="0")
         if choice == "0":
@@ -297,6 +297,25 @@ def menu(root: Path, run: bool) -> None:
             connect(root, state)
         elif choice == "4":
             reports(state)
+        elif choice == "6":
+            import httpx
+
+            from .accept import accept
+
+            try:
+                ai = typer.confirm("使用已配置的 AI 服务生成验收草案", default=False)
+                target = (folder or root).resolve()
+                if (
+                    target == root
+                    and (root / "examples/erp/erp.py").is_file()
+                    and typer.confirm("使用 ERP-017 示例（只执行本地模拟订单）", default=True)
+                ):
+                    target = root / "examples/erp"
+                accept(target, None, ai, None)
+            except typer.Abort:
+                echo("已取消。")
+            except (OSError, ValueError, KeyError, httpx.HTTPError) as exc:
+                echo(f"证据不足 · {exc}")
         elif choice == "5":
             echo("本地报告保存在 Git 私有目录。自动测试仅在本次终端内运行。")
             if suites:
@@ -310,7 +329,7 @@ def menu(root: Path, run: bool) -> None:
             else:
                 echo("暂无可用套件。")
         else:
-            echo("请选择 0 到 5。")
+            echo("请选择 0 到 6。")
 
 
 def register_start(app: typer.Typer) -> None:
@@ -330,9 +349,10 @@ def register_start(app: typer.Typer) -> None:
                 raise typer.Exit(2) from None
             default = os.getenv("TESTOS_START_FOLDER")
             selected = typer.prompt("当前目录不是 Git 项目，请输入项目路径", default=default)
-            root = repository(Path(selected.strip('"')))
+            folder = Path(selected.strip('"'))
+            root = repository(folder)
         try:
-            menu(root, run)
+            menu(root, run, folder)
         except (OSError, ValueError, subprocess.SubprocessError, KeyError) as exc:
             echo(f"无法完成操作，请检查项目路径、权限和本地配置。{exc}")
             raise typer.Exit(2) from exc

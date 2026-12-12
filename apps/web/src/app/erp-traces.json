@@ -1,0 +1,219 @@
+[
+  {
+    "stock": 92,
+    "expected_stock": 92,
+    "pending": 0,
+    "cash": 79200,
+    "sales": 79200,
+    "difference": 0,
+    "affected": [],
+    "orders": 25,
+    "trace": [
+      {
+        "id": "WEB-01",
+        "event": "paid",
+        "ms": 0.0
+      },
+      {
+        "id": "WEB-01",
+        "event": "fulfilled",
+        "ms": 6.08
+      },
+      {
+        "id": "WEB-01",
+        "event": "refunded",
+        "ms": 232.44
+      },
+      {
+        "id": "WEB-01",
+        "event": "reversed",
+        "ms": 236.59
+      },
+      {
+        "id": "WEB-01",
+        "event": "empty",
+        "ms": 983.81
+      },
+      {
+        "id": "WEB-01",
+        "event": "empty",
+        "ms": 1060.97
+      }
+    ],
+    "states_match": true,
+    "gate": "PASS",
+    "stage": "baseline",
+    "web": {
+      "order": "WEB-01",
+      "states": [
+        "paid",
+        "cancelled"
+      ]
+    },
+    "http": [
+      200,
+      200
+    ],
+    "load": {
+      "requests": 88,
+      "p95": 1168.77674,
+      "failed": 0,
+      "iterations": 24
+    },
+    "source": [
+      "ef266636042c6aea316125ed366e4dc5a7eaf93cd0ba93af9d59e4111e1a3685",
+      "a05f2a5dee01e99261a7a5510139547d434d4e901c5957c27183634abe679aa9"
+    ],
+    "database": "PostgreSQL",
+    "cache": "Redis",
+    "cleaned": true
+  },
+  {
+    "stock": 83,
+    "expected_stock": 92,
+    "pending": 0,
+    "cash": 79200,
+    "sales": 168300,
+    "difference": 89100,
+    "affected": [
+      "WEB-01",
+      "K-0",
+      "K-3",
+      "K-6",
+      "K-9",
+      "K-12",
+      "K-15",
+      "K-18",
+      "K-21"
+    ],
+    "orders": 25,
+    "trace": [
+      {
+        "id": "WEB-01",
+        "event": "paid",
+        "ms": 0.0
+      },
+      {
+        "id": "WEB-01",
+        "event": "queued",
+        "ms": 2.78
+      },
+      {
+        "id": "WEB-01",
+        "event": "refunded",
+        "ms": 232.76
+      },
+      {
+        "id": "WEB-01",
+        "event": "delivered",
+        "ms": 691.97
+      },
+      {
+        "id": "WEB-01",
+        "event": "fulfilled",
+        "ms": 695.65
+      },
+      {
+        "id": "WEB-01",
+        "event": "empty",
+        "ms": 772.09
+      }
+    ],
+    "states_match": true,
+    "gate": "BLOCK",
+    "stage": "candidate",
+    "web": {
+      "order": "WEB-01",
+      "states": [
+        "paid",
+        "cancelled"
+      ]
+    },
+    "http": [
+      200,
+      200
+    ],
+    "load": {
+      "requests": 88,
+      "p95": 1029.9319,
+      "failed": 0,
+      "iterations": 24
+    },
+    "source": [
+      "ef266636042c6aea316125ed366e4dc5a7eaf93cd0ba93af9d59e4111e1a3685",
+      "a05f2a5dee01e99261a7a5510139547d434d4e901c5957c27183634abe679aa9"
+    ],
+    "database": "PostgreSQL",
+    "cache": "Redis",
+    "cleaned": true
+  },
+  {
+    "stock": 92,
+    "expected_stock": 92,
+    "pending": 0,
+    "cash": 79200,
+    "sales": 79200,
+    "difference": 0,
+    "affected": [],
+    "orders": 25,
+    "trace": [
+      {
+        "id": "WEB-01",
+        "event": "paid",
+        "ms": 0.0
+      },
+      {
+        "id": "WEB-01",
+        "event": "queued",
+        "ms": 3.0
+      },
+      {
+        "id": "WEB-01",
+        "event": "refunded",
+        "ms": 140.14
+      },
+      {
+        "id": "WEB-01",
+        "event": "delivered",
+        "ms": 685.74
+      },
+      {
+        "id": "WEB-01",
+        "event": "ignored",
+        "ms": 688.28
+      },
+      {
+        "id": "WEB-01",
+        "event": "empty",
+        "ms": 750.04
+      }
+    ],
+    "states_match": true,
+    "gate": "PASS",
+    "stage": "fixed",
+    "web": {
+      "order": "WEB-01",
+      "states": [
+        "paid",
+        "cancelled"
+      ]
+    },
+    "http": [
+      200,
+      200
+    ],
+    "load": {
+      "requests": 88,
+      "p95": 1729.1780399999986,
+      "failed": 0,
+      "iterations": 24
+    },
+    "source": [
+      "ef266636042c6aea316125ed366e4dc5a7eaf93cd0ba93af9d59e4111e1a3685",
+      "a05f2a5dee01e99261a7a5510139547d434d4e901c5957c27183634abe679aa9"
+    ],
+    "database": "PostgreSQL",
+    "cache": "Redis",
+    "cleaned": true
+  }
+]

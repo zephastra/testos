@@ -11,6 +11,7 @@ Run `testos start` when the CLI is on PATH, or `uv run testos start` from the ch
 3. 开发工具连接。配置、查看或断开项目级 Stop 事件。客户端需要加载并批准配置。此处的自动检查不运行项目套件。
 4. 查看报告。通过浏览器打开本地历史。Git 私有目录 testos-agent/local.html 展示最近 20 次摘要，历史 JSON 保留在 local-runs，原始日志不写入报告。
 5. 测试设置。选择检测到的默认套件，仅对当前项目有效。自动监听关闭后需重新开启。
+6. 独立验收。使用 [ERP-017 示例](../examples/erp/README.md) 检查退款后延迟履约。可选 AI 草案，用户确认后按计划指纹复测。
 
 对于受信任项目，可以对开发 Agent 说「用 testos start --run 测试当前项目。若测试失败，先解释原因，只修复本次改动并复测，保留原验收规则。」该参数授权本次执行项目代码，退出码 0 表示所选套件成功，1 表示失败，2 表示未完成。通过不代表覆盖全部业务或前端。
 
