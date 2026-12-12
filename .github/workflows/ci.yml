@@ -121,25 +121,30 @@ jobs:
       - uses: grafana/setup-k6-action@v1
       - name: Install workspace
         run: uv sync --all-packages --dev --extra mcp
-      - name: Start reference target
-        run: |
-          uv run testos-reference-target > /tmp/testos-reference-target.log 2>&1 &
-          echo $! > /tmp/testos-reference-target.pid
-          for attempt in $(seq 1 30); do
-            if curl --fail --silent http://127.0.0.1:9001/health > /dev/null; then
-              exit 0
-            fi
-            sleep 1
-          done
-          cat /tmp/testos-reference-target.log
-          exit 1
       - name: Run real k6 test
         env:
           TESTOS_RUN_INTEGRATION: "1"
-        run: uv run pytest tests/integration -ra
-      - name: Show reference target logs
-        if: always()
-        run: cat /tmp/testos-reference-target.log || true
+        run: |
+          # Own the server PID directly so no background uv process holds the cache lock.
+          .venv/bin/testos-reference-target > /tmp/testos-reference-target.log 2>&1 &
+          target_pid=$!
+          cleanup() {
+            kill "$target_pid" 2>/dev/null || true
+            wait "$target_pid" || true
+            cat /tmp/testos-reference-target.log || true
+          }
+          trap cleanup EXIT
+
+          for attempt in $(seq 1 30); do
+            kill -0 "$target_pid" || exit 1
+            if curl --fail --silent --max-time 2 http://127.0.0.1:9001/health > /dev/null; then
+              uv run pytest tests/integration -ra
+              exit $?
+            fi
+            sleep 1
+          done
+          echo "Reference target failed to become ready" >&2
+          exit 1
 
   compose-smoke:
     name: Docker Compose smoke

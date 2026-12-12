@@ -1,5 +1,7 @@
 # TestOS
 
+[![CI](https://github.com/zephastra/testos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zephastra/testos/actions/workflows/ci.yml)
+
 TestOS 是用于执行已授权测试、保存证据和持续验证业务规则的测试工作平台。它支持 Playwright 浏览器测试、k6 性能测试、固定回归与版本比较，并提供 CI 和 MCP 接入。
 
 此外，已从旧版迁入可独立调用的本地 GUI 测试能力：Playwright 浏览器、Windows UIA、文件断言、逐步快照和带哈希的证据报告。入口为 `testos gui-run`，不接入远程 Run API、DBOS 调度或多租户权限；使用说明与迁移取舍见 [GUI 迁移说明](docs/gui-migration.md)。
