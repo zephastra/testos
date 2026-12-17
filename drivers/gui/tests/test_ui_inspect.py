@@ -6,6 +6,7 @@ from threading import Thread
 from typing import Any
 
 import pytest
+from rich.text import Text
 from testos_cli.main import app
 from testos_contracts import Artifact
 from testos_evidence import FileSystemEvidenceStore
@@ -37,7 +38,7 @@ def test_invalid_target(url: str) -> None:
 def test_explicit_local_consent() -> None:
     result = CliRunner().invoke(app, ["ui-inspect", "http://127.0.0.1:9090/"])
     assert result.exit_code == 2
-    assert "--allow-local-execution" in result.output
+    assert "--allow-local-execution" in Text.from_ansi(result.output).plain
 
 
 def inspect(root: Path, expected: int, *args: str) -> dict[str, Any]:

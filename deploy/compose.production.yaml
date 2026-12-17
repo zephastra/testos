@@ -60,7 +60,8 @@ services:
         condition: service_completed_successfully
   web:
     build:
-      context: ../apps/web
+      context: ..
+      dockerfile: apps/web/Dockerfile
       args:
         NEXT_PUBLIC_TESTOS_API_URL: /api
         TESTOS_API_UPSTREAM: http://api:8000

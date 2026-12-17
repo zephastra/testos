@@ -10,7 +10,7 @@ requires-python = ">=3.12"
 dependencies = ["testos-contracts", "testos-driver-sdk"]
 
 [project.optional-dependencies]
-web = ["playwright>=1.49"]
+web = ["playwright>=1.49", "Pillow>=10"]
 windows = ["pywinauto>=0.6.8; sys_platform == 'win32'", "Pillow>=10; sys_platform == 'win32'"]
 
 [tool.hatch.build.targets.wheel]

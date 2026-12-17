@@ -3,9 +3,9 @@
 import ctypes
 import http.client
 import json
-import os
 import re
 import sqlite3
+import sys
 import uuid
 from contextlib import closing
 from pathlib import Path
@@ -22,7 +22,7 @@ class Blob(ctypes.Structure):
 
 
 def protect(raw: bytes, decrypt: bool = False) -> bytes:
-    if os.name != "nt":
+    if sys.platform != "win32":
         raise ValueError("Windows DPAPI unavailable")
     buf = ctypes.create_string_buffer(raw)
     source = Blob(len(raw), ctypes.addressof(buf))
