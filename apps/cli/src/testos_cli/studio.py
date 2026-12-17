@@ -3,6 +3,26 @@ from pathlib import Path
 from typing import Any
 
 
+def browser_info() -> dict[str, Any]:
+    """Read package metadata only. A browser launch requires an explicit check."""
+    import importlib.util
+
+    from .engine_store import bundled
+
+    present = (
+        importlib.util.find_spec("playwright") is not None
+        and importlib.util.find_spec("playwright.sync_api") is not None
+    )
+    version = None
+    if present:
+        try:
+            from playwright._repo_version import __version__
+            version = __version__
+        except ImportError:
+            pass
+    return dict(present=present, version=version, bundled=bundled(), versions=[])
+
+
 def check_browser() -> dict[str, Any]:
     from playwright.sync_api import sync_playwright
 

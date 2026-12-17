@@ -79,6 +79,7 @@ shell = "chromium_headless_shell-" + rev
 browser_root = Path(os.getenv("PLAYWRIGHT_BROWSERS_PATH", root / "work/browsers"))
 shutil.copytree(browser_root / shell, out / "modules" / "browsers" / shell)
 for origin, package, tool in [
+    ("apps/cli", "testos_cli", "guided"),
     ("apps/cli", "testos_cli", "ui_client"),
     ("apps/cli", "testos_cli", "agent_hook"),
     ("apps/cli", "testos_cli", "local_check"),
@@ -107,6 +108,7 @@ for origin, package, tool in [
     ("apps/cli", "testos_cli", "project_insights"),
     ("apps/cli", "testos_cli", "project_impact"),
     ("apps/cli", "testos_cli", "runtime_review"),
+    ("apps/cli", "testos_cli", "project_checks"),
     ("apps/cli", "testos_cli", "project_engine"),
     ("apps/cli", "testos_cli", "project_history"),
     ("apps/cli", "testos_cli", "example_runner"),
@@ -117,6 +119,9 @@ for origin, package, tool in [
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "__init__.py").touch()
     shutil.copy2(root / origin / "src" / package / (tool + ".py"), dest)
+for package in ("contracts", "policy"):
+    shutil.copytree(root / "packages" / package / "src" / ("testos_" + package),
+        out / "modules" / ("testos_" + package), ignore=shutil.ignore_patterns("__pycache__"))
 desktop = root / "apps/desktop"
 tauri = desktop / "src-tauri"
 subprocess.run(["node", "build.cjs"], cwd=desktop, check=True, stdout=sys.stderr)

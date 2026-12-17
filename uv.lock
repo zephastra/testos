@@ -2173,6 +2173,7 @@ dependencies = [
     { name = "testos-evidence" },
     { name = "testos-gui" },
     { name = "testos-kernel" },
+    { name = "testos-policy" },
     { name = "typer" },
 ]
 
@@ -2189,6 +2190,7 @@ requires-dist = [
     { name = "testos-evidence", editable = "packages/evidence" },
     { name = "testos-gui", editable = "drivers/gui" },
     { name = "testos-kernel", editable = "packages/kernel" },
+    { name = "testos-policy", editable = "packages/policy" },
     { name = "typer", specifier = ">=0.12" },
 ]
 provides-extras = ["mcp"]

@@ -136,6 +136,11 @@ def server(
                         allowed = paired_runs.copy()
                     self.reply(history(root, data, allowed))
                     return
+                if action == "browser_info":
+                    from .studio import browser_info
+
+                    self.reply(browser_info())
+                    return
                 if action == "driver_check":
                     from .studio import check_browser
 

@@ -127,6 +127,10 @@ def dispatch(req: Record) -> Any:
             from testos_cli.flow_worker import control as control_workflow
 
             return control_workflow(history_file().parent/"ui-runs", req, desktop=True)
+        if req.get("action") == "browser_info":
+            from testos_cli.studio import browser_info
+
+            return browser_info()
         if req.get("action") == "driver_check":
             from testos_cli.studio import check_browser
 
@@ -199,8 +203,31 @@ def dispatch(req: Record) -> Any:
         history(kind + (" · control" if control else " · candidate"), result)
         return result
     root = Path(req["root"]).resolve(strict=True)
+    if op == "workflow_check":
+        from testos_cli import project_checks
+        check_plan, check_files = project_checks.prepare(root, req)
+        if req.get("action") == "draft" and check_plan["method"] == "examples":
+            sys.path.insert(0, str(BASE))
+            import local_models
+            folder = history_file().parent
+            active = local_models.profiles({"op":"models"}, folder)["active"]
+            if not active:
+                raise ValueError("请先在设置中配置默认模型，或手动补充样本")
+            profile = local_models.profiles({"op":"assistant","id":active}, folder)
+            return project_checks.model_draft(check_plan,
+                lambda payload, digest: local_models.generate(profile,"cases",payload,digest),
+                req.get("digest"))
+        if check_plan["method"] == "examples" and not check_plan.get("cases"):
+            raise ValueError("缺少待核对的样本")
+        if req.get("action") == "preview":
+            return {"key":fingerprint(check_plan)}
+        if req.get("action") == "run":
+            return project_checks.run(root,check_plan,check_files,req["approved"])
+        raise ValueError("Unknown workflow operation")
     if op == "inspect":
-        if all((root / p).is_file() for p in ("rule.json", "candidate.json")):
+        if not req.get("review") and all(
+            (root / p).is_file() for p in ("rule.json", "candidate.json")
+        ):
             return {
                 "comparison": dispatch(
                     dict(op="compare", rule=root / "rule.json", candidate=root / "candidate.json")
@@ -219,6 +246,16 @@ def dispatch(req: Record) -> Any:
             else None
         )
         center["examplePlan"] = json.loads(plan.read_text(encoding="utf8"))
+        if req.get("review") is True:
+            from testos_cli import project_checks
+            from testos_cli.guided import Reads, review_files
+            center["workflowChecks"] = project_checks.describe(root, data, files)
+            missing = data["missing_signals"][:20]
+            reads = Reads(history_file().parent, {"review_files": lambda: review_files(files),
+                "discover_tests": lambda: {"missing": missing,
+                    "tests":center["suite"]["test_files"]}})
+            center["review"] = {**reads.read("review_files"), **reads.read("discover_tests"),
+                                "audit":reads.id}
         return center
     if op == "static":
         data = scan(root)
@@ -227,6 +264,8 @@ def dispatch(req: Record) -> Any:
         key = project_engine.save_scan(root, data, mutation=True).parent.name
         result, path = project_engine.run(root, key)
     elif op in ("suite", "examples", "watch", "extra"):
+        if op == "examples" and "snapshot" in req and scan(root)["snapshot"] != req["snapshot"]:
+            raise ValueError("项目已变化，请重新扫描")
         runner: Any = {
             "suite": project_suite.execute,
             "examples": project_engine.run,

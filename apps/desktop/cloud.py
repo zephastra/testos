@@ -9,6 +9,8 @@ from testos_kernel.machines import compare
 
 Row = dict[str, Any]
 ENDPOINTS = {
+    "projects": ("GET", "/projects"),
+    "share_run": ("POST", "/project-summaries"),
     "login": ("POST", "/auth/login"),
     "logout": ("POST", "/auth/logout"),
     "me": ("GET", "/auth/me"),
