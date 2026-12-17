@@ -96,8 +96,8 @@ export function DesktopHome({ ui }: { ui: DesktopContext }) {
               p
                 ? p.project
                 : t(
-                    "下一步选择本地项目，审查可补测的缺口",
-                    "Next, choose a folder and review supported gaps",
+                    "可输入网站测试需求或本地项目目标",
+                    "Describe a website check or a local project",
                   )
             }
           />

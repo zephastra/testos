@@ -88,6 +88,7 @@ export function Tasks({
     id: string;
     title: string;
     detail: string;
+    association?:Node;
     state: string;
     selected?: boolean;
     open: () => void;
@@ -145,7 +146,7 @@ export function Tasks({
                 <p className="cell-muted">{tr("尚未提交 AI 任务。")}</p>
               ) : (
                 history.map((t) => (
-                  <button
+                  <div key={t.id}><button
                     className={`ai-task-row ${t.selected ? "selected" : ""}`}
                     key={t.id}
                     onClick={t.open}
@@ -155,7 +156,7 @@ export function Tasks({
                       <p>{t.detail}</p>
                     </div>
                     <span>{t.state}</span>
-                  </button>
+                  </button>{t.association}</div>
                 ))
               )}
             </div>

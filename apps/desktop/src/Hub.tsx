@@ -1,3 +1,4 @@
+import {TeamBinding} from "@testos/features/project-space";
 import { useEffect, useState } from "react";
 import { useLocale } from "@/lib/i18n";
 import { StatusBadge } from "@/components/ui";
@@ -329,6 +330,7 @@ export function Hub({
             {device ? " · " + t("正在接收任务", "Listening") : ""}
           </span>
         </div>
+        {active&&user&&<TeamBinding key={scope} scope={scope} api={api} tenant={user.tenant_id} request={request}/>}
         <div className="ws-tabs">
           {tabs.map((v, i) => (
             <button

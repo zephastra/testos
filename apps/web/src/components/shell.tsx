@@ -10,7 +10,9 @@ import { Modal } from "./ui";
 import { osApps } from "@/lib/os-apps";
 import { request } from "@/lib/api";
 import { useData } from "@/lib/use-data";
-import type { AITask } from "@/lib/types";
+import {localPort} from "@/app/regressions/ui-port";
+import {ProjectProvider,ProjectSurface} from "@testos/features/project-space";
+import type { AITask, Project, Workspace, Run } from "@/lib/types";
 export function Shell({ children }: { children: React.ReactNode }) {
   useLocale();
   const { session, loading, signOut } = useAuth();
@@ -25,6 +27,11 @@ export function Shell({ children }: { children: React.ReactNode }) {
     session && path !== "/" ? "/ai/tasks" : null,
     [],
   );
+  const live=session&&path!=="/"&&path!=="/login";
+  const history=useData<Run[]>(live&&["/console","/runs","/issues","/execution","/workspaces","/ai-tests"].includes(path)?"/runs":null,[],5000,true)
+  const projects=useData<Project[]>(live?"/projects":null,[],undefined,true);
+  const spaces=useData<Workspace[]>(live?"/workspaces":null,[]);
+  useEffect(()=>{if(path==="/workspaces")projects.reload()},[path]);
   const apps = osApps.filter(
     (a) =>
       !("admin" in a) ||
@@ -61,6 +68,23 @@ export function Shell({ children }: { children: React.ReactNode }) {
     router.push("/ai-tests");
   }
   return (
+    <ProjectProvider key={JSON.stringify([session.tenant_id,session.principal_id])} port={{
+      page:apps.find(a=>a.href===path)?.id||"",scope:JSON.stringify(["workflow",session.tenant_id,session.principal_id]),
+      evidence:hasRole(session.roles,["owner","admin","operator"])?localPort:undefined,
+      records:[
+      ...history.data.map(r=>({source:"run" as const,id:r.id,name:r.scenario_id,time:r.started_at||"",end:r.finished_at||undefined,environment:r.environment,status:r.execution_status,result:r.outcome,validity:r.validity,decision:r.release_decision,open:()=>router.push("/runs/"+encodeURIComponent(r.id))})),
+      ...tasks.data.map(t=>({source:"ai" as const,id:t.id,name:t.data.request.goal,time:t.created_at,status:t.status,related:t.data.runs.map(r=>r.id),open:()=>router.push("/workspace?task="+encodeURIComponent(t.id))}))],
+      recordsError:history.error||tasks.error||"",
+      teams:projects.data,workspaces:spaces.data,manage:hasRole(session.roles,["owner","admin"]),error:projects.error||"",
+      create:async (name,workspace_id)=>{
+        const result=await request<Project>("/projects",session.access_token,{method:"POST",body:JSON.stringify({id:crypto.randomUUID(),name,workspace_id})});
+        projects.reload();return result;
+      },
+      edit:async p=>{await request("/projects/"+encodeURIComponent(p.id),session.access_token,{method:"PATCH",body:JSON.stringify({name:p.name,status:p.status})});projects.reload()},
+      share:row=>request("/project-summaries",session.access_token,{method:"POST",body:JSON.stringify(row)}),
+      pull:id=>request("/project-summaries?project_id="+encodeURIComponent(id),session.access_token),
+      visit:page=>router.push(apps.find(a=>a.id===page)?.href||"/console")
+    }}>
     <Workbench
       key={JSON.stringify([session.tenant_id,session.principal_id])}
       agent={{
@@ -157,7 +181,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
         </Modal>
       }
     >
-      {children}
+      <ProjectSurface>{children}</ProjectSurface>
     </Workbench>
+    </ProjectProvider>
   );
 }

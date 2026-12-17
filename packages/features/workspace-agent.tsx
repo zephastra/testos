@@ -17,6 +17,7 @@ export type PlanRequest = { goal: string; scope: string; action: PlanAction };
 export const PlanContext = createContext<{
   request?: PlanRequest;
   consume: () => void;
+  open: () => void;
   start: (goal: string, action?: PlanAction) => void;
 } | null>(null);
 
@@ -408,9 +409,9 @@ export function AgentPanel({
         {!pending && planning && (
           <div className="agent-choices">
           <button type="button" className="agent-plan" disabled={busy || !query.trim() || page.workflow?.ready === false}
-            title={tr("只在本机匹配，采用前可修改")}
+            title={tr("将需求带入测试会话，不执行")}
             onClick={() => planning.start(query.trim())}>
-            <Bot size={16}/>{tr("用这段话起草测试")}
+            <Bot size={16}/>{tr("继续测试会话")}
           </button>
           <button type="button" className="agent-model" disabled={busy || !query.trim() || page.workflow?.ready === false}
             onClick={()=>planning.start(query.trim(),"model")}>{tr("AI 规划")}</button>

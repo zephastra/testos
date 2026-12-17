@@ -19,11 +19,11 @@ import {
   Terminal,
   X,
   Search,
-  Network,
+  Network, Settings2, ChevronRight, LockKeyhole,
 } from "lucide-react";
 import { translate as tr } from "@testos/i18n";
 import {
-  capabilities as catalog,
+  capabilities as catalog, nodeGroups,
   order,
   positionLimit,
   type Kind,
@@ -68,7 +68,11 @@ export function arrange(nodes: Step[]) {
 }
 type Props = {
   nodes: Step[];
-  active: Step;
+  active?: Step;
+  recent: Kind[];
+  problem: (n: Step) => string;
+  nodeStatus:(n:Step)=>string;
+  nodeHint:(n:Step)=>string|undefined;
   wire: string;
   working: boolean;
   select: (id: string) => void;
@@ -84,7 +88,7 @@ type Props = {
   status: (p: Proof) => string;
   ai: ReactNode;
   results: ReactNode;
-  inspector: ReactNode;
+  inspector: (onClose: () => void, onLog: () => void) => ReactNode;
   versions: Version[];
   insert: (v: Version) => void;
   error: (s: string) => void;
@@ -92,6 +96,10 @@ type Props = {
 export function WorkflowCanvas({
   nodes,
   active,
+  recent,
+  problem,
+  nodeStatus,
+  nodeHint,
   wire,
   working,
   select,
@@ -115,11 +123,12 @@ export function WorkflowCanvas({
   const surface = useRef<HTMLDivElement>(null);
   const [view, move] = useState<View>({ x: 0, y: 0, z: 1 });
   const [size, resize] = useState({ w: 0, h: 0 });
-  const [side, setSide] = useState(300),
+  const [side, setSide] = useState(360),
     [visible, toggle] = useState(true);
   const [drawer, show] = useState<"library" | "ai" | "log" | "">("");
   const [query, search] = useState(""),
     [where, place] = useState<Point>();
+  const [folded, fold] = useState<string[]>([]);
   const [list, steps] = useState(false);
   const [group, mark] = useState<string[]>([]);
   const [draft, stage] = useState<Step[]>();
@@ -180,9 +189,10 @@ export function WorkflowCanvas({
     if (!signal) return;
     show(signal.panel==="ai" ? "ai" : "");
     if (signal.panel==="node") {
+      mark([]);
       toggle(true);
       const el = surface.current?.closest(".flow-space")?.querySelector(".flow-inspector");
-      if (el) el.scrollTop = 0;
+      el?.querySelector(".node-scroll")?.scrollTo(0,0);
     }
   }, [signal]);
   const point = (x: number, y: number) => {
@@ -224,6 +234,7 @@ export function WorkflowCanvas({
     show("library");
   }
   function focus(id: string) {
+    if (!group.includes(id)) mark([]);
     select(id);
     toggle(true);
   }
@@ -314,7 +325,12 @@ export function WorkflowCanvas({
     drag.current = null;
     frame(undefined);
     stage(undefined);
-    if (e?.type !== 'pointerup' || !d.target || nodes !== d.before || working) return;
+    if (e?.type !== 'pointerup' || nodes !== d.before || working) return;
+    if (!d.target) {
+      if (d.type==="pan" && Math.hypot(e.clientX-d.start.x,e.clientY-d.start.y)<3 && e.detail<2)
+        select("");
+      return;
+    }
     // Pointer-up may arrive before React renders the last move.
     const p = point(e.clientX, e.clientY);
     const next = displaced(d, p.x - d.start.x, p.y - d.start.y);
@@ -368,12 +384,23 @@ export function WorkflowCanvas({
   }
   const options = (Object.keys(catalog) as Kind[]).filter(
     (k) =>
-      k !== "report" &&
-      [tr(catalog[k].title), catalog[k].driver, k, tr(catalog[k].detail)]
+      [tr(catalog[k].title), catalog[k].driver, k, tr(catalog[k].detail),tr(nodeGroups[catalog[k].group])]
         .join(" ")
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
   );
+  function pick(k: Kind) {
+    if (catalog[k].protected) {
+      const report = nodes.find(n=>n.kind===k);
+      if (report) {mark([]);focus(report.id);autoFit()}
+      link("");
+    } else {
+      if(nodes.length>=24) return;
+      add(k, where);
+      toggle(true);
+    }
+    show("");
+  }
   const worldRect = {
     x: Math.min(area.x - 40, -view.x / view.z),
     y: Math.min(area.y - 40, -view.y / view.z),
@@ -421,6 +448,10 @@ export function WorkflowCanvas({
         onClick={() => toggle(!visible)}
       >
         <PanelRight size={16} />
+      </button>
+      <button className={btn} title={tr("工作流属性")} aria-label={tr("工作流属性")}
+        aria-pressed={!active && visible} onClick={()=>{show("");mark([]);link("");focus("")}}>
+        <Settings2 size={16}/>
       </button>
     </div>
   );
@@ -512,6 +543,11 @@ export function WorkflowCanvas({
                 )}
                 {display.map((n, i) => {
                   const result = states?.[n.id];
+                  const issue = problem(n);
+                  const state = result?.verdict ?? result?.state ?? (issue ? "missing" : "configured");
+                  const summary = result ? ((n.kind==="suite" ? result.note : result.detail) || result.note || status(result))
+                    : settings(n) || issue || tr(catalog[n.kind].output);
+                  const label = n.alias?.trim() || title(n);
                   return (
                     <div
                       className="wf-node"
@@ -519,20 +555,17 @@ export function WorkflowCanvas({
                       data-id={n.id}
                       data-kind={n.kind}
                       data-active={active?.id === n.id || group.includes(n.id)}
-                      data-state={result?.state}
+                      data-state={state}
+                      data-group={catalog[n.kind].group}
                       style={{ left: n.x, top: n.y }}
                     >
                       <button className="wf-head" onClick={() => focus(n.id)}>
                         {icon(n.kind)}
-                        {i + 1} · {title(n)}
+                        <span title={label}>{label}</span><small>{String(i+1).padStart(2,"0")}</small>
                       </button>
-                      <button className="wf-body" onClick={() => focus(n.id)}>
-                        <small>{catalog[n.kind].driver}</small>
-                        <span>
-                          {result
-                            ? status(result)
-                            : settings(n) || tr("查看参数")}
-                        </span>
+                      <button className="wf-body" onClick={() => focus(n.id)} title={[nodeHint(n),summary,issue].filter(Boolean).join("\n")}>
+                        <span>{summary}</span>
+                        <small><b>{catalog[n.kind].driver}</b><em>{result ? status(result) : nodeStatus(n)}</em></small>
                       </button>
                       <button
                         className="wf-pin"
@@ -585,7 +618,7 @@ export function WorkflowCanvas({
               >
                 {icon(n.kind)}
                 <strong>
-                  {i + 1} · {title(n)}
+                  {i + 1} · {n.alias?.trim() || title(n)}
                 </strong>
                 <span>{settings(n)}</span>
                 <small>
@@ -725,33 +758,36 @@ export function WorkflowCanvas({
                       if (
                         e.key === "Enter" &&
                         options.length &&
-                        nodes.length < 24 &&
                         !e.nativeEvent.isComposing
                       ) {
                         e.preventDefault();
-                        add(options[0], where);
-                        show("");
-                        toggle(true);
+                        pick(options[0]);
                       }
                     }}
                   />
                 </label>
-                {options.map((k) => (
-                  <button
-                    key={k}
-                    className="wf-row"
-                    disabled={nodes.length >= 24}
-                    onClick={() => {
-                      add(k, where);
-                      show("");
-                      toggle(true);
-                    }}
-                  >
-                    {icon(k)}
-                    <strong>{tr(catalog[k].title)}</strong>
-                    <small>{catalog[k].driver}</small>
-                  </button>
-                ))}
+                {!query.trim() && !!recent.length && <div className="node-recents">
+                  <small>{tr("最近使用")}</small>
+                  {recent.map(k=><button key={k} disabled={nodes.length>=24} onClick={()=>pick(k)}
+                    title={tr(catalog[k].title)} aria-label={tr("最近使用")+" · "+tr(catalog[k].title)}>{icon(k)}</button>)}
+                </div>}
+                {Object.entries(nodeGroups).map(([group, caption])=>{
+                  const matches=options.filter(k=>catalog[k].group===group);
+                  if (!matches.length) return null;
+                  const open=!!query.trim() || !folded.includes(group);
+                  return <section className="node-group" key={group} data-group={group}>
+                    <button className="node-group-title" aria-expanded={open} disabled={!!query.trim()}
+                      onClick={()=>fold(open?[...folded,group]:folded.filter(g=>g!==group))}>
+                      <ChevronRight size={14}/>{tr(caption)}<small>{matches.length}</small>
+                    </button>
+                    {open && matches.map(k=><button key={k} className="wf-row" disabled={!catalog[k].protected && nodes.length>=24}
+                      onClick={()=>pick(k)}>
+                      {icon(k)}<span><strong>{tr(catalog[k].title)}</strong>
+                      <small>{tr(catalog[k].protected ? "系统节点 · 点击定位" : catalog[k].detail)}</small></span>
+                      {catalog[k].protected ? <LockKeyhole size={14}/> : <Plus size={14}/>}
+                    </button>)}
+                  </section>
+                })}
                 {!options.length && <p>{tr("未找到匹配节点")}</p>}
                 <small>
                   {nodes.length} / 24 · {tr("新节点自动连接汇总报告")}
@@ -820,13 +856,7 @@ export function WorkflowCanvas({
               }
             }}
           />
-          <header>
-            <small>{tr("节点属性")}</small>
-            <button aria-label={tr("收起属性")} onClick={() => toggle(false)}>
-              <X size={16} />
-            </button>
-          </header>
-          {inspector}
+          {inspector(()=>toggle(false),()=>show("log"))}
         </aside>
       )}
     </div>

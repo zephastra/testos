@@ -16,6 +16,7 @@ export function useDesktop() {
   const [guide, setGuide] = useState(
     localStorage.getItem("testos.guide.v1") !== "done",
   );
+  const [inspectPanel,setInspectPanel]=useState(false);
   const [tab, go] = useState(0),
     [busy, setBusy] = useState("startup"),
     [error, fail] = useState(""),
@@ -82,14 +83,13 @@ export function useDesktop() {
     search("");
     ask("search");
   }
+  const [taskGoal, setTaskGoal] = useState("");
   function intent(value: string) {
-    if (!p) {
-      void run("pick", { intent: value });
-      return;
-    }
-    change({ text: value });
-    go(2);
     ask("");
+    fail("");
+    setGoal(value);
+    setTaskGoal(value.trim());
+    go(10);
   }
   const local: Record<string, number> = {
     home: 0,
@@ -106,6 +106,8 @@ export function useDesktop() {
     settings: 8,
   };
   function visit(id: string) {
+    setInspectPanel(false);
+    setTaskGoal("");
     ask("");
     fail("");
     const index = local[id];
@@ -192,6 +194,7 @@ export function useDesktop() {
           show(data.comparison);
         } else {
           setP(data);
+          setInspectPanel(!args.quick && args.intent===undefined);
           if (args.quick) {
             if (data.suite.cases) ask("suite");
             else if (data.cases) ask("examples");
@@ -322,9 +325,11 @@ export function useDesktop() {
     team,
     connect,
     launch,
+    taskGoal,
     intent,
     local,
     visit,
+    inspectPanel,
     recentTasks,
     apps,
     extras,

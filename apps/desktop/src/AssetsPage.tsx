@@ -1,3 +1,4 @@
+import {useProjects} from "@testos/features/project-space";
 import { Assets } from "@testos/features/catalog";
 import { useState } from "react";
 import { translate as tr } from "@/lib/i18n";
@@ -6,10 +7,10 @@ import type { DesktopContext } from "./useDesktop";
 export function AssetsPage({ ui }: { ui: DesktopContext }) {
   const { t, p, team, open } = ui;
 
-  const [tab, setTab] = useState<"rules" | "tests">("rules");
+  const c=useProjects(); const [tab, setTab] = useState<"rules" | "tests">(c.category==="tests"?"tests":"rules");
   const rules = t("候选需求", "Requirements"),
     tests = t("测试文件", "Test files");
-  const list: unknown[] = p?.[tab] ?? [];
+  const list: unknown[] = (p?.[tab] ?? []).filter((v:unknown)=>!c.query||JSON.stringify(v).toLowerCase().includes(c.query.toLowerCase()));
   return (
     <Assets
       tabs={{ rules, tests }}

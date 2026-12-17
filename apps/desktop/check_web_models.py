@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from playwright.sync_api import Route, sync_playwright
+from playwright.sync_api import Locator, Route, sync_playwright
 
 build = Path("apps/web/.next").resolve()
 rows: dict[str, dict[str, Any]] = {}
@@ -17,7 +17,10 @@ workflow_fixture = False
 def serve(route: Route) -> None:
     req = route.request
     path = urlsplit(req.url).path
-    if req.headers.get("rsc") == "1" and path in ("/drivers", "/new-test"):
+    if req.headers.get("rsc") == "1" and path in (
+        "/drivers", "/new-test", "/console", "/runs", "/issues",
+        "/execution", "/workspaces", "/test-design", "/ai-tests",
+    ):
         route.fulfill(path=build / f"server/app{path}.rsc", content_type="text/x-component")
         return
     if req.resource_type == "document" and path in (
@@ -28,6 +31,8 @@ def serve(route: Route) -> None:
         "/workspaces",
         "/ai-tests",
         "/runs",
+        "/execution",
+        "/issues",
         "/regressions",
         "/new-test",
         "/workspace",
@@ -62,12 +67,21 @@ def serve(route: Route) -> None:
         )
         if path.endswith("/workspaces"):
             response = [dict(id="local", name="Trial", status="ACTIVE")]
+        if path.endswith("/project-summaries") and req.method=="POST":
+            body=req.post_data_json
+            assert isinstance(body, dict)
+            assert set(body) <= set(
+                "project_id task_id run_id version_id digest state created_at blocked steps".split()
+            )
+            assert body["project_id"]=="project" and body["state"]=="blocked"
+            response={"created":True}
         if path.endswith("/projects"):
             response = [dict(id="project", name="Trial", workspace_id="local")]
         if path.endswith("/drivers"):
             response = [
                 dict(
-                    manifest=dict(id="pytest", name="pytest", engine="Python", kinds=["unit"]),
+                    manifest=dict(id="playwright", name="Playwright", engine="Chromium",
+                                  kinds=["browser"], version="0.3.0"),
                     installations=[],
                     availability="DRAFT",
                     settings=dict(enabled=True),
@@ -92,7 +106,9 @@ def serve(route: Route) -> None:
         frozen = dict(
             id="perf",
             content=dict(
-                title="Local frozen workload", scenario=dict(kind="performance", stages=[])
+                title="Local frozen workload", scenario=dict(kind="performance",
+                    stages=[dict(duration="2m",target=15)],
+                    slo=[dict(metric="p95",expression="< 450 ms")])
             ),
         )
         if workflow_fixture and path.endswith("/regressions"):
@@ -206,6 +222,8 @@ def paired_inspection(client: Any) -> None:
             )
             client.goto(origin + "/new-test")
             client.locator(".wf-tile").filter(has_text="UI 自动巡检").click()
+            client.get_by_text("详细巡检工具",exact=True).click()
+            client.get_by_text("打开详细巡检",exact=True).click()
             panel.locator("input[type=password]").fill(code)
             with patch("testos_cli.ui_client.fixtures", return_value=blocked):
                 panel.get_by_text("运行离线故障样例", exact=True).click()
@@ -259,6 +277,16 @@ with sync_playwright() as pw:
     desktop = browser.new_page(viewport=dict(width=960, height=730))
 
     def fixture(req: dict[str, Any]) -> Any:
+        if req["op"] == "ui_tour":
+            if req["action"] == "browser_info":
+                return dict(versions=[], present=True, bundled=True, version="1.65.3")
+            if req["action"] == "engine_list":
+                return dict(configured=True, system=False, active="1.0.0", versions=[
+                    dict(version="1.0.0", sha="1"*64, installed=True, valid=True),
+                    dict(version="2.0.0", sha="2"*64, installed=False, valid=False)])
+            if req["action"] == "driver_check":
+                return dict(ok=True, version="125.0")
+            raise AssertionError(req["action"])
         if req["op"] == "assistant":
             assert req["task"] == "diagnose"
             if not req.get("digest"):
@@ -366,6 +394,82 @@ with sync_playwright() as pw:
         client.on("pageerror", lambda err: failures.append(str(err)[:120]))
         client.set_viewport_size(dict(width=1280, height=800))
 
+    for client in (home, desktop):
+        composer = client.locator(".os-intent-composer")
+        composer.locator("textarea").fill("测试网站 http://127.0.0.1:8123/orders，检查手机布局")
+        composer.locator("button").click()
+        client.locator(".mission").wait_for()
+        assert not client.locator(".ui-studio").count()
+        client.get_by_text("检查网站",exact=True).click()
+        panel = client.locator(".flow-inspector")
+        entry = panel.locator("input[type=url]")
+        entry.wait_for()
+        assert entry.input_value() == "http://127.0.0.1:8123/orders"
+        assert client.locator(".wf-node").count() == 2
+        assert not client.locator(".ui-studio").count()
+        mobile = panel.get_by_label("追加窄屏",exact=True)
+        assert not mobile.is_checked()
+        mobile.check()
+        assert mobile.is_checked()
+        platform = "web" if client == home else "desktop"
+        def fixed_footer(target: Locator = panel) -> bool:
+            return bool(target.evaluate("""p=>{
+                const body=p.querySelector('.node-scroll'), foot=p.querySelector('.node-footer')
+                const y=foot.getBoundingClientRect().top
+                body.scrollTop=body.scrollHeight
+                return Math.abs(foot.getBoundingClientRect().bottom
+                    -p.getBoundingClientRect().bottom)<2 &&
+                    foot.getBoundingClientRect().top===y && p.scrollWidth<=p.clientWidth+1 &&
+                    body.scrollWidth<=body.clientWidth+1 && p.scrollHeight<=p.clientHeight+1
+            }"""))
+        for width, height, theme in [(960,600,"light"),(1440,900,"dark"),(1280,800,"dark")]:
+            client.set_viewport_size(dict(width=width,height=height))
+            client.locator(".os-theme select").select_option(theme)
+            panel.locator(".node-scroll").evaluate("p=>p.scrollTop=0")
+            client.screenshot(path=f"work/nodes-{platform}-{width}.png", animations="disabled")
+            assert fixed_footer(), (platform, width, panel.inner_text())
+        panel.get_by_text("输入输出",exact=True).click()
+        assert "输出" in panel.inner_text() and fixed_footer()
+        panel.get_by_text("执行记录",exact=True).click()
+        assert "尚无" in panel.inner_text() and fixed_footer()
+        panel.get_by_text("配置",exact=True).click()
+        assert not panel.locator("input[type=password]").count()
+        client.get_by_label("工作流属性",exact=True).click()
+        assert panel.locator("input[type=password]").count() == int(client == home)
+        client.locator(".wf-node[data-kind=ui] .wf-body").click()
+        assert mobile.is_checked()
+        client.get_by_text("节点库",exact=True).click()
+        library = client.locator(".flow-library")
+        assert library.locator(".node-group").count()==3
+        client.screenshot(path=f"work/node-library-{platform}.png",animations="disabled")
+        library.get_by_text("汇总报告",exact=True).click()
+        assert not panel.locator(".node-delete").count() and fixed_footer()
+        assert client.locator(".wf-node").count()==2
+        client.locator(".wf-node[data-kind=ui] .wf-body").click()
+        for title in ["UI 验收断言","代码测试","性能测试","业务回归"]:
+            client.get_by_text("节点库",exact=True).click()
+            library.get_by_text(title,exact=True).click()
+            assert panel.locator(".node-header strong").inner_text()==title
+            assert fixed_footer(), (platform,title,panel.inner_text())
+            assert not panel.locator("input[type=password]").count()
+            assert not panel.get_by_label("Commit SHA").count()
+            panel.locator(".node-delete").click()
+            assert client.locator(".wf-node").count()==2
+            client.get_by_text("撤销",exact=True).click()
+            assert client.locator(".wf-node").count()==3
+            client.get_by_text("撤销",exact=True).click()
+            assert client.locator(".wf-node").count()==2
+        client.locator(".wf-node[data-kind=ui] .wf-body").click()
+        panel.get_by_text("请 Agent 解读此节点",exact=True).click()
+        agent_panel=client.locator(".agent-panel")
+        agent_panel.locator(".agent-context").filter(has_text="UI 自动巡检").wait_for()
+        agent_panel.get_by_label("关闭助手").click()
+        assert mobile.is_checked()
+        client.get_by_text("返回测试方式",exact=True).click()
+        client.locator(".mission").wait_for()
+        client.locator(".os-brand").first.click()
+        composer.wait_for()
+
     def compare(area: str, selectors: list[str]) -> None:
         print("Checking", area, flush=True)
         for theme in ("light", "dark"):
@@ -427,11 +531,21 @@ with sync_playwright() as pw:
     for client in (home, desktop):
         client.keyboard.press("Escape")
     desktop.locator(".os-rail").get_by_text("项目", exact=True).click()
-    desktop.locator('[data-page="projects"] .workspace-card').wait_for()
+    desktop.get_by_text("本机工程",exact=True).click()
+    desktop.locator(".workspace-card").first.wait_for()
+    desktop.keyboard.press("Escape")
     desktop.locator(".os-brand").click()
     desktop.get_by_text("订单重试回归", exact=True).first.click()
     home.goto("https://testos.invalid/workspaces")
+    desktop.locator(".pc-head").wait_for()
+    if desktop.locator(".pc-drawer").count():
+        desktop.keyboard.press("Escape")
+    compare("project-pages", [".pc-head h1", ".pc-tools label", ".pc-seg"])
+    desktop.get_by_text("本机工程",exact=True).click()
+    home.get_by_text("工作空间管理",exact=True).click()
     compare("projects", [".workspace-card", ".workspace-head", ".project-row"])
+    for client in (home,desktop):
+        client.keyboard.press("Escape")
     for path, nav, area, selectors in [
         ("ai-tests", "测试任务", "tasks", ["#ai-goal", ".ai-intent", ".ai-task-area"]),
         ("test-design", "测试资产", "assets", [".shared-records td", ".toolbar .button"]),
@@ -439,16 +553,28 @@ with sync_playwright() as pw:
             "drivers",
             "驱动中心",
             "drivers",
-            [".shared-records td", ".metric-card", ".shared-records button"],
+            [".dc-row h2", ".dc-tabs button", ".dc-manage"],
         ),
-        ("runs", "测试报告", "history", [".shared-records td", ".shared-records th"]),
+        ("runs", "测试报告", "history", [".pc-external .pc-ident", ".pc-external .pc-badge"]),
     ]:
         desktop.locator(".os-rail").get_by_text(nav, exact=True).click()
         home.goto("https://testos.invalid/" + path)
+        if area == "tasks":
+            compare("task-pages", [".pc-head h1", ".pc-tools label"])
+            desktop.get_by_text("项目补测",exact=True).click()
+            home.get_by_text("浏览器业务计划",exact=True).click()
+        if area == "assets":
+            home.locator(".pc-library .pc-branch").last.click()
+            home.locator(".pc-library nav").get_by_text("测试需求",exact=True).click()
+            desktop.locator(".pc-library nav").get_by_text("候选需求",exact=True).click()
         compare(area, selectors)
+        if area == "tasks":
+            for client in (home,desktop):
+                client.keyboard.press("Escape")
         if area == "drivers":
             for client in (desktop, home):
-                client.locator(".shared-records button").first.click()
+                assert not client.locator(".metric-card,.wf-tile,.workspace-card").count()
+                client.locator(".dc-manage").first.click()
                 client.locator(".driver-detail-modal").wait_for()
                 client.locator(".driver-detail-tabs button").first.focus()
             compare(
@@ -456,7 +582,25 @@ with sync_playwright() as pw:
                 [".driver-detail-hero", ".driver-detail-tabs", ".driver-detail-footer button"],
             )
             for client in (desktop, home):
+                box=client.locator(".driver-detail-modal").bounding_box()
+                assert box and abs(box["x"]+box["width"]-1280)<2, box
                 client.locator(".driver-detail-footer button").click()
+            assert desktop.locator(".dc-row").count()==2
+            desktop.locator(".dc-tools input").fill("k6")
+            assert desktop.locator(".dc-row").count()==1
+            desktop.locator(".dc-tools input").fill("")
+            desktop.locator(".dc-tabs").get_by_text("运行环境",exact=True).click()
+            assert desktop.locator(".dc-row h2").inner_text()=="Node.js"
+            desktop.locator(".dc-tabs").get_by_text("更新",exact=False).click()
+            assert desktop.locator(".dc-row").count()==2
+            desktop.locator(".dc-tabs button").first.click()
+            desktop.locator(".dc-row[data-engine=playwright]").get_by_text("自检",exact=True).click()
+            desktop.locator(".dc-state").filter(has_text="就绪").wait_for()
+            for width in (960,1440):
+                desktop.set_viewport_size(dict(width=width,height=760))
+                assert desktop.locator(".dc").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+                desktop.screenshot(path=f"work/drivers-{width}.png")
+            desktop.set_viewport_size(dict(width=1280,height=800))
     for client in (desktop, home):
         assert not client.locator(".ui-studio input[type=url]").count()
         assert client.locator(".tour-archive").is_visible()
@@ -470,7 +614,7 @@ with sync_playwright() as pw:
     home.locator(".agent-toggle").click()
     home.locator(".agent-panel textarea").fill("检查网站布局")
     home.locator(".agent-plan").click()
-    home.get_by_text("采用草案", exact=True).wait_for()
+    home.locator(".mission").wait_for()
     assert home.locator(".wf-ai textarea").first.input_value() == "检查网站布局"
     assert not home.locator(".wf-review,.wf-result").count()
     home.goto("https://testos.invalid/new-test")
@@ -480,7 +624,9 @@ with sync_playwright() as pw:
         assert not start.locator(".ui-studio").count()
         start.screenshot(path=f"work/studio-start-{platform}.png", animations="disabled")
         start.locator("textarea").fill("先运行代码测试，再检查网页布局")
-        start.get_by_text("本机匹配模板", exact=True).click()
+        start.get_by_text("手动选择步骤", exact=True).click()
+        for kind in ("代码测试","UI 自动巡检"):
+            start.locator(".manual-steps").get_by_text("+ "+kind,exact=True).click()
         assert "代码测试 → UI 自动巡检 → 汇总报告" in start.inner_text()
         start.get_by_text("采用草案", exact=True).click()
         assert start.locator(".wf-node").count() == 3
@@ -533,6 +679,8 @@ with sync_playwright() as pw:
         assert start.locator(".wf-node").count() == 2
         start.get_by_text("返回测试方式", exact=True).click()
         start.locator(".wf-tile").filter(has_text="UI 自动巡检").click()
+        client.get_by_text("详细巡检工具",exact=True).click()
+        client.get_by_text("打开详细巡检",exact=True).click()
         panel = client.locator(".ui-studio")
         panel.wait_for()
         assert panel.locator(".tour-plan li").count() == 4
@@ -556,6 +704,11 @@ with sync_playwright() as pw:
     form = home.locator(".test-start")
     form.locator(".wf-tile").filter(has_text="性能测试").click()
     form.locator("aside select").select_option("perf")
+    assert "15 VU" in form.locator(".node-scroll").inner_text()
+    assert "< 450 ms" in form.locator(".node-scroll").inner_text()
+    home.screenshot(path="work/node-performance-web.png")
+    assert not form.get_by_label("构建版本").count()
+    form.locator(".node-settings-link").click()
     form.get_by_label("构建版本").fill("testing")
     form.get_by_label("Commit SHA").fill("a" * 40)
     form.get_by_text("预览并执行", exact=True).click()
@@ -565,7 +718,14 @@ with sync_playwright() as pw:
     form.get_by_text("运行工作流", exact=True).click()
     form.locator(".wf-result").filter(has_text="trial").wait_for()
     home.locator(".os-rail").get_by_text("驱动中心", exact=True).click()
-    home.locator(".wf-grid").first.wait_for()
+    home.locator(".dc-tabs").wait_for()
+    home.locator(".dc-header select").select_option("local")
+    home.locator(".dc-tabs").get_by_text("可用驱动",exact=True).click()
+    assert "Node.js" not in home.locator(".dc-list").inner_text()
+    assert home.locator(".dc-manage").first.is_disabled()
+    assert all(item in home.locator(".dc-list").inner_text() for item in ("k6","Playwright"))
+    assert not home.get_by_text("工作流能力",exact=True).count()
+    assert not home.get_by_text("停用工作流节点",exact=True).count()
     home.locator(".os-rail").get_by_text("新建测试", exact=True).click()
     form.locator("details:has(.wf-result)").first.locator(":scope > summary").click()
     form.locator(".wf-result").filter(has_text="BLOCK").wait_for(timeout=20000)
@@ -573,6 +733,50 @@ with sync_playwright() as pw:
     assert sum(p.endswith("/regressions/perf/execute") for p in requested) == 1
     print("Approved team regression adapter with fixture API OK", flush=True)
     workflow_fixture = False
+    for path, title in (
+        ("workspaces", "项目"), ("ai-tests", "测试任务"), ("execution", "执行中心"),
+        ("test-design", "测试资产"), ("issues", "问题中心"), ("runs", "测试报告"),
+    ):
+        home.goto("https://testos.invalid/"+path)
+        panel=home.locator(".pc.px-board")
+        panel.locator(".pc-head h1").filter(has_text=title).wait_for()
+        assert panel.locator("h1").count()==1
+        assert not panel.locator(".px-tabs").count()
+        for width,theme in ((960,"light"),(1366,"dark")):
+            home.set_viewport_size(dict(width=width,height=720))
+            home.locator(".os-theme select").select_option(theme,force=True)
+            home.locator(f'html[data-theme="{theme}"]').wait_for()
+            assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+            assert home.locator(".os-main").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+            home.screenshot(path=f"work/center-web-{path}-{theme}.png",animations="disabled")
+    home.set_viewport_size(dict(width=1280,height=800))
+    home.goto("https://testos.invalid/workspaces")
+    board=home.locator(".px-board")
+    board.locator("details").first.locator("summary").click()
+    orphan=board.locator(".pc-unowned select").first
+    home.once("dialog",lambda d:d.accept())
+    orphan.select_option("project")
+    home.locator(".px-switch").click()
+    home.locator(".px-menu button").filter(has_text="Trial").first.click()
+    home.wait_for_url("**/workspaces")
+    board.locator(".px-trend").wait_for()
+    home.screenshot(path="work/portfolio-web.png",animations="disabled")
+    board.locator(".px-trend button").first.click()
+    board.locator(".px-proof").first.wait_for()
+    assert "BLOCK" in board.inner_text()
+    home.once("dialog",lambda d:d.accept())
+    board.get_by_text("共享运行摘要",exact=True).click()
+    board.get_by_text("已共享运行摘要",exact=True).wait_for()
+    board.get_by_text("查看关联问题",exact=True).click()
+    board.locator(".pc-problem").first.click()
+    board.locator(".px-issue").first.wait_for()
+    home.keyboard.press("Escape")
+    home.locator(".px-switch").click()
+    home.locator(".px-menu").get_by_text("全部项目",exact=True).click()
+    board.locator(".pc-head h1").filter(has_text="问题中心").first.wait_for()
+    home.locator(".os-rail").get_by_text("首页",exact=True).click()
+    home.locator(".os-intent-composer").wait_for()
+    print("Web project assignment, overview, run, issue and consented metadata-only share OK")
     home.goto("https://testos.invalid/regressions")
     desktop.locator(".os-rail").get_by_text("测试报告", exact=True).click()
     for client in (desktop, home):
@@ -595,7 +799,7 @@ with sync_playwright() as pw:
                 path=f"work/w42-{'web' if client == home else 'desktop'}-{theme}.png"
             )
     home.goto("https://testos.invalid/workspace?run=trial")
-    desktop.locator(".shared-records button").first.click()
+    desktop.locator(".pc-external .pc-ident").first.click()
     compare("checks", [".ws-check-list button", ".ws-failure-banner", ".ws-toolbar", ".ws-tabs"])
     for client in (home, desktop):
         client.set_viewport_size(dict(width=1100, height=760))

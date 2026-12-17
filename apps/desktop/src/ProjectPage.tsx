@@ -156,7 +156,7 @@ export function ProjectPage({ ui }: { ui: DesktopContext }) {
             <div className="drow" key={c.test}>
               <ShieldCheck size={17} />
               <span>{c.tests?.join(", ") || c.test}</span>
-              <code>{c.driver} × {p.suitePlan.repetitions}</code>
+              <code>{c.driver} × {p.suitePlan.repetitions}{c.timeout_seconds ? " · "+c.timeout_seconds+" s" : ""}</code>
             </div>
           ))}
           {p.suite.gaps.map((g: any, i: number) => (

@@ -29,6 +29,20 @@
 
 #### W4.UI · 产品完善优先，正式试用延后
 
+- [x] W4.UI [产品结构与判据约束定稿](docs/implementation-status.md#workflow-product) · 仅文档决策。
+- [x] W4.UI [驱动中心分离节点库](docs/implementation-status.md#workflow-product) · 本机迁移取消、单项确认与独立授权回归通过。
+- [x] W4.UI [驱动中心列表、分类筛选和管理抽屉](docs/implementation-status.md#driver-center) · 双端布局与隔离本机包管理回归通过，未验线上团队服务。
+- [x] W4.UI [网站与项目共享工作流编辑器](docs/implementation-status.md#workflow-product) · 首页快捷操作、手动模板、AI 采用、项目审查与 UI 证据本地回归。
+- [x] W4.UI [六类节点与双端属性面板标准化](docs/implementation-status.md#node-inspector) · 节点库、固定操作区、全局参数、Agent 选中摘要及本地回归，真实模型与独立试用未验。
+- [x] W4.UI [项目选择状态、可操作预检及无测试文件时的检查方式](docs/implementation-status.md#project-preflight) · 本地实测原试用项目、旧计划拒绝、语法与边界检查、模拟模型和文档回放，真实模型与独立验收未验。
+- [x] W4.UI [项目归属、任务与版本、执行、问题、报告和复测关联](docs/implementation-status.md#project-context) · 本机及隔离接口验证通过。真实团队与旧端回退另验。
+- [x] W4.UI [项目范围下的六个共享页面与首页](docs/implementation-status.md#project-pages) · 双端本机界面、隔离模拟接口、旧报告回看、停止后恢复的限定验证。独立用户及跨端回退另验。
+- [ ] W4.UI 验证更广入口完整绑定一致性、跨端旧客户端回退，保留原失败并确认旧报告可读。按 [ADR 0028](docs/adr/0028-workflow-product.md) 留存双端回归和回退证据。
+
+- [x] W4.UI [受控会话本机回归](docs/implementation-status.md#guided-session) · 取代下方直接分流。两条真实规划分段回放通过，独立项目对照、持续会话与真实模型工具选择未验。
+
+- [x] W4.UI [首页网站需求分流](docs/implementation-status.md#w4siteentry) · 双端预填、本机授权、发现页面、选定操作、复测并查看截图。独立站点验收仍待进行。
+
 - [x] W4.UI [发布前验证](docs/implementation-status.md#w4preflight) · [草稿 PR #3](https://github.com/zephastra/testos/pull/3) 代码提交 32823fc 六项检查通过。独立试用另计。
 - [x] W4.UI [UI 证据与断言](docs/implementation-status.md#w4uiproof) · 侧栏模型规划、选择同源页面及入口交互、ui.v1 端口和独立验收，限本机隔离验证。
 - [ ] W4.UI 真实模型规划质量和独立项目对照待授权。通用跨驱动端口和业务断言不在本轮验收结论内。
@@ -36,7 +50,7 @@
 - [x] W4.UI [工作区助手](docs/implementation-status.md#w4agent) · 两端摘要、确认发送与引用隔离验证。真实模型及独立试用待验。
 - [x] W4.UI [节点拖动修复](docs/implementation-status.md#w4drag) · 标题和正文拖动、跨原点移动、取消与保存回归。
 - [x] W4.UI [专业画布与操作验证](docs/implementation-status.md#w4canvas) · 双端工作区、节点库、拖线和框选、属性面板、AI 草案、运行日志、步骤视图与已存版本展开复用。
-- [ ] W4.UI 后续架构专项 · 控制依赖之外的类型化数据端口、版本化嵌套子工作流与第三方节点协议，需先明确资产授权、兼容与证据链。当前不作为已支持能力。
+- [ ] W4.UI 后续架构专项 · 除已有 ui.v1 局部证据消费外的通用类型化数据端口、版本化嵌套子工作流与第三方节点协议，需先明确资产授权、兼容与证据链。当前不作为已支持能力。
 - [x] W4.UI [共享界面升级与本地回归](docs/implementation-status.md#w4studio) · 导航、首页、组件、工作流、报告与驱动入口。独立用户和真实环境仍待验。
 - [x] W4.UI [小窗口布局回归](docs/implementation-status.md#w4layout) · 首页、侧栏、计划、执行确认与工作流，限双主题和内置样例。保留独立试用待验。
 

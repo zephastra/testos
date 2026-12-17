@@ -1,36 +1,53 @@
 import type { TourPort } from "./ui-tour";
+export const nodeGroups = {
+  execution: "测试执行",
+  assertion: "验收与判定",
+  output: "报告与输出",
+} as const;
 export const capabilities = {
   ui: {
+    group: "execution", protected: false,
     title: "UI 自动巡检",
+    switches: [
+      {key: "mobile", label: "追加窄屏"},
+      {key: "dark", label: "追加暗色"},
+      {key: "sample", label: "离线故障样例"},
+    ],
     driver: "Playwright",
     detail: "本机网页 · 加载、布局与控件发现",
     output: "截图、覆盖与未测项",
   },
   suite: {
+    group: "execution", protected: false,
     title: "代码测试",
     driver: "Project suite",
     detail: "已打开项目 · 固定测试计划",
     output: "用例计数与本地报告",
   },
   performance: {
+    group: "execution", protected: false,
     title: "性能测试",
     driver: "k6",
     detail: "团队空间 · 已批准的性能回归",
     output: "性能指标与验收结果",
   },
   regression: {
+    group: "execution", protected: false,
     title: "业务回归",
     driver: "Regression",
     detail: "团队空间 · 重放已批准的业务场景",
     output: "运行编号与判定",
   },
   assertion: {
+    group: "assertion", protected: false,
     title: "UI 验收断言",
+    minimum: {label:"问题数为零，至少验证交互次数", min:0, max:40},
     driver: "TestOS · UI evidence",
     detail: "读取一个巡检节点的本轮证据，检查问题数和交互覆盖。",
     output: "验收结论与原始证据索引",
   },
   report: {
+    group: "output", protected: true,
     title: "汇总报告",
     driver: "TestOS",
     detail: "关联所有上游执行记录",
@@ -41,6 +58,8 @@ export type Kind = keyof typeof capabilities;
 export type Step = {
   id: string;
   kind: Kind;
+  /** Display only. Never part of an executable plan. */
+  alias?: string;
   x: number;
   y: number;
   after: string[];
@@ -67,6 +86,10 @@ type UiEvidence = {
   images: { key: string; sha256: string }[];
 };
 export type Proof = {
+  // Only a stop before the first dispatch can set this flag.
+  undispatched?: true;
+  observedAt?: string;
+  business?: "PASS"|"BLOCK";
   output?: UiEvidence;
   verdict?: "PASS" | "FAIL" | "INCONCLUSIVE";
   state: "running" | "done" | "blocked" | "review" | "skipped";
@@ -81,7 +104,36 @@ export type Asset = {
   name: string;
   detail: string;
 };
+export type CheckTarget={source:string;function:string;probes:number[]};
+export type CheckExample={input:number;expected:boolean;basis:string};
+export type ProjectChecks={
+  snapshot:string;
+  saved?:{source:string;probes:number[];rule:{function:string;criterion:string;comparison:string;threshold:number}} | null;
+  targets:CheckTarget[];
+  rules:{source:string;line:number;text:string}[];
+};
+export type LocalCheck=
+  | {method:"syntax"}
+  | {method:"saved";saved:NonNullable<ProjectChecks["saved"]>}
+  | {method:"examples";target:CheckTarget;requirement:string;cases:CheckExample[]};
+export type CasePreview={model:string;endpoint:string;payload:unknown;digest:string};
+export type ProjectRead = {
+  checks?:ProjectChecks;
+  prepare?:(check:LocalCheck)=>Promise<NonNullable<StudioHost["suite"]>>;
+  suggest?:(target:CheckTarget, requirement:string,digest?:string)=>Promise<CasePreview|{cases:CheckExample[]}>;
+  rescan?:()=>Promise<ProjectRead>;
+  document?:StudioHost["suite"];
+  name:string; root:string; files:number; incomplete:boolean; limits:string[]; gaps:string[];
+  summary:{checked:number;total:number;issues:{file:string;line:number|null;kind:string}[];
+    missing:string[];tests:number;audit:string};
+  suite?:StudioHost["suite"];
+};
 export type StudioHost = {
+  initialGoal?:string;
+  projectName?:string;
+  projectRoot?:string;
+  reviewProject?:(current:boolean,path?:string)=>Promise<ProjectRead|undefined>;
+  teamTarget?:()=>void;
   scope: string;
   sessionActive?: () => boolean;
   port?: TourPort;
@@ -89,6 +141,7 @@ export type StudioHost = {
   intent: () => void;
   navigate: (page: string) => void;
   suite?: {
+    method?:"syntax"|"saved"|"examples"|"document";
     title: string;
     id: string;
     detail: string;
@@ -213,7 +266,9 @@ export function parseSteps(input: unknown): Step[] {
       if (pages.length) extra.pages = pages;
       if (actions.length) extra.actions = actions;
     }
-    return { id, kind, x, y, after, url, mobile, dark, sample, ref, resources, ...extra };
+    const display = typeof n.alias === "string" && kind !== "report" && n.alias.trim()
+      ? { alias: n.alias.trim().slice(0, 40) } : {};
+    return { id, kind, x, y, after, url, mobile, dark, sample, ref, resources, ...extra, ...display };
   });
 }
 export function resourcePaths(value = "") {
@@ -244,7 +299,7 @@ export function order(input: Step[]): Step[] {
 }
 // Never promote a partial rerun to a complete workflow. Re-execute its prerequisites.
 export function executionPlan(input: Step[], target?: string): Step[] {
-  const all = order(input);
+  const all = order(input).map(({alias: _alias, ...step}) => step);
   if (!target) return all;
   const required = new Set([target]);
   if (!all.some(n => n.id === target && n.kind !== "report"))
@@ -253,14 +308,26 @@ export function executionPlan(input: Step[], target?: string): Step[] {
     if (required.has(n.id)) n.after.forEach(id => required.add(id));
   return [...all.filter(n => required.has(n.id)), {...all[all.length-1], after:[target]}];
 }
-export type Version = { name: string; date: string; nodes: Step[]; id: string };
+export type Version = { taskId?: string; goalRef?: string; suiteId?: string; name: string; date: string; nodes: Step[]; id: string };
 export function readStore<T>(key: string): T[] {
   const val = JSON.parse(localStorage.getItem(key) ?? "[]");
   if (!Array.isArray(val)) throw Error("Invalid local storage");
   return val;
 }
-export function blocked(scope: string, kind: Kind) {
-  return localStorage.getItem(scope + ".disabled." + kind) === "1";
+// Legacy preferences can only restrict execution. Resolving one grants no authority.
+export function pendingMigration(scope: string, kind: Kind) {
+  try { return localStorage.getItem(scope + ".disabled." + kind) === "1"; }
+  catch { return true; }
+}
+export function clearLegacyStop(scope: string, kind: Kind) {
+  localStorage.removeItem(scope + ".disabled." + kind);
+}
+
+export function planSummary(nodes: Step[]) {
+  const positions = new Map(nodes.map((n, index) => [n.id, index]));
+  return parseSteps(nodes).map(({id, x, y, alias, after, ...params}) => ({
+    ...params, after: after.map(key => positions.get(key) ?? -1).sort((a,b)=>a-b),
+  }));
 }
 export async function fingerprint(data: unknown) {
   const bytes = await crypto.subtle.digest(

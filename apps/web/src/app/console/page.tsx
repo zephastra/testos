@@ -1,10 +1,11 @@
 "use client";
+import { PlanContext } from "@testos/features/workspace-agent";
 import { FirstTask, Resources, HomeItem } from "@testos/features/tasks";
 import { Home } from "@testos/features/layout";
 import { translate as tr, useLocale } from "@/lib/i18n";
 import { IntentComposer, AppTile } from "@testos/features/workspace";
 import Link from "next/link";
-import { useState } from "react";
+import { useState, useContext } from "react";
 import { useRouter } from "next/navigation";
 import {
   ArrowRight,
@@ -37,13 +38,10 @@ export default function SystemHome() {
   const apps = osApps.filter(
     (a) => a.id !== "home" && (!("admin" in a) || !a.admin || admin),
   );
+  const planning=useContext(PlanContext);
   function start(value = goal) {
-    if (value.trim())
-      sessionStorage.setItem(
-        `testos.intent:${session?.tenant_id}:${session?.principal_id}`,
-        JSON.stringify({ goal: value }),
-      );
-    router.push("/ai-tests");
+    if(value.trim() && planning) planning.start(value.trim());
+    else router.push("/new-test");
   }
   const ready = tasks.data.filter(
     (t) => t.status === "READY" && t.data.runs.length === 0,

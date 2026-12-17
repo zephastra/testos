@@ -51,8 +51,17 @@ function scan(dir) {
   }
   return { files, trees, classes, imports };
 }
+// Include the shared drawer when the adapter imports the complete center.
+const center = ts.createSourceFile("driver-center.tsx", fs.readFileSync("packages/features/driver-center.tsx","utf8"), ts.ScriptTarget.Latest, true);
+const usesDrawer = center.statements.some(s => ts.isImportDeclaration(s) &&
+  s.moduleSpecifier.text === "./driver-dialog") && /<DriverDialog\s/.test(center.text);
 const web = scan("apps/web/src"),
   desktop = scan("apps/desktop/src");
+const surface = fs.readFileSync("packages/features/project-space.tsx","utf8");
+for (const app of [web, desktop]) {
+  if (app.imports.has("ProjectSurface") && surface.includes('from "./portfolio"') && /<Portfolio\s/.test(surface)) app.imports.add("Portfolio");
+  if (app.imports.has("DriverCenter") && usesDrawer) app.imports.add("DriverDialog");
+}
 const common = (a, b) => [...a].filter((k) => b.has(k)).sort();
 const duplicates = common(web.trees.keys(), desktop.trees);
 const components = common(web.imports, desktop.imports);
@@ -66,7 +75,7 @@ console.log("Identical JSX blocks >=120 characters", duplicates.length);
 for (const key of duplicates)
   console.log(web.trees.get(key), desktop.trees.get(key), key.slice(0, 80));
 const expected =
-  "Shell Launcher Home IntentComposer AppTile FirstTask HomeItem Resources Tasks Workbench Checks Diagnosis RunReport Evidence Projects Assets History DriverCenter DriverDialog ModelConsole".split(
+  "Shell Launcher Home IntentComposer AppTile FirstTask HomeItem Resources Tasks Workbench Checks Diagnosis RunReport Evidence Projects Assets ProjectSurface Portfolio DriverCenter DriverDialog ModelConsole".split(
     " ",
   );
 for (const name of expected)

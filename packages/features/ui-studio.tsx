@@ -1,4 +1,5 @@
 "use client";
+import { goalUrl, localEntry } from "./site-intent";
 import {useAgentPage} from "./workspace-agent";
 import { useState, useRef, useEffect } from "react";
 import { TourFlow, explain, gapText, interaction } from "./tour-flow";
@@ -28,22 +29,41 @@ export function UiStudio({
   port,
   paired = false,
   archive = false,
+  goal = "",
+  initialViews,
+  initialUrl,
+  trackBusy,
+  onUrl,
+  pairingCode = "",
+  onEvidence,
+  back,
+  teamTarget,
 }: {
+  goal?: string;
+  pairingCode?: string;
+  initialUrl?: string;
+  trackBusy?:(busy:boolean)=>void;
+  onUrl?:(url:string)=>void;
+  initialViews?: {mobile?:boolean;dark?:boolean};
+  onEvidence?:(status:string)=>void;
+  back?: () => void;
+  teamTarget?: () => void;
   port: TourPort;
   paired?: boolean;
   archive?: boolean;
 }) {
   useLocale();
-  const [code, setCode] = useState(""),
-    [url, setUrl] = useState(""),
+  const [code, setCode] = useState(pairingCode),
+    [url, setUrl] = useState(() => initialUrl ?? goalUrl(goal)),
     [busy, setBusy] = useState(false);
+  useEffect(()=>{trackBusy?.(busy);return ()=>trackBusy?.(false)},[busy,trackBusy]);
   const [report, setReport] = useState<TourRow>(),
     [notice, setNotice] = useState(""),
     [image, setImage] = useState<TourRow>();
   const [options, setOptions] = useState({
-    mobile: false,
-    dark: false,
-    pixels: true,
+    mobile: !!initialViews?.mobile,
+    dark: !!initialViews?.dark,
+    pixels: !/不(?:要|用)?(?:保存)?截图|no screenshots/i.test(goal),
   });
   const [pages, setPages] = useState<string[]>([]),
     [assets, setAssets] = useState<string[]>([]);
@@ -172,6 +192,7 @@ export function UiStudio({
         approved: preview.digest,
       });
       setReport(result);
+      onEvidence?.(result.report.run_id+" · "+result.report.status+" · "+result.report.findings.length);
       setAccepted(false);
     } catch (e) {
       setNotice(String(e));
@@ -246,10 +267,17 @@ export function UiStudio({
       setBusy(false);
     }
   }
+  const valid = localEntry(url);
   const suggestedActions = unique("candidates");
   return (
     <div className={archive ? "tour-history" : "ui-studio"}>
       {archive ? <p>{tr(paired ? "当前配对期间的巡检。重新配对后不显示此前的记录。" : "按时间倒序，选择记录可查看原始计划、结果和截图。")}</p> : <>
+      {goal && <div className="site-goal">
+        <button className="button button-secondary" disabled={busy} onClick={back}>{tr("修改测试目标")}</button>
+        <h2>{tr("网站测试计划")}</h2>
+        <p>{goal}</p>
+        <strong>{tr("先检查哪个网站？")}</strong>
+      </div>}
       <div className="uit-title">
         <ScanLine size={23} />
         <strong>{tr("UI 自动巡检")}</strong>
@@ -305,14 +333,29 @@ export function UiStudio({
           {tr("入口网址")}
           <input
             type="url"
+            autoFocus={!!goal && !url && !paired}
             placeholder="http://127.0.0.1:3001/"
             value={url}
             onChange={(e) => {
               setUrl(e.target.value);
+              onUrl?.(e.target.value);
               reset();
             }}
           />
         </label>
+        {url && !valid && <div role="alert">
+          <p>{tr("本机巡检仅支持 http://127.0.0.1[:端口]/路径，不含账号、查询参数或锚点。远程站点请在团队任务中选择已授权目标。")}</p>
+          {teamTarget && <button className="button button-secondary" onClick={teamTarget}>{tr("打开团队测试任务")}</button>}
+        </div>}
+        {goal && <div className="site-scope">
+          <strong>Playwright · Chromium</strong>
+          <ol>
+            <li>{tr("检查入口页加载与布局，记录页面异常。")}</li>
+            <li>{tr("发现链接和可交互控件。选中允许的页面和操作后，再次确认运行。")}</li>
+            <li>{tr("生成报告，列出证据、异常和未测项。")}</li>
+          </ol>
+          <p>{tr("未覆盖登录、表单提交及完整业务流程。不会自动点击所有按钮或判定业务通过。")}</p>
+        </div>}
         <div className="uit-options">
           {(
             [
@@ -385,7 +428,7 @@ export function UiStudio({
             )}
           </div>
         )}
-        {!activePlan && <TourFlow plan={{
+        {!activePlan && (!goal || valid) && <TourFlow plan={{
           origin: "", pages: [url.trim(), ...pages], assets,
           toggles: actions.map(s => JSON.parse(s)), pixels: options.pixels,
           views: options.mobile ? ["desktop","mobile"] : ["desktop"],
@@ -394,6 +437,7 @@ export function UiStudio({
         <label className="uit-consent">
           <input
             type="checkbox"
+            disabled={!valid || (paired && !code.trim())}
             checked={accepted}
             onChange={(e) => setAccepted(e.target.checked)}
           />
@@ -403,13 +447,13 @@ export function UiStudio({
         <div className="uit-options">
           <button
             className="button button-primary"
-            disabled={!accepted || !url.trim() || (paired && !code.trim())}
+            disabled={!accepted || !valid || (paired && !code.trim())}
             onClick={() => perform()}
           >
             <Play size={15} />
-            {tr("开始巡检")}
+            {tr(goal ? report ? "按当前范围复测" : "开始探索与检查" : "开始巡检")}
           </button>
-          <button
+          {!goal && <button
             className="button button-secondary"
             disabled={paired && !code.trim()}
             onClick={() => {
@@ -419,7 +463,7 @@ export function UiStudio({
             }}
           >
             {tr("运行离线故障样例")}
-          </button>
+          </button>}
         </div>
         </>}
       </fieldset>

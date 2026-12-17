@@ -1,5 +1,7 @@
+import { ProjectProvider, ProjectSurface } from "@testos/features/project-space";
 import { Shell } from "@testos/features/layout";
 import { AgentCenter } from "@testos/features/centers";
+import {readProject} from "./workflow-project";
 import { NewTest } from "@testos/features/new-test";
 import { Live } from "./Personal";
 import { Hub } from "./Hub";
@@ -8,7 +10,7 @@ import { createRoot } from "react-dom/client";
 import { Cloud, ChevronDown } from "lucide-react";
 import { ThemeController } from "@/components/theme-controller";
 import { Loading } from "@/components/ui";
-import { call, secondary } from "./desktopRuntime";
+import { call, secondary, type Row } from "./desktopRuntime";
 import { DesktopDialog } from "./DesktopDialog";
 import { DesktopHome } from "./DesktopHome";
 import { AssetsPage } from "./AssetsPage";
@@ -51,6 +53,14 @@ function App() {
   return (
     <>
       <ThemeController />
+      <ProjectProvider port={{
+        evidence:req=>call("ui_tour",req),openFolder:()=>void ui.run("pick"),inspectPanel:ui.inspectPanel,
+        records:(ui.start.history||[]).map((h:Row)=>({
+          source:"desktop",id:String(h.result.path||h.result.report||""),name:h.label,time:h.time,end:h.time,
+          result:h.result.gate,status:"COMPLETED",counts:h.result.counts,
+          open:()=>h.result.root?void ui.run("report",h.result):ui.show(h.result)
+        })),
+        scope:"desktop:"+(root||"local"),root,manage:true,pick:()=>call("pick"),visit,page:remote||busy?"":Object.keys(local).find(k=>local[k]===tab)||""}}>
       <Shell
         agent={remote?undefined:{
           scope:root||"local",page:String(tab),
@@ -146,6 +156,7 @@ function App() {
               {error}
             </div>
           )}
+          <ProjectSurface>
           {tab === 9 ? null : busy === "suite" ? (
             <Live ticket={ticket} t={t} />
           ) : busy ? (
@@ -162,7 +173,14 @@ function App() {
           ) : tab === 0 ? (
             <DesktopHome ui={ui} />
           ) : tab === 10 ? (
-            <NewTest key={root||"local"} scope={"desktop:"+(root||"local")} port={req => call("ui_tour", req.action.startsWith("job_") ? {...req,project:root} : req)} intent={() => visit("ai")}
+            <NewTest key={JSON.stringify([root,ui.taskGoal])} initialGoal={ui.taskGoal}
+              projectName={p?.project} projectRoot={root}
+              reviewProject={async (current,path)=>{
+                const selected=path||(current?root:await call("pick"));
+                if(!selected) return;
+                return readProject(selected,selected===root?p?.python_override||"":"");
+              }}
+              teamTarget={()=>team("/ai-tests")} scope={"desktop:"+(root||"local")} port={req => call("ui_tour", req.action.startsWith("job_") ? {...req,project:root} : req)} intent={() => visit("ai")}
               navigate={page=>page==="regressions"?team("/regressions"):visit(page==="projects"?"spaces":page==="reports"?"evidence":page)}
               suite={p?.suitePlan && p.suite?.id?{
                 title:p.project+" · "+p.suite.id.slice(0,10),id:p.suite.id,
@@ -174,7 +192,8 @@ function App() {
                 ].filter(Boolean).join(" · ")).join("\n"),
                 run:async()=>{
                   const r=await call("suite",{root,key:p.suite.id});
-                  return {state:r.gate==="PASS"?"done":"review",note:r.gate,id:r.report,hash:r.plan,detail:JSON.stringify(r.counts)};
+                  if(r.plan!==p.suite.id || !r.report) throw Error("INCONCLUSIVE");
+                  return {state:r.gate==="PASS"?"done":"review",business:r.gate==="PASS"||r.gate==="BLOCK"?r.gate:undefined,note:r.gate,id:r.path||r.report,hash:r.plan,detail:JSON.stringify(r.counts)};
                 }
               }:undefined} />
           ) : tab === 13 ? (
@@ -196,8 +215,10 @@ function App() {
           ) : (
             <HistoryPage ui={ui} />
           )}
+          </ProjectSurface>
         </div>
       </Shell>
+      </ProjectProvider>
     </>
   );
 }

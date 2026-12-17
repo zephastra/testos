@@ -3,6 +3,7 @@ import {PlanContext, type PlanRequest, AgentButton, AgentPanel, AgentContext, ty
 import { useEffect,useState,Fragment, type ReactNode, type ComponentType } from "react";
 import { CircleAlert, Clock3, Plus, Search, type LucideIcon } from "lucide-react";
 import { translate as tr, useLocale } from "@testos/i18n";
+import { ProjectSelector,ProjectDialog,useProjects } from "./project-space";
 import { Brand, CommandBar, StatusBar } from "./chrome";
 
 type NavApp = {
@@ -54,6 +55,8 @@ export function Shell({
     | { kind: "desktop"; visit: (id: string) => void };
 }) {
   useLocale();
+  const index=useProjects();
+  if(agent&&index?.id)agent={...agent,scope:JSON.stringify([agent.scope,index.id]),fallback:undefined};
   const [request, plan] = useState<PlanRequest>();
   useEffect(() => { plan(undefined); }, [agent?.scope]);
   useEffect(() => {
@@ -98,6 +101,7 @@ export function Shell({
               </a>
             )}
             {space}
+            <ProjectSelector disabled={disabled}/>
             <CommandBar open={open} disabled={disabled}>
               {commands}
             </CommandBar>
@@ -159,6 +163,7 @@ export function Shell({
       <PlanContext.Provider value={agent ? {
           request: request?.scope === agent.scope ? request : undefined,
           consume: () => plan(undefined),
+          open: () => {enable(true); setOpenAgent(true)},
           start: (goal,action="draft") => {
             plan({goal, action, scope: agent.scope});
             setOpenAgent(false);
@@ -170,6 +175,7 @@ export function Shell({
       </main>
       {agent&&started&&<AgentPanel key={JSON.stringify([agent.scope,agent.page,source.id])} page={source} host={agent} close={()=>setOpenAgent(false)} hidden={!openAgent}/>}
       </PlanContext.Provider>
+      <ProjectDialog/>
       <StatusBar
         status={status}
         workspace={workspace}

@@ -1,4 +1,5 @@
 "use client";
+import {LinkRecord,useProjects} from "@testos/features/project-space";
 import { Assets } from "@testos/features/catalog";
 import { translate as tr, useLocale } from "@/lib/i18n";
 import { IndependentReview, type Draft } from "@/components/independent-review";
@@ -82,7 +83,8 @@ export default function TestDesignPage() {
     [],
     5000,
   );
-  const [tab, setTab] = useState<Tab>("requirements");
+  const project=useProjects();
+  const [tab, setTab] = useState<Tab>((project.category||"requirements") as Tab);
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Asset | null>(null);
   const [draft, setDraft] = useState<Draft | null>(null);
@@ -96,9 +98,11 @@ export default function TestDesignPage() {
       : tab === "test-cases"
         ? cases
         : datasets;
-  const all = source.data as Asset[];
+
+  const visible=(kind:string,id:string)=>!project.category&&!project.id||project.ownerOf(kind,id)===project.id;
+  const all = (source.data as Asset[]).filter(r=>visible(tab,r.id)&&(!project.query||r.content.title.toLowerCase().includes(project.query.toLowerCase())));
   function newCheck(): CaseCheck {
-    const req = requirements.data[0];
+    const req = requirements.data.find(r=>visible("requirements",r.id));
     return {
       metric: "http_req_duration",
       expression: "p(95)<500",
@@ -202,6 +206,7 @@ export default function TestDesignPage() {
         method: "POST",
         body: JSON.stringify(payload),
       });
+      project.bind(tab,common.id,project.id);
       requirements.reload();
       cases.reload();
       datasets.reload();
@@ -285,7 +290,7 @@ export default function TestDesignPage() {
         columns={[tr("标识 / 版本"), tr("名称"), tr("关联与状态")]}
         rows={all.map((record) => ({
           id: record.id,
-          name: record.content.title,
+          name: <>{record.content.title} <LinkRecord type={tab} record={record.id}/></>,
           description: "v" + record.version,
           state: (
             <>
@@ -342,7 +347,7 @@ export default function TestDesignPage() {
         }))}
       />
       {tab === "requirements"
-        ? coverage.data.map((item) => (
+        ? coverage.data.filter(c=>all.some(r=>r.id===c.requirement.id)).map((item) => (
             <section
               className="card"
               style={{ marginTop: 20 }}
@@ -608,7 +613,7 @@ export default function TestDesignPage() {
                     }
                   >
                     <option value="">{tr("不使用固定数据")}</option>
-                    {datasets.data.map((d) => (
+                    {datasets.data.filter(r=>visible("datasets",r.id)).map((d) => (
                       <option value={refValue(d)} key={refValue(d)}>
                         {d.content.title} · {refValue(d)}
                       </option>
@@ -666,7 +671,7 @@ export default function TestDesignPage() {
                           }}
                         >
                           <option value="">{tr("请选择")}</option>
-                          {requirements.data.map((r) => (
+                          {requirements.data.filter(r=>visible("requirements",r.id)).map((r) => (
                             <option key={refValue(r)} value={refValue(r)}>
                               {r.content.title} · {refValue(r)}
                             </option>

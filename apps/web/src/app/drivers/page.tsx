@@ -1,7 +1,6 @@
 "use client";
-import { DriverLibrary } from "@testos/features/centers";
+import type { DriverRow } from "@testos/platform/driver-center";
 import { localPort } from "../regressions/ui-port";
-import { useRouter } from "next/navigation";
 import { DriverCenter } from "@testos/features/catalog";
 import { translate as tr, useLocale } from "@/lib/i18n";
 import Link from "next/link";
@@ -46,8 +45,11 @@ const labels: Record<string, string> = {
 export default function DriversPage() {
   useLocale();
   const { session } = useAuth();
-  const router=useRouter();
-  const scope=JSON.stringify(["workflow",session?.tenant_id,session?.principal_id]);
+  const scope = JSON.stringify([
+    "workflow",
+    session?.tenant_id,
+    session?.principal_id,
+  ]);
   const token = session?.access_token;
   const { data, loading, error, reload } = useData<DriverInfo[]>(
     "/drivers",
@@ -59,6 +61,7 @@ export default function DriversPage() {
   const nodes = useData<ExecutionNode[]>("/execution-nodes", [], 5000);
   const [wizard, setWizard] = useState<{
     initial?: DriverConnection;
+    driverId?: string;
   } | null>(null);
   const [detail, setDetail] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -176,95 +179,96 @@ export default function DriversPage() {
       setBusy(false);
     }
   }
+  function asRow(d: DriverInfo, installed: boolean): DriverRow {
+    const m = d.manifest;
+    const links = d.installations ?? [];
+    const state = d.availability;
+    return {
+      id: m.id,
+      name: m.name,
+      installed,
+      kind: m.kinds
+        .map((k) =>
+          k === "performance"
+            ? tr("性能测试")
+            : k === "browser"
+              ? tr("浏览器自动化")
+              : k,
+        )
+        .join(" · "),
+      features: [
+        m.engine ?? m.id,
+        installed
+          ? tr("可用连接") +
+            " " +
+            links.filter((c) => c.usable).length +
+            "/" +
+            links.length
+          : tr("执行节点") + " " + d.nodes.length,
+      ],
+      version: installed
+        ? Array.from(new Set(links.map((c) => c.version))).join(", ") ||
+          m.version
+        : m.version,
+      state: installed ? (labels[state] ?? state) : tr("待接入"),
+      source: tr("团队工作空间"),
+      tone:
+        state === "READY" && installed
+          ? "good"
+          : state === "FAILED"
+            ? "bad"
+            : "idle",
+      check:
+        installed &&
+        manage &&
+        links.length === 1 &&
+        links[0].online &&
+        links[0].status !== "CHECKING" &&
+        links[0].status !== "REMOVED"
+          ? () => void action(links[0], "check")
+          : undefined,
+    };
+  }
   return (
     <>
-      <DriverLibrary paired key={scope} scope={scope} port={hasRole(session?.roles??[],["operator","owner","admin"])?localPort:undefined} create={()=>router.push("/new-test")}/>
       <DriverCenter
-        title={tr("驱动中心")}
-        description={tr("为当前空间接入测试能力，管理配置、版本和使用状态。")}
-        actions={
-          <div style={{ display: "flex", gap: 8 }}>
+        key={scope}
+        port={
+          hasRole(session?.roles ?? [], ["operator", "owner", "admin"])
+            ? localPort
+            : undefined
+        }
+        team={{
+          rows: data.map((d) => asRow(d, true)),
+          available: packages.data
+            .filter((d) => d.nodes?.length)
+            .map((d) => asRow(d, false)),
+          select: setDetail,
+          refresh,
+          loading: loading || busy,
+          add: manage
+            ? (driverId) => {
+                setDetail(null);
+                setWizard({ driverId });
+              }
+            : undefined,
+          actions: (
             <Link className="button button-secondary" href="/execution-nodes">
               {tr("执行节点")}
             </Link>
-            {manage ? (
-              <button
-                className="button button-primary"
-                onClick={() => {
-                  setDetail(null);
-                  setWizard({});
-                }}
-              >
-                {tr("添加驱动")}
-              </button>
-            ) : null}
-          </div>
-        }
-        metrics={[
-          [tr("已接入驱动"), data.length],
-          [
-            tr("可用驱动"),
-            data.filter((d) => d.availability === "READY").length,
-          ],
-          [
-            tr("待处理"),
-            data.filter((d) => !["READY", "DISABLED"].includes(d.availability))
-              .length,
-          ],
-        ]}
-        loading={loading}
-        notice={
-          <>
-            {error ? <ErrorState message={error} retry={reload} /> : null}
-            {message ? (
-              <p className="notice" role="status">
-                {message}
-              </p>
-            ) : null}
-          </>
-        }
-        empty={{
-          title: tr("尚未接入测试驱动"),
-          description: tr(
-            "点击“添加驱动”，选择适配器、执行节点并配置引擎。可以先保存配置，稍后完成自检。",
+          ),
+          notice: (
+            <>
+              {error && <ErrorState message={error} retry={reload} />}
+              {message && (
+                <p className="notice" role="status">
+                  {message}
+                </p>
+              )}
+            </>
           ),
         }}
-        columns={[tr("接入版本"), tr("可用连接")]}
-        select={setDetail}
-        rows={data.map((d) => ({
-          id: d.manifest.id,
-          name: d.manifest.name,
-          description: (
-            <>
-              {d.manifest.engine} ·{" "}
-              {d.manifest.kinds
-                .map((k) =>
-                  k === "performance"
-                    ? tr("性能测试")
-                    : k === "browser"
-                      ? tr("浏览器功能测试")
-                      : k,
-                )
-                .join("、")}
-            </>
-          ),
-          state: labels[d.availability] ?? d.availability,
-          version: Array.from(
-            new Set(d.installations?.map((i) => i.version)),
-          ).join("、"),
-          capacity: (
-            <>
-              {d.installations?.filter((i) => i.usable).length ?? 0} /{" "}
-              {d.installations?.length ?? 0}
-            </>
-          ),
-        }))}
       />
-      <p className="form-hint" style={{ marginTop: 20 }}>
-        {tr(
-          "添加驱动用于接入测试能力；增加执行机器请前往“执行节点”。驱动与引擎的详细状态位于详情中。",
-        )}
-      </p>
       {selected && !wizard && !remove ? (
         <DriverDetail
           key={selected.manifest.id}
@@ -283,6 +287,7 @@ export default function DriversPage() {
         <DriverWizard
           key={wizard.initial?.id ?? "new"}
           initial={wizard.initial}
+          driverId={wizard.driverId}
           packages={packages.data}
           nodes={nodes.data}
           token={token}

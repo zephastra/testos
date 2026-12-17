@@ -38,6 +38,7 @@ export default function NewTestPage() {
     <NewTest
       key={scope}
       scope={scope}
+      teamTarget={()=>router.push("/ai-tests")}
       sessionActive={() => {
         const store =
           sessionStorage.getItem("testos.bound") === "1"
@@ -100,6 +101,7 @@ export default function NewTestPage() {
             return {
               id: r.id,
               hash: r.config_hash,
+              business:r.outcome==="FAIL"||r.release_decision==="BLOCK"||result.comparison?.gate==="BLOCK"?"BLOCK":r.outcome==="PASS"?"PASS":undefined,
               note: [
                 r.execution_status,
                 r.validity,

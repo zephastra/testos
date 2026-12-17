@@ -1,4 +1,5 @@
 "use client";
+import {LinkRecord,useProjects} from "@testos/features/project-space";
 import { Tasks } from "@testos/features/tasks";
 import { useAgentPage,planFacts } from "@testos/features/workspace-agent";
 import { translate as tr, useLocale } from "@/lib/i18n";
@@ -51,6 +52,7 @@ export default function AITests() {
     "admin",
     "operator",
   ]);
+  const project=useProjects();
   const tasks = useData<AITask[]>("/ai/tasks", [], 3000, true);
   const targets = useData<AITarget[]>("/ai/targets", []);
   const capabilities = useData<{
@@ -141,6 +143,7 @@ export default function AITests() {
           });
         })(),
       });
+      project.bind("ai",result.id);
       choose(result);
       planningKey.current = null;
       tasks.reload();
@@ -169,6 +172,7 @@ export default function AITests() {
           }),
         },
       );
+      project.bind("run",result.id,project.ownerOf("ai",active.id)||project.id);
       executionKey.current = null;
       tasks.reload();
       runs.reload();
@@ -255,7 +259,8 @@ export default function AITests() {
       required
       submit={generate}
       loading={tasks.loading}
-      history={tasks.data.map((t) => ({
+      history={tasks.data.filter(t=>!project.id||project.ownerOf("ai",t.id)===project.id).map((t) => ({
+        association:<LinkRecord type="ai" record={t.id} related={t.data.runs.map(r=>r.id)}/>,
         id: t.id,
         title: t.data.plan?.title ?? t.data.request.goal,
         detail: formatTime(t.created_at) + " · " + t.data.model,
