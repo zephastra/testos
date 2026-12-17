@@ -21,6 +21,7 @@ from testos_contracts import (
     TenantStatus,
     WorkspaceInput,
 )
+from testos_contracts.project_index import ProjectEdit, ProjectSummary
 from testos_policy import agent_request_hash, authorize
 from testos_storage import (
     add_member,
@@ -44,6 +45,7 @@ from testos_storage import (
     update_member,
     verify_audit_chain,
 )
+from testos_storage.project_index import publish_summary, summaries, update_project
 
 from .dependencies import get_access_context
 
@@ -238,15 +240,58 @@ def new_project(
 ) -> dict[str, object]:
     _authorize(context, Permission.WORKSPACE_MANAGE, "project.create")
     try:
-        project = create_project(
-            context.tenant_id, request.workspace_id, request.id, request.name
-        )
+        project = create_project(context.tenant_id, request.workspace_id, request.id, request.name)
     except KeyError as exc:
         raise HTTPException(status_code=404, detail="workspace not found") from exc
     except ValueError as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     _audit(context, "project.created", {"project_id": project.id})
     return project.model_dump(mode="json")
+
+
+@router.patch("/projects/{project_id}")
+def edit_project(
+    project_id: str, request: ProjectEdit, context: AccessContext = Depends(get_access_context)
+) -> dict[str, str]:
+    _authorize(context, Permission.WORKSPACE_MANAGE, "project.update")
+    try:
+        update_project(context.tenant_id, project_id, request.name, request.status)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="project not found") from exc
+    _audit(context, "project.updated", {"project_id": project_id, "status": request.status})
+    return {"id": project_id}
+
+
+@router.post("/project-summaries")
+def share_project_summary(
+    request: ProjectSummary, context: AccessContext = Depends(get_access_context)
+) -> dict[str, bool]:
+    _authorize(context, Permission.RUN_SUBMIT, "project.summary.share")
+    try:
+        created = publish_summary(
+            context.tenant_id, context.principal_id, request.model_dump(mode="json")
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="project not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    _audit(
+        context,
+        "project.summary.shared",
+        {"project_id": request.project_id, "run_id": str(request.run_id)},
+    )
+    return {"created": created}
+
+
+@router.get("/project-summaries")
+def project_summaries(
+    project_id: str, context: AccessContext = Depends(get_access_context)
+) -> list[dict[str, object]]:
+    _authorize(context, Permission.REPORT_READ, "project.summary.read")
+    try:
+        return summaries(context.tenant_id, project_id)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="project not found") from exc
 
 
 @router.get("/approvals")
@@ -256,8 +301,7 @@ def approvals(
 ) -> list[dict[str, object]]:
     _authorize(context, Permission.APPROVAL_DECIDE, "approval.list")
     return [
-        item.model_dump(mode="json")
-        for item in list_approvals(context.tenant_id, include_finished)
+        item.model_dump(mode="json") for item in list_approvals(context.tenant_id, include_finished)
     ]
 
 
@@ -269,9 +313,7 @@ def request_approval(
         raise HTTPException(status_code=403, detail="only agent principals can request approval")
     if request.agent_principal_id != context.principal_id:
         raise HTTPException(status_code=403, detail="request principal mismatch")
-    approval = create_approval(
-        context.tenant_id, context.principal_id, agent_request_hash(request)
-    )
+    approval = create_approval(context.tenant_id, context.principal_id, agent_request_hash(request))
     _audit(
         context,
         "approval.requested",
