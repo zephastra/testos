@@ -1,0 +1,297 @@
+import type { TourPort } from "./ui-tour";
+export const capabilities = {
+  ui: {
+    title: "UI 自动巡检",
+    driver: "Playwright",
+    detail: "本机网页 · 加载、布局与控件发现",
+    output: "截图、覆盖与未测项",
+  },
+  suite: {
+    title: "代码测试",
+    driver: "Project suite",
+    detail: "已打开项目 · 固定测试计划",
+    output: "用例计数与本地报告",
+  },
+  performance: {
+    title: "性能测试",
+    driver: "k6",
+    detail: "团队空间 · 已批准的性能回归",
+    output: "性能指标与验收结果",
+  },
+  regression: {
+    title: "业务回归",
+    driver: "Regression",
+    detail: "团队空间 · 重放已批准的业务场景",
+    output: "运行编号与判定",
+  },
+  assertion: {
+    title: "UI 验收断言",
+    driver: "TestOS · UI evidence",
+    detail: "读取一个巡检节点的本轮证据，检查问题数和交互覆盖。",
+    output: "验收结论与原始证据索引",
+  },
+  report: {
+    title: "汇总报告",
+    driver: "TestOS",
+    detail: "关联所有上游执行记录",
+    output: "范围、状态与证据索引",
+  },
+} as const;
+export type Kind = keyof typeof capabilities;
+export type Step = {
+  id: string;
+  kind: Kind;
+  x: number;
+  y: number;
+  after: string[];
+  url: string;
+  resources?: string;
+  pages?: string[];
+  actions?: string[];
+  minimum?: number;
+  mobile: boolean;
+  dark: boolean;
+  sample: boolean;
+  ref: string;
+};
+type UiEvidence = {
+  type: "ui.v1";
+  registered: number;
+  loaded: number;
+  verified: number;
+  failed: number;
+  gaps: number;
+  findings: number;
+  expected: number;
+  sample: boolean;
+  images: { key: string; sha256: string }[];
+};
+export type Proof = {
+  output?: UiEvidence;
+  verdict?: "PASS" | "FAIL" | "INCONCLUSIVE";
+  state: "running" | "done" | "blocked" | "review" | "skipped";
+  note: string;
+  id?: string;
+  hash?: string;
+  detail?: string;
+};
+export type Asset = {
+  id: string;
+  kind: "performance" | "regression";
+  name: string;
+  detail: string;
+};
+export type StudioHost = {
+  scope: string;
+  sessionActive?: () => boolean;
+  port?: TourPort;
+  paired?: boolean;
+  intent: () => void;
+  navigate: (page: string) => void;
+  suite?: {
+    title: string;
+    id: string;
+    detail: string;
+    run: () => Promise<Proof>;
+  };
+  assets?: Asset[];
+  replay?: (
+    asset: Asset,
+    build: string,
+    commit: string,
+    requestId: string,
+    started: (id: string) => void,
+  ) => Promise<Proof>;
+};
+export function step(kind: Kind, i: number): Step {
+  return {
+    id: crypto.randomUUID(),
+    kind,
+    x: 30 + i * 246,
+    y: 80,
+    after: [],
+    url: "",
+    mobile: false,
+    dark: false,
+    sample: false,
+    ref: "",
+  };
+}
+export function chain(kinds: Kind[], previous: Step[] = []) {
+  const used = new Set<string>();
+  const nodes: Step[] = [];
+  for (const kind of [...kinds, "report" as const]) {
+    const prior = previous.find((s) => s.kind === kind && !used.has(s.id));
+    const n = step(kind, nodes.length);
+    if (prior) used.add(prior.id);
+    nodes.push({
+      ...(prior ?? n),
+      x: n.x,
+      y: n.y,
+      after: nodes.length ? [nodes[nodes.length - 1].id] : [],
+    });
+  }
+  return nodes;
+}
+export const positionLimit = 8000;
+export function parseSteps(input: unknown): Step[] {
+  if (!Array.isArray(input) || input.length < 1 || input.length > 24)
+    throw Error("Invalid workflow size");
+  const ids = new Set<string>();
+  return input.map((n) => {
+    if (
+      !n ||
+      typeof n.kind !== "string" ||
+      !Object.hasOwn(capabilities, n.kind) ||
+      typeof n.id !== "string" ||
+      !/^[a-f0-9-]{36}$/.test(n.id) ||
+      ids.has(n.id) ||
+      !Array.isArray(n.after) ||
+      n.after.length > 24 ||
+      !n.after.every(
+        (id: unknown) => typeof id === "string" && /^[a-f0-9-]{36}$/.test(id),
+      ) ||
+      new Set(n.after).size !== n.after.length ||
+      ![n.x, n.y].every((v) => Number.isFinite(v) && Math.abs(v) <= positionLimit) ||
+      typeof n.url !== "string" ||
+      n.url.length > 1024 ||
+      typeof n.ref !== "string" ||
+      n.ref.length > 160 ||
+      ![n.dark, n.mobile, n.sample].every((v) => typeof v === "boolean")
+    )
+      throw Error("Invalid node");
+    ids.add(n.id);
+    if (
+      n.url &&
+      !/^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?(\/[a-zA-Z0-9._\/-]*)?$/.test(
+        n.url,
+      )
+    )
+      throw Error("Only local HTTP paths without credentials or queries");
+    const { id, kind, x, y, after, url, mobile, dark, sample, ref } = n;
+    const resources = n.resources ?? "";
+    if (
+      typeof resources !== "string" ||
+      resources.length > 8192 ||
+      resourcePaths(resources).some(
+        (p) =>
+          !/^\/[a-zA-Z0-9._/-]+$/.test(p) ||
+          p.includes("//") ||
+          p.split("/").includes(".."),
+      )
+    )
+      throw Error("Invalid local resource path");
+    const extra: Partial<Step> = {};
+    if (kind === "assertion") {
+      const min = n.minimum ?? 0;
+      if (!Number.isInteger(min) || min < 0 || min > 40) throw Error("Invalid check count");
+      extra.minimum = min;
+    }
+    if (kind === "ui") {
+      const pages = n.pages ?? [], actions = n.actions ?? [];
+      if (!Array.isArray(pages) || pages.length > 7 || !Array.isArray(actions) || actions.length > 10)
+        throw Error("Invalid inspection scope");
+      const path = url ? new URL(url).pathname : "/";
+      const paths = [path, ...pages, ...resourcePaths(resources)];
+      if (new Set(paths).size !== paths.length || paths.some(p=>typeof p!=="string" || p.length>160 ||
+          !/^\/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*\/?)?$/.test(p)))
+        throw Error("Invalid page path");
+      const selected = new Set<string>();
+      for (const value of actions) {
+        if (typeof value !== "string" || value.length>512) throw Error("Invalid interaction");
+        const t = JSON.parse(value);
+        const key = (v:unknown)=>typeof v==="string" && /^[a-zA-Z0-9_-]{1,60}$/.test(v);
+        if (!t || t.path !== path || !key(t.test_id) || selected.has(t.test_id) ||
+            Object.keys(t).some(k=>!["path","test_id","dialog_id","aria_digest","ordinal"].includes(k)) ||
+            ("dialog_id" in t && !key(t.dialog_id)) ||
+            (("aria_digest" in t || "ordinal" in t) &&
+             (t.dialog_id || !Number.isInteger(t.ordinal) || t.ordinal<0 || t.ordinal>=500 ||
+               typeof t.aria_digest!=="string" || !/^[a-f0-9]{64}$/.test(t.aria_digest))))
+          throw Error("Invalid interaction");
+        selected.add(t.test_id);
+      }
+      if (pages.length) extra.pages = pages;
+      if (actions.length) extra.actions = actions;
+    }
+    return { id, kind, x, y, after, url, mobile, dark, sample, ref, resources, ...extra };
+  });
+}
+export function resourcePaths(value = "") {
+  return Array.from(new Set(value.split(/\s+/).filter(Boolean)));
+}
+export function order(input: Step[]): Step[] {
+  const nodes = parseSteps(input),
+    reports = nodes.filter((n) => n.kind === "report");
+  if (reports.length !== 1 || nodes.length < 2)
+    throw Error("需要测试节点和一个汇总节点");
+  const done = new Set<string>(),
+    path = new Set<string>(),
+    sorted: Step[] = [];
+  function visit(id: string) {
+    if (path.has(id)) throw Error("存在循环依赖");
+    if (done.has(id)) return;
+    const n = nodes.find((s) => s.id === id);
+    if (!n) throw Error("缺少上游节点");
+    path.add(id);
+    n.after.forEach(visit);
+    path.delete(id);
+    done.add(id);
+    sorted.push(n);
+  }
+  visit(reports[0].id);
+  if (done.size !== nodes.length) throw Error("请将所有测试节点连接到汇总报告");
+  return sorted;
+}
+// Never promote a partial rerun to a complete workflow. Re-execute its prerequisites.
+export function executionPlan(input: Step[], target?: string): Step[] {
+  const all = order(input);
+  if (!target) return all;
+  const required = new Set([target]);
+  if (!all.some(n => n.id === target && n.kind !== "report"))
+    throw Error("Invalid debug target");
+  for (const n of [...all].reverse())
+    if (required.has(n.id)) n.after.forEach(id => required.add(id));
+  return [...all.filter(n => required.has(n.id)), {...all[all.length-1], after:[target]}];
+}
+export type Version = { name: string; date: string; nodes: Step[]; id: string };
+export function readStore<T>(key: string): T[] {
+  const val = JSON.parse(localStorage.getItem(key) ?? "[]");
+  if (!Array.isArray(val)) throw Error("Invalid local storage");
+  return val;
+}
+export function blocked(scope: string, kind: Kind) {
+  return localStorage.getItem(scope + ".disabled." + kind) === "1";
+}
+export async function fingerprint(data: unknown) {
+  const bytes = await crypto.subtle.digest(
+    "SHA-256",
+    new TextEncoder().encode(JSON.stringify(data)),
+  );
+  return Array.from(new Uint8Array(bytes), (n) =>
+    n.toString(16).padStart(2, "0"),
+  ).join("");
+}
+
+export function assessUI(source: Proof | undefined, minimum: number): Proof {
+  const data = source?.output;
+  const unknown: Proof = {state:"review", verdict:"INCONCLUSIVE", note:"INCONCLUSIVE"};
+  if (!data || data.type !== "ui.v1" || !source?.id || !source.hash ||
+      !/^[a-f0-9]{64}$/.test(source.hash) ||
+      ![data.registered,data.loaded,data.verified,data.failed,data.gaps,data.findings,data.expected,minimum]
+        .every(v=>Number.isSafeInteger(v) && v>=0)) return unknown;
+  const evidence = {id:source.id, hash:source.hash,
+    detail: "UI · "+data.loaded+"/"+data.registered+" · findings "+data.findings+
+      " · verified "+data.verified+"/"+Math.max(minimum,data.expected)+" · gaps "+data.gaps};
+  // A navigation error is a collection gap, not evidence of a UI acceptance failure.
+  if (data.sample || !data.registered || data.loaded!==data.registered ||
+      data.gaps || data.images.length!==data.registered ||
+      new Set(data.images.map(i=>i.key)).size!==data.registered ||
+      data.images.some(i=>!i.key || !/^[a-f0-9]{64}$/.test(i.sha256)))
+    return {...unknown,...evidence};
+  if (data.findings || data.failed)
+    return {...evidence,state:"blocked",verdict:"FAIL",note:"FAIL"};
+  if (source.state!=="done" || data.verified<data.expected) return {...unknown,...evidence};
+  return data.verified < minimum
+    ? {...evidence,state:"blocked",verdict:"FAIL",note:"FAIL"}
+    : {...evidence,state:"done",verdict:"PASS",note:"PASS"};
+}

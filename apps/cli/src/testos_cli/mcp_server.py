@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -10,7 +11,9 @@ if TYPE_CHECKING:
 from .integrations import IntegrationClient
 
 
-def create_server(client: IntegrationClient | None = None) -> FastMCP:
+def create_server(
+    client: IntegrationClient | None = None, *, project: Path | None = None
+) -> FastMCP:
     from mcp.server.fastmcp import FastMCP
     from mcp.types import ToolAnnotations
 
@@ -66,11 +69,47 @@ def create_server(client: IntegrationClient | None = None) -> FastMCP:
         """
         return api().result(regression_id, run_id)
 
+    if project is not None:
+        from .agent_hook import agent_status
+        from .local_check import repository
+
+        root = repository(project)
+        if root != project.resolve():
+            raise ValueError("Bind the exact project root")
+
+        @server.tool(annotations=readonly)
+        def get_local_status() -> dict[str, Any]:
+            """Read only the pre-bound project's current check. No scripts are executed.
+
+            A missing current_gate is unverified. CHECKED indicates syntax only.
+            Hook events alone do not prove a real agent session or a release decision.
+            """
+            info = agent_status(root)
+            fields = (
+                "connected",
+                "running",
+                "status",
+                "current_gate",
+                "events",
+                "feedback_requested",
+                "checked_at_event",
+            )
+            result = {k: info[k] for k in fields if k in info}
+            for name in ("check_id", "failure_id", "policy", "snapshot"):
+                value = info.get(name)
+                if (
+                    isinstance(value, str)
+                    and len(value) in (32, 64)
+                    and not set(value) - set("0123456789abcdef")
+                ):
+                    result[name] = value
+            return result
+
     return server
 
 
-def run() -> None:
-    create_server().run(transport="stdio")
+def run(project: Path | None = None) -> None:
+    create_server(project=project).run(transport="stdio")
 
 
 if __name__ == "__main__":

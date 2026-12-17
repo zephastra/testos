@@ -10,14 +10,84 @@ import yaml
 
 from .accept import register_accept
 from .agent_commands import register_agent
+from .autonomous import register_flow
 from .local_check import register
+from .project_commands import register_center
+from .review import register_review
+from .runtime_commands import register_runtime
 from .start import register_start
+from .ui_connect import connect as connect_ui
+from .ui_inspect import ui_inspect
+from .ui_tour import ui_tour
 
 app = typer.Typer(help="TestOS command line interface")
 register(app)
 register_agent(app)
 register_start(app)
 register_accept(app)
+register_review(app)
+register_center(app)
+register_runtime(app)
+register_flow(app)
+app.command("ui-inspect")(ui_inspect)
+app.command("ui-tour")(ui_tour)
+app.command("ui-connect")(connect_ui)
+
+
+@app.command("performance-compare")
+def performance_compare(
+    regression_id: str,
+    baseline_run_id: str = typer.Option(..., "--baseline"),
+    repository: str = typer.Option(..., "--repository"),
+) -> None:
+    """Compare existing performance runs. Does not submit tests or deploy code."""
+    from .integrations import IntegrationClient
+
+    try:
+        report = IntegrationClient().performance_comparison(
+            regression_id, baseline_run_id, repository
+        )
+        typer.echo(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
+        gate = report["gate"]
+    except (httpx.HTTPError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+        typer.echo(f"INCONCLUSIVE: {type(exc).__name__}", err=True)
+        raise typer.Exit(2) from exc
+    raise typer.Exit({"PASS": 0, "BLOCK": 1}.get(gate, 2))
+
+
+@app.command("performance-lab")
+def performance_lab(
+    rounds: int = typer.Option(3, "--rounds", min=2, max=10),
+    output_dir: Path = typer.Option(Path("testos-results"), "--output-dir"),
+) -> None:
+    """Compare two synthetic builds on loopback. A detected slowdown exits 1."""
+    from uuid import uuid4
+
+    from .performance_lab import run_lab
+
+    folder = output_dir / ("orders-" + uuid4().hex)
+    try:
+        result = run_lab(folder, rounds)
+    except (OSError, ValueError, ImportError, RuntimeError) as exc:
+        typer.echo(f"INCONCLUSIVE: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(json.dumps({
+        "gate": result["gate"], "regressions": result["regressions"],
+        "warnings": result["warnings"], "report": str((folder / "report.html").resolve()),
+    }, ensure_ascii=False))
+    raise typer.Exit({"PASS": 0, "BLOCK": 1, "INCONCLUSIVE": 2}[result["gate"]])
+
+
+@app.command("benchmark")
+def calibration(output: Path = Path("testos-results")) -> None:
+    """Run the offline synthetic model comparison, not an Agent benchmark."""
+    from .model_lab import save
+
+    path = save(output)
+    report = json.loads(path.read_text(encoding="utf8"))
+    del report["rows"]
+    typer.echo(json.dumps(report))
+    typer.echo(str(path))
 
 
 def _api_url() -> str:
@@ -309,12 +379,22 @@ def test_strength(source: Path, contract: Path) -> None:
 
 
 @app.command("mcp")
-def mcp_stdio() -> None:
+def mcp_stdio(
+    project: Path | None = typer.Option(
+        None,
+        "--project",
+        exists=True,
+        file_okay=False,
+        help="Bind one trusted Git root for read-only check status.",
+    ),
+) -> None:
     """Expose scoped regression tools to external Agents over MCP stdio."""
     try:
         from testos_cli.mcp_server import run as serve
 
-        serve()
+        serve(project=project)
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     except ImportError as exc:
         raise typer.BadParameter("Install the testos-cli[mcp] optional dependency") from exc
 

@@ -15,7 +15,7 @@ from typing import Annotated, Any
 
 import typer
 
-from .agent_hook import configure, digest, disconnect, read, registered, state_dir, write
+from .agent_hook import agent_status, configure, digest, disconnect, read, state_dir, write
 from .local_acceptance import assess, explain, policy_for
 from .local_check import discover, inspect_changes, repository
 
@@ -53,16 +53,17 @@ def connection(root: Path, state: Path) -> str:
     path = state / "policy.json"
     if not path.exists():
         return "未连接 · 选择 3 接入"
-    policy = read(path)
-    if not registered(root, policy):
+    info = agent_status(root)
+    if not info["connected"]:
         return "配置不一致 · 请检查项目 Hook 和 Python 路径"
-    names = " / ".join(
-        {"codex": "Codex", "workbuddy": "WorkBuddy Code"}[a] for a in policy["agents"]
-    )
-    last = state / "latest.json"
-    result = read(last) if last.exists() else {}
-    if result.get("agent") in policy["agents"]:
-        return f"{names} · 最近事件 {result['agent']} / {result['gate']}"
+    names = " / ".join({"codex": "Codex", "workbuddy": "WorkBuddy Code"}[a] for a in info["agents"])
+    if info["status"] == "STALE":
+        return names + " · 代码或证据已变化，尚无当前版本的自动检查结论"
+    if info["status"] not in ("CURRENT", "NO_CHECK"):
+        return names + " · 正在验证或缺少可核对的记录"
+    if info["events"]:
+        clients = ", ".join(info["events"])
+        return f"{names} · 已收到事件 {clients} · 当前检查 {info['current_gate']}"
     return names + " · 配置已写入，尚未确认自动触发"
 
 
@@ -276,7 +277,7 @@ def menu(root: Path, run: bool, folder: Path | None = None) -> None:
         echo(
             "\n  [1] 立即测试       [2] 开启自动测试\n"
             "  [3] 开发工具连接   [4] 查看报告\n"
-            "  [5] 测试设置       [6] 独立验收\n  [0] 退出\n"
+            "  [5] 测试设置       [6] 独立验收\n  [7] 项目中心       [0] 退出\n"
         )
         choice = typer.prompt("请选择", default="0")
         if choice == "0":
@@ -297,6 +298,10 @@ def menu(root: Path, run: bool, folder: Path | None = None) -> None:
             connect(root, state)
         elif choice == "4":
             reports(state)
+        elif choice == "7":
+            from .project_center import inspect, overview
+
+            echo(overview(inspect(root)))
         elif choice == "6":
             import httpx
 
@@ -329,7 +334,7 @@ def menu(root: Path, run: bool, folder: Path | None = None) -> None:
             else:
                 echo("暂无可用套件。")
         else:
-            echo("请选择 0 到 6。")
+            echo("请选择 0 到 7。")
 
 
 def register_start(app: typer.Typer) -> None:
@@ -345,7 +350,7 @@ def register_start(app: typer.Typer) -> None:
             root = repository(folder)
         except typer.BadParameter:
             if run:
-                echo("请指定 Git 项目路径，例如 testos start D:/Projects/TestOS --run")
+                echo("请指定 Git 项目路径，例如 testos start ./my-project --run")
                 raise typer.Exit(2) from None
             default = os.getenv("TESTOS_START_FOLDER")
             selected = typer.prompt("当前目录不是 Git 项目，请输入项目路径", default=default)

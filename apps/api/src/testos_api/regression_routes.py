@@ -5,7 +5,7 @@ from typing import Annotated, Any, cast
 from uuid import NAMESPACE_URL, uuid5
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import TypeAdapter
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter
 from sqlalchemy import select, text
 from testos_contracts import (
     AccessContext,
@@ -22,6 +22,7 @@ from testos_contracts.references import VersionRef
 from testos_contracts.regression import BaselineInput, RegressionExecute, RegressionInput
 from testos_contracts.traceability import BrowserCaseCheck
 from testos_kernel.comparison import assess_report, compare_reports, contract
+from testos_kernel.performance_series import compare_series
 from testos_storage import get_run, get_scenario_record
 from testos_storage.models import RegressionExecutionModel, RegressionModel
 from testos_storage.regressions import (
@@ -38,6 +39,7 @@ from testos_storage.traceability import get_asset
 
 from .assets import _load, _save, resolve_trace
 from .dependencies import get_access_context
+from .deployment import deployment_status
 from .routes import (
     _authorize,
     _scenario_audit,
@@ -395,3 +397,47 @@ def regression_result(identifier: str, run_id: str, context: Context) -> dict[st
             ],
         }
     return {"execution": provenance, "report": report, "comparison": result}
+
+
+class SeriesInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    repository: str = Field(min_length=1, max_length=256)
+    baseline_run_id: str = Field(min_length=1, max_length=128)
+
+
+@router.post("/regressions/{identifier}/performance-comparison")
+def performance_comparison(
+    identifier: str, payload: SeriesInput, context: Context
+) -> dict[str, Any]:
+    """Compare existing alternating executions. Never deploy or submit a run here."""
+    record = _load_regression(identifier, context)
+    spec = record["content"]["scenario"]
+    if spec.get("kind") != "performance":
+        raise HTTPException(422, "A frozen performance regression is required")
+    anchor = record.get("baseline_run_id")
+    if not anchor or anchor != payload.baseline_run_id:
+        raise HTTPException(409, "Selected baseline missing or changed")
+    count = spec.get("repetition", {}).get("runs", 5)
+    if not 2 <= count <= 50:
+        raise HTTPException(422, "Series require 2 to 50 planned pairs")
+    # Never let a caller skip a failed trial or reorder results.
+    history = list(reversed(list_executions(context.tenant_id, identifier)))
+    start = next((i for i, v in enumerate(history) if v["run_id"] == anchor), None)
+    if start is None:
+        raise HTTPException(409, "Choose a baseline among recent executions of this regression")
+    rows = []
+    for i, meta in enumerate(history[start : start + 2 * count]):
+        rid = meta["run_id"]
+        if i and meta["baseline_run_id"] != anchor:
+            raise HTTPException(409, "The selected baseline changed between executions")
+        report = read_report(rid, context)
+        actual = _spec(rid, context)
+        status = deployment_status(
+            {"report": report, "execution": meta}, actual, payload.repository
+        )
+        rows.append(dict(spec=actual, report=report, version=meta["commit_sha"], deployment=status))
+    return {
+        **compare_series(spec, rows),
+        "baseline_run_id": anchor,
+        "repository": payload.repository,
+    }

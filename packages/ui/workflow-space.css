@@ -1,0 +1,511 @@
+/* Full-height workflow workspace. Only inspectors and evidence scroll. */
+.os-shell:has(.flow-space) {
+  --os-rail-width: 60px;
+}
+.os-shell:has(.flow-space) .os-rail {
+  padding: 8px 6px;
+  gap: 2px;
+}
+.os-shell:has(.flow-space) .os-rail > :is(a, button) {
+  justify-content: center;
+  padding: 0;
+  max-height: 44px;
+  gap: 0;
+}
+.os-shell:has(.flow-space) .os-rail > :is(a, button) span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+.os-shell .os-main:not(.os-main-workspace):has(.flow-space) {
+  padding: 0;
+  overflow: hidden;
+}
+.desktop-page:has(.flow-space) {
+  height: 100%;
+  max-width: none;
+  display: flex;
+  flex-direction: column;
+}
+.os-shell .test-start[data-mode="graph"] {
+  --bar: 60px;
+  height: 100%;
+  min-height: 0;
+  max-width: none;
+  margin: 0;
+  position: relative;
+  background: var(--bg);
+  isolation: isolate;
+  container-type: inline-size;
+}
+.os-shell .test-start[data-mode="graph"] > header {
+  position: absolute;
+  left: 14px;
+  height: var(--bar);
+  top: 0;
+  margin: 0;
+  z-index: 3;
+}
+.test-start[data-mode="graph"] > header > div {
+  display: none;
+}
+.os-shell .test-start[data-mode="graph"] > fieldset {
+  display: block;
+  height: 100%;
+  position: relative;
+  padding: var(--bar) 0 34px;
+  min-inline-size: 0;
+}
+.os-shell .test-start[data-mode="graph"] > fieldset > .wf-actions {
+  position: absolute;
+  inset: 0 0 auto;
+  height: var(--bar);
+  padding: 0 16px 0 136px;
+  background: var(--surface);
+  border-bottom: var(--hairline);
+  flex-wrap: nowrap;
+}
+.os-shell .test-start[data-mode="graph"] .wf-actions .button {
+  white-space: nowrap;
+  flex: none;
+}
+.os-shell .test-start[data-mode="graph"] .wf-actions input {
+  min-width: 0;
+  background: transparent;
+  border-color: transparent;
+  font-weight: 600;
+  font-size: 14px;
+}
+.os-shell .test-start[data-mode="graph"] .wf-actions input:is(:hover, :focus) {
+  border-color: var(--border-strong);
+}
+.os-shell .wf .flow-space {
+  display: flex;
+  height: 100%;
+  gap: 0;
+  min-height: 0;
+  position: relative;
+  border-bottom: var(--hairline);
+}
+.flow-stage {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+}
+.os-shell .flow-stage .wf-scroll {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  min-height: 0;
+  border: 0;
+  border-radius: 0;
+  overflow: clip;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.flow-stage .wf-scroll:active {
+  cursor: grabbing;
+}
+.os-shell .flow-stage .wf-board {
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+}
+.flow-stage .wf-board > svg {
+  overflow: visible;
+  position: absolute;
+  pointer-events: none;
+}
+.flow-stage .wf-node,
+.flow-stage .wf-head,
+.flow-stage .wf-body {
+  cursor: move;
+}
+.flow-stage .wf-body small {
+  display: block;
+}
+.flow-selection {
+  position: absolute;
+  border: 1px solid var(--primary);
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  pointer-events: none;
+}
+.os-shell .flow-stage .wf-tools,
+.flow-zoom,
+.flow-dock,
+.flow-map {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  position: absolute;
+  z-index: 1;
+  background: var(--surface);
+  border: var(--hairline);
+  box-shadow: 0 4px 16px #0001;
+  border-radius: 11px;
+}
+.os-shell .wf[data-mode="graph"] .flow-stage .wf-tools {
+  top: 14px;
+  left: 14px;
+  padding: 4px;
+  max-width: calc(100% - 28px);
+  flex-wrap: wrap;
+}
+.os-shell
+  .flow-space
+  :is(.wf-tools .button, .flow-zoom button, .flow-dock button, header button),
+.test-start[data-mode="graph"] .notice button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12px;
+  min-height: 30px;
+  padding: 6px 9px;
+  border: none;
+  box-shadow: none;
+  border-radius: 7px;
+  cursor: pointer;
+}
+.os-shell
+  .flow-space
+  :is(
+    .wf-tools .button,
+    .flow-zoom button,
+    .flow-dock button,
+    header button
+  ):hover {
+  background: var(--surface-soft);
+}
+.os-shell .flow-space :is(.wf-tools, .flow-dock) button:first-child,
+.os-shell .flow-space button[aria-pressed="true"]:not(.wf-pin) {
+  background: var(--primary-soft);
+  color: var(--primary);
+}
+.flow-dock {
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 4px;
+  white-space: nowrap;
+}
+.flow-zoom {
+  bottom: 16px;
+  left: 14px;
+  padding: 4px;
+  gap: 0;
+}
+.flow-map {
+  right: 14px;
+  bottom: 16px;
+  width: 136px;
+  height: 82px;
+  cursor: crosshair;
+  padding: 5px;
+}
+.flow-tip {
+  position: absolute;
+  right: 16px;
+  top: 24px;
+  pointer-events: none;
+}
+.flow-stage {
+  container-type: inline-size;
+}
+@container (max-width: 720px) {
+  .flow-map {
+    bottom: 66px;
+    width: 96px;
+    height: 54px;
+  }
+  .flow-dock {
+    right: 12px;
+    left: auto;
+    transform: none;
+  }
+  .flow-tip {
+    display: none;
+  }
+}
+@container (max-width: 460px) {
+  .flow-zoom {
+    bottom: 64px;
+  }
+  .flow-map {
+    display: none;
+  }
+}
+.os-shell .wf-layout > .flow-inspector {
+  border-radius: 0;
+  border: 0;
+  border-left: var(--hairline);
+  position: relative;
+  flex: none;
+  max-width: 49%;
+  overflow: auto;
+  padding: 16px 20px;
+  gap: 14px;
+  min-width: 0;
+  scrollbar-width: thin;
+}
+.flow-inspector > * {
+  flex: none;
+}
+.flow-inspector > [role="separator"] {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 6px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+}
+.flow-inspector > [role="separator"]:is(:hover, :focus) {
+  background: var(--primary);
+}
+.flow-inspector :is(input:not([type="checkbox"]), textarea, select) {
+  display: block;
+  width: 100%;
+  margin: 6px 0 0;
+}
+.flow-inspector p[role="alert"] {
+  background: var(--warning-soft);
+  padding: 12px;
+  color: var(--warning);
+  border-radius: 8px;
+}
+.flow-inspector p[role="alert"] button {
+  display: flex;
+  margin-top: 8px;
+}
+.flow-space header,
+.wf-review header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.flow-space header small {
+  font-weight: 600;
+  letter-spacing: 0.08em;
+}
+.flow-float,
+.os-shell .wf .wf-review,
+.os-shell .test-start[data-mode="graph"] > fieldset > details[open] {
+  position: absolute;
+  z-index: 5;
+  max-height: calc(100% - 100px);
+  overflow: auto;
+  scrollbar-width: thin;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  padding: 16px;
+  margin: 0;
+  box-shadow: 0 14px 52px #0003;
+}
+.flow-float {
+  left: 14px;
+  right: 14px;
+  bottom: 68px;
+}
+.flow-float header {
+  margin-bottom: 10px;
+}
+.flow-float.flow-library {
+  top: 64px;
+  bottom: auto;
+  right: auto;
+  width: min(332px, calc(100% - 28px));
+}
+.flow-library label {
+  position: relative;
+}
+.flow-library label svg {
+  position: absolute;
+  left: 10px;
+  top: 10px;
+  color: var(--muted);
+}
+.os-shell .wf .flow-library input {
+  width: 100%;
+  padding-left: 34px;
+}
+.flow-library .wf-row,
+.flow-list .wf-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  border-radius: 8px;
+}
+.flow-library .wf-row small,
+.flow-list .wf-row small {
+  margin-left: auto;
+}
+.flow-library .wf-row svg {
+  color: var(--primary);
+}
+.flow-list {
+  height: 100%;
+  overflow: auto;
+  padding: 72px 16px;
+}
+.flow-ai {
+  max-width: 720px;
+  margin: auto;
+}
+.flow-ai .wf-ai,
+.flow-log .wf-box {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+.flow-log {
+  max-height: 42%;
+}
+.os-shell .test-start[data-mode="graph"] > fieldset > details {
+  position: absolute;
+  bottom: 1px;
+  left: 16px;
+  font-size: 12px;
+}
+.os-shell .test-start[data-mode="graph"] > fieldset > details.flow-version {
+  left: 212px;
+}
+.os-shell .test-start[data-mode="graph"] > fieldset > details[open] {
+  bottom: 4px;
+  left: 10px;
+  width: min(620px, 96%);
+  z-index: 6;
+}
+.os-shell .test-start[data-mode="graph"] > fieldset > details[open] summary {
+  color: var(--primary);
+  margin-bottom: 12px;
+}
+.os-shell .wf .wf-review {
+  inset: calc(var(--bar) + 10px) 12px auto auto;
+  width: min(520px, calc(100% - 24px));
+  max-height: calc(100% - var(--bar) - 24px);
+  padding: 20px;
+  z-index: 7;
+}
+.flow-audit, .flow-summary {
+  background:var(--primary-soft); padding:12px 14px; border-radius:10px;
+  display:grid; gap:8px; overflow-wrap:anywhere; margin:8px 0 14px;
+}
+.flow-audit[data-blocked="true"] { border-left:3px solid var(--warning); }
+.flow-audit > div { display:flex; flex-wrap:wrap; gap:6px; align-items:center; justify-content:space-between; }
+.flow-audit p { margin:0; }
+.flow-summary { grid-template-columns:minmax(0,1fr) auto; gap:4px 10px; padding:9px 12px; margin:0 0 6px; }
+.flow-summary :is(progress,small) { grid-column:1/-1; }
+.flow-trace { overflow-wrap:anywhere; font-size:11px; color:var(--muted); margin:4px 0; }
+.flow-candidates details {border-bottom:var(--hairline);padding:8px 0;overflow-wrap:anywhere;}
+.flow-candidates summary {color:var(--primary);cursor:pointer;}
+.flow-candidates label {display:block;margin-top:7px;overflow-wrap:anywhere;}
+
+.flow-verdict b { font-family:monospace; color:var(--warning); }
+.flow-verdict b[data-result="FAIL"] { color:var(--danger); }
+.flow-verdict b[data-result="PASS"] { color:var(--success); }
+.flow-summary progress { width:100%; height:6px; accent-color:var(--primary); }
+.flow-summary small { color:var(--muted); }
+.wf-review .button {
+  margin: 4px;
+}
+.test-start[data-mode="graph"] > .notice {
+  position: absolute;
+  z-index: 9;
+  top: calc(var(--bar) + 60px);
+  left: 16px;
+  max-width: calc(100% - 32px);
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  max-height: 25%;
+  overflow: auto;
+}
+.test-start[data-mode="graph"] > button {
+  position: absolute;
+  bottom: 0;
+  right: 8px;
+  z-index: 8;
+}
+@container (max-width: 920px) {
+  .os-shell .test-start[data-mode="graph"] .wf-actions .button {
+    padding-inline: 7px;
+    font-size: 11px;
+  }
+  .os-shell .test-start[data-mode="graph"] > fieldset > .wf-actions {
+    padding-left: 120px;
+    gap: 4px;
+  }
+  .os-shell .test-start[data-mode="graph"] > header button {
+    padding-inline: 6px;
+    font-size: 11px;
+  }
+}
+@container (max-width: 760px) {
+  .os-shell .test-start[data-mode="graph"] > fieldset {
+    --bar: 96px;
+  }
+  .os-shell .test-start[data-mode="graph"] > fieldset > .wf-actions {
+    display: grid;
+    grid-template-columns: repeat(4, auto);
+    grid-template-rows: 1fr 1fr;
+    padding: 6px 12px;
+  }
+  .os-shell .test-start[data-mode="graph"] .wf-actions input {
+    grid-column: 1/4;
+    grid-row: 1;
+    margin-left: 110px;
+    max-width: calc(100% - 110px);
+  }
+  .os-shell .test-start[data-mode="graph"] .wf-actions .button-primary {
+    grid-column: 4;
+    grid-row: 1;
+  }
+  .os-shell .wf-layout > .flow-inspector {
+    position: absolute;
+    right: 0;
+    height: 100%;
+    z-index: 3;
+    max-width: 85%;
+  }
+}
+
+.os-shell .flow-stage .wf-scroll {
+  position: relative;
+}
+.os-shell .flow-stage .wf-scroll .flow-viewport {
+  position: absolute;
+  inset: 0;
+  contain: paint;
+  overflow: clip;
+}
+.flow-stage .wf-node[data-active="true"] .wf-head {
+  font-weight: 650;
+}
+.os-shell .flow-inspector .wf-bar input {
+  margin: 6px 0 0;
+  width: 100%;
+}
+.os-shell .flow-stage .wf-list {
+  overflow-wrap: anywhere;
+}
+@container (max-width:720px) and (max-height:420px) {
+  .flow-map {
+    height: 44px;
+  }
+}

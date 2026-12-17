@@ -40,6 +40,9 @@ class RiskInput(Consent):
 
 class IntentInput(Consent):
     requirement: Text
+    operators: list[Literal[">", "<", ">=", "<=", "==", "!=", "===", "!=="]] = Field(
+        default_factory=list, max_length=8
+    )
 
 
 class DraftInput(Consent):
@@ -225,6 +228,18 @@ def acceptance(payload: DraftInput, context: Context) -> dict[str, Any]:
 def plan_intent(payload: IntentInput, context: Context) -> dict[str, Any]:
     _human(context)
     _permission(context, Permission.SCENARIO_CREATE)
+    if payload.operators:
+        return run_review(
+            context,
+            payload,
+            {"requirement": payload.requirement, "surviving_comparisons": payload.operators},
+            "Propose independent function examples for the requirement near surviving boundaries. "
+            "Use only the requirement to decide expected results. Do not guess missing details. "
+            "Return driver manual, cases and gaps. Each case has three strings: "
+            "basis must quote the requirement verbatim, check is a JSON array encoded as a "
+            "string of 1 to 6 positional integer or boolean values, expected is an encoded "
+            "JSON integer or boolean. No code. If uncertain return no cases and explain gaps.",
+        )
     return run_review(
         context,
         payload,

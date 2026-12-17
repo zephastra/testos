@@ -41,7 +41,12 @@ def explain(result: Record) -> str:
     gate = result["gate"]
     evidence = result.get("evidence", {})
     samples = evidence.get("counterexamples", [])
-    if samples:
+    if "path" in evidence:
+        route = " → ".join(evidence["path"]) or evidence.get("gap", "初始状态")
+        detail = (
+            f"已核对 {evidence['pairs']} 个状态对 · {route}" if gate != "PASS" else "状态模型一致"
+        )
+    elif samples:
         sample = samples[0]
         detail = f"输入 {sample['input']}，预期 {sample['expected']}，实际 {sample['actual']}"
     elif result.get("gap"):

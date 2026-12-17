@@ -38,9 +38,10 @@ export default function ScenariosPage() {
             path: String(f.get(`operation-path-${index}`)),
             contains: String(f.get(`operation-contains-${index}`)),
         }));
+        const sessionField = operationCount >= 2 ? String(f.get("session-field") ?? "").trim() : "";
         const performance = operations.length ? {
             ...spec,
-            driver_options: { operations },
+            driver_options: { operations, ...(sessionField ? { session_field: sessionField } : {}) },
             measurement: { ...spec.measurement, min_samples: Number(f.get("min-samples")) },
             slo: [...spec.slo, { metric: "workflow_failed", expression: `rate<=${Number(f.get("workflow-failed")) / 100}` }],
         } : spec;
@@ -74,6 +75,7 @@ export default function ScenariosPage() {
                 tr("确认操作、负载、验收阈值和数据影响"),
                 scenario.spec.target_url,
                 ...operations.map(operation => `${operation.id} · GET ${operation.path} · ${tr("成功时响应应包含")} ${operation.contains}`),
+                scenario.spec.driver_options?.session_field && tr("会话一致性字段") + " · " + scenario.spec.driver_options.session_field,
                 stageSummary,
                 tr("最少请求样本") + " " + scenario.spec.measurement?.min_samples,
                 thresholds, tr("确认这些 GET 操作适合重复执行"),
@@ -121,6 +123,11 @@ export default function ScenariosPage() {
     <div className="form-field"><label htmlFor={`operation-path-${index}`}>{tr("目标内路径")}</label><input id={`operation-path-${index}`} name={`operation-path-${index}`} placeholder="/orders" maxLength={200} required/></div>
     <div className="form-field"><label htmlFor={`operation-contains-${index}`}>{tr("成功时响应应包含")}</label><input id={`operation-contains-${index}`} name={`operation-contains-${index}`} maxLength={120} required/></div>
   </div>)}
+  {operationCount >= 2 && <div className="form-field">
+    <label htmlFor="session-field">{tr("会话一致性字段")}</label>
+    <input id="session-field" name="session-field" placeholder="customerId" pattern="[a-zA-Z][a-zA-Z0-9_]{0,63}" maxLength={64}/>
+    <p className="form-hint">{tr("选填。每步 JSON 顶层字段必须与第一步一致，请勿使用密钥。")}</p>
+  </div>}
   {operationCount > 0 ? <div className="form-row">
     <div className="form-field"><label htmlFor="min-samples">{tr("最少请求样本")}</label><input id="min-samples" name="min-samples" type="number" min="1" defaultValue="3" required/></div>
     <div className="form-field"><label htmlFor="workflow-failed">{tr("流程失败率上限（%）")}</label><input id="workflow-failed" name="workflow-failed" type="number" min="0" max="100" step="0.1" defaultValue="0" required/></div></div> : null}

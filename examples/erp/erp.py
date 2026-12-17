@@ -83,6 +83,9 @@ def transact(db, order, action):
 
 
 class Handler(BaseHTTPRequestHandler):
+    # Replies are length-delimited. Keep the local browser connection open between actions.
+    protocol_version = "HTTP/1.1"
+
     def log_message(self, *args):
         pass
 

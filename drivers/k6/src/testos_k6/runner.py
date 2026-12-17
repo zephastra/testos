@@ -1,6 +1,10 @@
+import hashlib
+import json
 import os
+import re
 import subprocess
 import time
+from pathlib import Path
 
 import psutil
 from testos_contracts import PerformanceScenario
@@ -9,9 +13,28 @@ from testos_driver_sdk import DriverContext
 from .parser import K6RunResult
 
 
+def selected_binary() -> str:
+    home, catalog = os.getenv("TESTOS_K6_HOME"), os.getenv("TESTOS_K6_CATALOG")
+    if not home or not catalog:
+        return "k6"
+    base = Path(home).resolve()
+    try:
+        version = json.loads((base / "active.json").read_text())["active"]
+        pins = json.loads(Path(catalog).read_text(encoding="utf-8-sig"))
+        if isinstance(version, str) and re.fullmatch(r"\d+\.\d+\.\d+", version):
+            file = base / version / ("k6.exe" if os.name == "nt" else "k6")
+            if file.resolve() == file and file.is_file():
+                with file.open("rb") as stream:
+                    if hashlib.file_digest(stream, "sha256").hexdigest() == pins[version]:
+                        return str(file)
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    raise ValueError("Managed k6 engine missing, inactive or unverified")
+
+
 class K6Runner:
     def __init__(self, binary: str | None = None) -> None:
-        self.binary: str = binary or os.getenv("K6_BIN") or "k6"
+        self.binary: str = binary or os.getenv("K6_BIN") or selected_binary()
 
     def run(
         self,

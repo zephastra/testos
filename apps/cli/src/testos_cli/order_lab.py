@@ -22,9 +22,10 @@ Record = dict[str, Any]
 DRIVER = "order-reconciliation/v1"
 RULE = "订单取消并退款后，即使扣库存消息延迟或重投，库存也要恢复，净收款和销售账都必须为零。"
 STAGES = ("baseline", "candidate", "fixed")
+TOOLS = ("playwright", "http", "k6", "sql")
 PLAN = {
     "rule": RULE,
-    "drivers": ["playwright", "http", "k6", "sql"],
+    "drivers": list(TOOLS),
     "scope": "24 scripted orders + 1 browser order, 4 virtual users",
     "cases": ["paid", "cancel-before-delivery", "cancel-after-delivery", "redelivery"],
     "defect": "ERP-017",
@@ -161,6 +162,25 @@ def inspect_ledger(db: Any, cache: dict[str, str]) -> Record:
     return totals
 
 
+@contextmanager
+def lab_directory() -> Iterator[str]:
+    directory = tempfile.TemporaryDirectory(prefix="testos-erp-")
+    try:
+        yield directory.name
+    finally:
+        # Windows can briefly retain handles after the child process exits.
+        # Retry cleanup only, never repeat the business actions.
+        for delay in (0, 0.05, 0.15, 0.4):
+            if delay:
+                time.sleep(delay)
+            try:
+                directory.cleanup()
+                break
+            except PermissionError:
+                if sys.platform != "win32" or delay == 0.4:
+                    raise
+
+
 def run_one(folder: Path, stage: str) -> Record:
     if stage not in STAGES:
         raise ValueError("Unknown stage")
@@ -191,7 +211,7 @@ def run_one(folder: Path, stage: str) -> Record:
         }
     }
     env["K6_NO_USAGE_REPORT"] = "true"
-    with tempfile.TemporaryDirectory(prefix="testos-erp-") as folder_name:
+    with lab_directory() as folder_name:
         work = Path(folder_name).resolve()
         with database(work, env) as db:
             service = subprocess.Popen(

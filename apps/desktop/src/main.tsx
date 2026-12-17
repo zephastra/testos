@@ -1,0 +1,204 @@
+import { Shell } from "@testos/features/layout";
+import { AgentCenter } from "@testos/features/centers";
+import { NewTest } from "@testos/features/new-test";
+import { Live } from "./Personal";
+import { Hub } from "./Hub";
+import { translate as tr } from "@/lib/i18n";
+import { createRoot } from "react-dom/client";
+import { Cloud, ChevronDown } from "lucide-react";
+import { ThemeController } from "@/components/theme-controller";
+import { Loading } from "@/components/ui";
+import { call, secondary } from "./desktopRuntime";
+import { DesktopDialog } from "./DesktopDialog";
+import { DesktopHome } from "./DesktopHome";
+import { AssetsPage } from "./AssetsPage";
+import { DriversPage } from "./DriversPage";
+import { SettingsPage } from "./SettingsPage";
+import { ProjectPage } from "./ProjectPage";
+import { TaskPage } from "./TaskPage";
+import { IntegrationPage } from "./IntegrationPage";
+import { ReportPage } from "./ReportPage";
+import { HistoryPage } from "./HistoryPage";
+import "@/app/globals.css";
+import "@/app/themes.css";
+import "./desktop.css";
+
+import { useDesktop } from "./useDesktop";
+function App() {
+  const ui = useDesktop();
+  const {
+    t,
+    p,
+    ticket,
+    tab,
+    go,
+    busy,
+    error,
+    remote,
+    restore,
+    goal,
+    server,
+    team,
+    launch,
+    local,
+    visit,
+    apps,
+    root,
+    view,
+    signedTeam,
+    open,
+  } = ui;
+  return (
+    <>
+      <ThemeController />
+      <Shell
+        agent={remote?undefined:{
+          scope:root||"local",page:String(tab),
+          ask:(payload,digest)=>call("workspace_ask",{payload,digest}),
+          newTest:()=>{if(tab!==10) visit("new")},
+          settings:()=>visit("settings"),
+          fallback:tab===4&&ui.result?{
+            id:String(ui.result.report||"report"),title:tr("运行报告"),
+            facts:["Gate · "+String(ui.result.gate??"—"),"Cases · "+(ui.result.cases?.length??0),
+              ...(ui.result.cases??[]).slice(0,22).map((c:any,i:number)=>"#"+(i+1)+" · "+String(c.status??"—")+" · "+(c.runs??[]).slice(0,5).map((r:any)=>String(r.status??"—")).join(" / "))],
+            hint:ui.result.gate==="BLOCK"?t("这次运行被阻断。先核对失败用例和每轮结果，再决定是否复测。","Blocked. Check failed cases and rounds before replay."):t("摘要保留原始判定。请在报告中核对完整证据。","Check the full evidence before relying on this verdict.")
+          }:p?.suitePlan&&[0,1,2].includes(tab)?{
+            id:String(p.suite?.id||"plan"),title:t("回归计划","Regression plan"),
+            facts:["Cases · "+p.suitePlan.cases.length,"Gaps · "+p.suite.gaps.length,
+              ...p.suitePlan.cases.slice(0,22).map((c:any,i:number)=>"#"+(i+1)+" · "+c.driver+" × "+p.suitePlan.repetitions+" · "+(c.timeout_seconds??"—")+" s")],
+            hint:t("当前为本地回归计划。仅提供驱动、轮次和未覆盖项数，不发送项目文件。","Local plan summary includes drivers, rounds and gap count, without project files.")
+          }:undefined
+        }}
+        wide={tab === 4 && !busy && !!ui.result}
+        platform={{ kind: "desktop", visit }}
+        apps={apps}
+        active={(a) =>
+          local[a.id] === tab || (tab === 4 && a.id === "evidence")
+        }
+        open={launch}
+        disabled={!!busy}
+        status={t("本地模式", "Local mode")}
+        workspace={p?.project || "LOCAL"}
+        header={
+          remote ? (
+            <>
+              {" "}
+              <button className={secondary} onClick={() => restore()}>
+                {t("返回本地", "Back to local")}
+              </button>
+              <strong>{server}</strong>
+              <button className={secondary} onClick={() => restore(true)}>
+                {t("关闭团队视图", "Close team view")}
+              </button>
+            </>
+          ) : null
+        }
+        space={
+          <button className="os-space space-switch" onClick={() => team()}>
+            {t("本地", "Local")}
+            <small>{tr("测试工作空间")}</small>
+            <ChevronDown size={14} />
+          </button>
+        }
+        commands={
+          <button
+            className="button button-secondary syncbutton"
+            disabled={!!busy}
+            onClick={() => go(9)}
+          >
+            <Cloud size={15} />
+            {t("同步", "Sync")}
+          </button>
+        }
+        account={
+          <button disabled={!!busy} onClick={() => team()}>
+            <span>
+              <Cloud size={16} />
+            </span>
+            <strong>{t("团队登录", "Sign in")}</strong>
+          </button>
+        }
+        overlay={<DesktopDialog ui={ui} />}
+      >
+        {" "}
+        <Hub
+          signedTeam={signedTeam}
+          active={tab === 9}
+          call={call}
+          goal={goal}
+          openWeb={team}
+        />
+        <div
+          className={
+            tab === 4 && !busy && ui.result
+              ? "desktop-workspace"
+              : [1, 2, 5, 6, 7, 10, 11, 12, 13].includes(tab)
+                ? "desktop-page"
+                : tab === 0
+                  ? "desktop-home"
+                  : tab === 8
+                    ? "model-page"
+                    : "desk"
+          }
+        >
+          {error && (
+            <div role="alert" className="notice notice-warning">
+              {error}
+            </div>
+          )}
+          {tab === 9 ? null : busy === "suite" ? (
+            <Live ticket={ticket} t={t} />
+          ) : busy ? (
+            <Loading
+              label={
+                busy === "watch"
+                  ? t(
+                      "等待修改并复测，最多等待 120 秒…",
+                      "Watching for changes for up to 120 seconds…",
+                    )
+                  : t("正在处理", "Working") + " · " + busy
+              }
+            />
+          ) : tab === 0 ? (
+            <DesktopHome ui={ui} />
+          ) : tab === 10 ? (
+            <NewTest key={root||"local"} scope={"desktop:"+(root||"local")} port={req => call("ui_tour", req.action.startsWith("job_") ? {...req,project:root} : req)} intent={() => visit("ai")}
+              navigate={page=>page==="regressions"?team("/regressions"):visit(page==="projects"?"spaces":page==="reports"?"evidence":page)}
+              suite={p?.suitePlan && p.suite?.id?{
+                title:p.project+" · "+p.suite.id.slice(0,10),id:p.suite.id,
+                detail:p.suitePlan.cases.map((c:any)=>[
+                  c.tests?.join(", ") || c.test,
+                  c.driver+" × "+p.suitePlan.repetitions,
+                  c.timeout_seconds && c.timeout_seconds+" s / "+t("轮","round"),
+                  c.resources?.join(", "),
+                ].filter(Boolean).join(" · ")).join("\n"),
+                run:async()=>{
+                  const r=await call("suite",{root,key:p.suite.id});
+                  return {state:r.gate==="PASS"?"done":"review",note:r.gate,id:r.report,hash:r.plan,detail:JSON.stringify(r.counts)};
+                }
+              }:undefined} />
+          ) : tab === 13 ? (
+            <AgentCenter key={root||"local"} project={root} open={()=>void ui.run("pick")} team={()=>team("/integrations")} port={req=>call("agent_link",{...req,root})}/>
+          ) : tab === 6 ? (
+            <AssetsPage ui={ui} />
+          ) : tab === 7 ? (
+            <DriversPage ui={ui} />
+          ) : tab === 8 ? (
+            <SettingsPage ui={ui} />
+          ) : tab === 1 || (tab === 2 && !p) ? (
+            <ProjectPage ui={ui} />
+          ) : tab === 2 && p ? (
+            <TaskPage ui={ui} />
+          ) : tab === 3 ? (
+            <IntegrationPage ui={ui} />
+          ) : tab === 4 ? (
+            <ReportPage key={ui.result?.report} ui={ui} />
+          ) : (
+            <HistoryPage ui={ui} />
+          )}
+        </div>
+      </Shell>
+    </>
+  );
+}
+createRoot(document.getElementById("root")!).render(<App />);
