@@ -29,7 +29,7 @@
 
 #### W4.UI · 产品完善优先，正式试用延后
 
-- [ ] W4.UI [发布前验证](docs/implementation-status.md#w4preflight) · 本地验证已记录，待草稿 PR 最新提交的全部 CI 检查通过。独立试用另计。
+- [x] W4.UI [发布前验证](docs/implementation-status.md#w4preflight) · [草稿 PR #3](https://github.com/zephastra/testos/pull/3) 代码提交 32823fc 六项检查通过。独立试用另计。
 - [x] W4.UI [UI 证据与断言](docs/implementation-status.md#w4uiproof) · 侧栏模型规划、选择同源页面及入口交互、ui.v1 端口和独立验收，限本机隔离验证。
 - [ ] W4.UI 真实模型规划质量和独立项目对照待授权。通用跨驱动端口和业务断言不在本轮验收结论内。
 - [x] W4.UI [Agent 起草和节点调试](docs/implementation-status.md#w4assistplan) · 双端起草、配置预检、局部执行与进度，本地隔离验证。外部模型质量和真实使用待验。

@@ -6,7 +6,7 @@
 
 Windows 本地启用 Chromium、k6 和本机参考 ERP 后，pytest -q 通过 401 项，跳过 23 项。设置本机参考服务、TESTOS_RUN_INTEGRATION=1 和 TESTOS_FLOW_PACKAGE 后，tests/integration/test_k6_driver.py 与 tests/unit/test_flow_worker.py::test_closed_bridge_and_handoff 补跑 4 项通过。余下 19 项依赖隔离 PostgreSQL 或运行中的控制台。Ruff、mypy、Web 构建、共享组件检查、桌面打包、隔离 Hook 与双主题视觉检查通过。参考 ERP 曾超时，改用 HTTP/1.1 后复测通过。页脚圆角曾有像素差异，apps/desktop/check_web_models.py 统一光栅化方式后逐像素比较通过。
 
-GitHub 检查以草稿 PR 当前提交为准。隔离样例和协议检查不能证明真实模型、外部客户端、客户 ERP 或独立试用通过。
+[草稿 PR #3](https://github.com/zephastra/testos/pull/3) [首轮 CI](https://github.com/zephastra/testos/actions/runs/50009092181) 有三项失败。修正 Windows 专用 API 平台判断、终端颜色对错误提示断言的影响、浏览器图片依赖和 Compose 的共享 UI 构建路径后，代码提交 32823fc [复测六项通过](https://github.com/zephastra/testos/actions/runs/50010043384)。后续变更以 PR 最新检查为准。隔离样例和协议检查不能证明真实模型、外部客户端、客户 ERP 或独立试用通过。
 
 <a id="w4uiproof"></a>
 
