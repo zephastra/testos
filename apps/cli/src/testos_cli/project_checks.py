@@ -2,11 +2,12 @@
 
 import ast
 import json
+from collections import Counter
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from testos_kernel.strength import OPS, Contract, predicate, strength
+from testos_kernel.strength import OPS, Contract, predicate, predicate_node, strength
 
 from .guided import review_files
 from .project_engine import put
@@ -26,11 +27,12 @@ def targets(files: dict[str, bytes]) -> list[Row]:
             body = ast.parse(source).body
         except (ValueError, SyntaxError, RecursionError):
             continue
+        names = Counter(fn.name for fn in body if isinstance(fn, ast.FunctionDef))
         for fn in body:
-            if not isinstance(fn, ast.FunctionDef):
+            if not isinstance(fn, ast.FunctionDef) or names[fn.name] != 1:
                 continue
             try:
-                _, bound = predicate(source, fn.name)
+                _, bound = predicate_node(fn)
             except (TypeError, ValueError, SyntaxError, RecursionError):
                 continue
             rows.append(dict(source=path, function=fn.name, probes=[bound - 1, bound, bound + 1]))
@@ -128,7 +130,20 @@ def prepare(root: Path, req: Row) -> tuple[Row, dict[str, bytes]]:
         snapshot=data["snapshot"],
         incomplete=bool(data["skipped"] or data["truncated"]),
     )
-    if method == "syntax":
+    if method in {"syntax", "analysis"}:
+        if method == "analysis":
+            from .api_inventory import routes
+            from .static_hints import hints
+
+            findings = []
+            total = 0
+            for name, raw in files.items():
+                if name.endswith(".py"):
+                    for line, kind in hints(raw):
+                        total += 1
+                        if len(findings) < 50:
+                            findings.append(dict(file=name, line=line, kind=kind))
+            plan["analysis"] = dict(**routes(files), hints=findings, count=total)
         if not review_files(files)["checked"]:
             raise ValueError("没有可检查的 Python 或 JSON 文件")
     elif method == "saved":
@@ -198,7 +213,7 @@ def run(root: Path, plan: Row, files: dict[str, bytes], approved: str) -> Row:
         # Reviewed examples can surface counterexamples, never authorize release.
         gate = "BLOCK" if any(r["expected"] != r["actual"] for r in rows) else "INCONCLUSIVE"
     else:
-        gate = "CHECKED"
+        gate = "INCONCLUSIVE" if plan.get("analysis", {}).get("count") else "CHECKED"
     if syntax["total"]:
         gate = "BLOCK"
     elif plan["incomplete"] and gate != "BLOCK":
@@ -208,6 +223,7 @@ def run(root: Path, plan: Row, files: dict[str, bytes], approved: str) -> Row:
         scope=plan["method"],
         gate=gate,
         rows=rows,
+        **({"analysis": plan["analysis"]} if "analysis" in plan else {}),
         syntax=syntax,
         snapshot=plan["snapshot"],
         incomplete=plan["incomplete"],

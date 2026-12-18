@@ -1,3 +1,4 @@
+import {validateInputs,type InputRef} from "./inputs";
 import type { TourPort } from "./ui-tour";
 export const nodeGroups = {
   execution: "测试执行",
@@ -56,6 +57,8 @@ export const capabilities = {
 } as const;
 export type Kind = keyof typeof capabilities;
 export type Step = {
+  quick?:{users:number;seconds:number;p95:number;errors:number;contains:string};
+  inputs?: InputRef[];
   id: string;
   kind: Kind;
   /** Display only. Never part of an executable plan. */
@@ -107,6 +110,9 @@ export type Asset = {
 export type CheckTarget={source:string;function:string;probes:number[]};
 export type CheckExample={input:number;expected:boolean;basis:string};
 export type ProjectChecks={
+  projectKey:string;
+  inventory?:{fastapi:boolean;total:number;routes:{method:string;file:string;line:number;path:string|null}[];http:{file:string}[]};
+  staticHints?:{checked:number;reused:number;issues:{file:string;line:number;kind:string}[]}|null;
   snapshot:string;
   saved?:{source:string;probes:number[];rule:{function:string;criterion:string;comparison:string;threshold:number}} | null;
   targets:CheckTarget[];
@@ -114,14 +120,16 @@ export type ProjectChecks={
 };
 export type LocalCheck=
   | {method:"syntax"}
+  | {method:"analysis"}
   | {method:"saved";saved:NonNullable<ProjectChecks["saved"]>}
   | {method:"examples";target:CheckTarget;requirement:string;cases:CheckExample[]};
 export type CasePreview={model:string;endpoint:string;payload:unknown;digest:string};
+export type ScanWatch={signal:AbortSignal;progress:(stage:string,count:number,skipped:number)=>void};
 export type ProjectRead = {
   checks?:ProjectChecks;
   prepare?:(check:LocalCheck)=>Promise<NonNullable<StudioHost["suite"]>>;
   suggest?:(target:CheckTarget, requirement:string,digest?:string)=>Promise<CasePreview|{cases:CheckExample[]}>;
-  rescan?:()=>Promise<ProjectRead>;
+  rescan?:(watch?:ScanWatch)=>Promise<ProjectRead>;
   document?:StudioHost["suite"];
   name:string; root:string; files:number; incomplete:boolean; limits:string[]; gaps:string[];
   summary:{checked:number;total:number;issues:{file:string;line:number|null;kind:string}[];
@@ -132,7 +140,8 @@ export type StudioHost = {
   initialGoal?:string;
   projectName?:string;
   projectRoot?:string;
-  reviewProject?:(current:boolean,path?:string)=>Promise<ProjectRead|undefined>;
+  measure?:(n:Step,approved?:string)=>Promise<{digest:string;version:string;proof?:Proof}>;
+  reviewProject?:(current:boolean,path?:string,watch?:ScanWatch)=>Promise<ProjectRead|undefined>;
   teamTarget?:()=>void;
   scope: string;
   sessionActive?: () => boolean;
@@ -141,7 +150,8 @@ export type StudioHost = {
   intent: () => void;
   navigate: (page: string) => void;
   suite?: {
-    method?:"syntax"|"saved"|"examples"|"document";
+    method?:"syntax"|"saved"|"examples"|"document"|"analysis";
+    examples?:{samples:string;requirement:string};
     title: string;
     id: string;
     detail: string;
@@ -191,6 +201,7 @@ export function parseSteps(input: unknown): Step[] {
   if (!Array.isArray(input) || input.length < 1 || input.length > 24)
     throw Error("Invalid workflow size");
   const ids = new Set<string>();
+  const known=new Map<string,string>();
   return input.map((n) => {
     if (
       !n ||
@@ -235,6 +246,12 @@ export function parseSteps(input: unknown): Step[] {
     )
       throw Error("Invalid local resource path");
     const extra: Partial<Step> = {};
+    if (n.quick!==undefined) {
+      const q=n.quick;
+      if(kind!=="performance"||ref||!q||typeof q.contains!=="string"||q.contains.length>60||
+        ![q.users,q.seconds,q.p95,q.errors].every(Number.isSafeInteger))throw Error("Invalid measurement");
+      extra.quick={users:q.users,seconds:q.seconds,p95:q.p95,errors:q.errors,contains:q.contains};
+    }
     if (kind === "assertion") {
       const min = n.minimum ?? 0;
       if (!Number.isInteger(min) || min < 0 || min > 40) throw Error("Invalid check count");
@@ -268,7 +285,12 @@ export function parseSteps(input: unknown): Step[] {
     }
     const display = typeof n.alias === "string" && kind !== "report" && n.alias.trim()
       ? { alias: n.alias.trim().slice(0, 40) } : {};
-    return { id, kind, x, y, after, url, mobile, dark, sample, ref, resources, ...extra, ...display };
+    const result:Step={id,kind,x,y,after,url,mobile,dark,sample,ref,resources,...extra,...display};
+    if(n.inputs!==undefined){
+      result.inputs=n.inputs;
+      validateInputs(result,known);
+    }
+    return result;
   });
 }
 export function resourcePaths(value = "") {

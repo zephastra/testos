@@ -26,6 +26,8 @@
       "@/*": [
         "./src/*"
       ],
+      "fflate": ["./node_modules/fflate/lib/index.d.ts"],
+      "@xyflow/react": ["./node_modules/@xyflow/react/dist/esm/index.d.ts"],
       "@testos/*": [
         "../../packages/*"
       ],
@@ -35,6 +37,7 @@
       "react/*": [
         "./node_modules/@types/react/*"
       ],
+      "react-dom": ["./node_modules/@types/react-dom/index.d.ts"],
       "react-dom/*": [
         "./node_modules/@types/react-dom/*"
       ],

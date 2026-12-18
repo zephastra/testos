@@ -1,0 +1,426 @@
+/* Shared work surfaces. The native adapter only supplies window commands. */
+:root[data-theme="dark"] .os-shell {
+  --bg: #090c12;
+  --chrome: #0e121b;
+  --surface: #111620;
+  --surface-soft: #171e2b;
+  --border: #252d3d;
+  --border-strong: #35425a;
+  --primary: #9da7ff;
+  --accent: #818cf8;
+  --agent: #a78bfa;
+  --signal: #2dd4bf;
+  --success: #2dd4bf;
+  --warning: #fbbf24;
+  --danger: #fb7185;
+  --text: #e8edf7;
+  --muted: #9eacc4;
+}
+:root[data-theme="light"] .os-shell {
+  --accent: #535bd7;
+  --agent: #7044c6;
+  --warning: #995300;
+  --danger: #bf234f;
+}
+:root .os-shell {
+  font-size: 14px;
+  --corner: 10px;
+}
+.os-shell .os-main:not(.os-main-workspace):has(.px-board.pc) {
+  padding: clamp(18px, 2.15vw, 44px);
+  background:
+    radial-gradient(
+      ellipse at 83% -18%,
+      color-mix(in srgb, var(--accent) 8%, transparent),
+      transparent 56%
+    ),
+    var(--bg);
+}
+.os-topbar:has(.os-frame) {
+  user-select: none;
+}
+.os-shell .os-topbar:has(.os-frame) {
+  padding-right: 0;
+  gap: clamp(5px, 0.8vw, 16px);
+  height: 56px;
+}
+.os-topbar:has(.os-frame) .os-command {
+  min-width: 38px;
+  flex: 1 1 380px;
+  max-width: 640px;
+}
+.os-topbar:has(.os-frame) > .os-command span,
+.os-topbar:has(.os-frame) > strong {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.os-topbar .os-frame {
+  display: flex;
+  align-self: stretch;
+  align-items: center;
+  margin-left: auto;
+  flex: none;
+}
+.os-frame .os-drag-region {
+  cursor: default;
+  align-self: stretch;
+  width: clamp(30px, 4vw, 120px);
+}
+.os-frame button {
+  background: none;
+  border: none;
+  color: var(--muted);
+  width: 42px;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.os-frame button:hover {
+  background: var(--surface-soft);
+  color: var(--text);
+}
+.os-frame button[data-action="close"]:hover {
+  background: #c42b3a;
+  color: #fff;
+}
+.os-frame button[data-action="system"] {
+  border-right: 1px solid var(--border);
+  height: 24px;
+}
+.os-frame button[data-action="system"] svg {
+  width: 16px;
+}
+.os-frame button:focus-visible {
+  outline-offset: -3px !important;
+}
+.os-frame [role="status"] {
+  max-width: 90px;
+  font-size: 11px;
+  color: var(--warning);
+}
+@media (max-width: 1280px) {
+  .os-shell .os-topbar:has(.os-frame) .os-account strong,
+  .os-topbar:has(.os-frame) .os-space small,
+  .os-topbar:has(.os-frame) .os-command kbd {
+    display: none;
+  }
+  .os-topbar:has(.os-frame) .os-preferences {
+    gap: 6px;
+  }
+  .os-frame button {
+    width: 36px;
+  }
+}
+@media (max-width: 1080px) {
+  .os-shell .os-topbar:has(.os-frame) {
+    gap: 6px;
+    padding-left: 10px;
+  }
+  .os-topbar:has(.os-frame) .os-brand strong,
+  .os-topbar:has(.os-frame) .os-preferences svg,
+  .os-topbar:has(.os-frame) [aria-label="TestOS Agent"] span {
+    display: none;
+  }
+  .os-topbar:has(.os-frame) .os-command {
+    flex: 0 1 42px;
+    padding: 8px;
+    justify-content: center;
+  }
+  .os-topbar:has(.os-frame) .os-command span {
+    position: absolute;
+    clip-path: inset(50%);
+    width: 1px;
+  }
+  .os-topbar:has(.os-frame) .px-switch span {
+    max-width: 84px;
+  }
+  .os-frame .os-drag-region {
+    width: 24px;
+  }
+}
+.os-shell .desktop-page:has(.px-board.pc),
+.os-shell .pc.px-board {
+  max-width: none;
+  width: 100%;
+  min-width: 0;
+}
+.os-shell .pc.px-board {
+  font-size: 14px;
+  gap: 20px;
+  --pc-teal: var(--success);
+}
+.os-shell .pc .pc-head {
+  padding-bottom: 18px;
+  border-bottom: 1px solid var(--border);
+  position: relative;
+}
+.os-shell .pc .pc-head:after {
+  content: "";
+  position: absolute;
+  width: 44px;
+  height: 2px;
+  background: var(--accent);
+  left: 0;
+  bottom: -1px;
+}
+.pc .pc-head small {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+}
+.pc .pc-head small:before {
+  content: "";
+  width: 13px;
+  height: 8px;
+  background: repeating-linear-gradient(
+    100deg,
+    var(--accent) 0 2px,
+    transparent 2px 5px
+  );
+}
+.os-shell .pc .pc-head h1 {
+  font-size: clamp(26px, 2vw, 30px);
+  letter-spacing: -0.02em;
+}
+.os-shell .pc h2 {
+  font-size: 18px;
+  letter-spacing: -0.015em;
+}
+.os-shell .pc h3 {
+  font-size: 15px;
+}
+.os-shell .pc small,
+.os-shell .pc time,
+.os-shell .pc-ver {
+  font-size: 12px;
+  line-height: 1.6;
+}
+.os-shell .pc .pc-label {
+  font-size: 12px;
+  letter-spacing: 0.035em;
+}
+.os-shell .pc :is(.pc-tools label, .pc-tools select, .button) {
+  min-height: 36px;
+  font-size: 13px;
+}
+.os-shell .pc .button-primary {
+  min-height: 38px;
+  padding-inline: 16px;
+}
+.os-shell .pc .pc-tools label {
+  max-width: 460px;
+}
+.os-shell .pc .pc-tools label input {
+  font-size: 14px;
+}
+.os-shell .pc .pc-tools {
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.os-shell .pc .pc-grid:not(.list) {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 356px), 1fr));
+  gap: 20px;
+}
+.os-shell .pc .pc-project {
+  padding: 22px;
+  gap: 24px;
+  border-radius: var(--corner);
+  position: relative;
+}
+.pc .pc-project .pc-ident strong {
+  font-size: 17px;
+}
+.os-shell .pc .pc-project:hover {
+  border-color: color-mix(in srgb, var(--hue) 55%, var(--border));
+  box-shadow: 0 8px 26px #0001;
+}
+.os-shell .pc .pc-project footer b {
+  font-size: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.os-shell .pc .pc-group,
+.os-shell .pc .pc-single {
+  border-radius: var(--corner);
+}
+.pc .pc-collapse {
+  min-height: 50px;
+  font-size: 15px;
+  background: color-mix(in srgb, var(--surface-soft) 64%, transparent);
+}
+.pc .pc-line:not(.pc-label) {
+  min-height: 66px;
+  padding-block: 16px;
+}
+.pc :is(.pc-ident, .pc-problem) strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.pc .pc-task .pc-mini {
+  padding-left: 6px;
+}
+.pc .pc-task .pc-mini svg {
+  height: 34px;
+}
+.pc .pc-counters {
+  gap: 16px;
+}
+.pc .pc-counters > span {
+  background: linear-gradient(130deg, var(--surface-soft), var(--surface) 85%);
+  border-radius: var(--corner);
+}
+.pc .pc-counters b {
+  font-size: 28px;
+}
+.pc .pc-counters > span:first-child svg {
+  color: var(--signal);
+}
+.pc .pc-counters > span:last-child svg {
+  color: var(--warning);
+}
+.pc .pc-progress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  accent-color: var(--signal);
+  border: 0;
+  appearance: none;
+}
+.pc .pc-progress::-webkit-progress-bar {
+  background: var(--border);
+  border-radius: 4px;
+}
+.pc .pc-progress::-webkit-progress-value {
+  background: linear-gradient(90deg, var(--accent), var(--signal));
+  border-radius: 4px;
+}
+.pc .pc-run.live .pc-ident > svg {
+  color: var(--signal);
+}
+.pc .pc-problem:has(> svg[data-tone="blocked"]) {
+  box-shadow: inset 2px 0 color-mix(in srgb, var(--danger) 72%, transparent);
+}
+.pc .pc-problem .pc-rank {
+  font: 600 12px var(--mono);
+}
+.pc .pc-summary .pc-smallgraph > div {
+  height: 6px;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.pc .pc-summary .pc-ident > svg,
+.pc .pc-report .pc-ident > svg {
+  color: var(--primary);
+}
+.pc .pc-summary .pc-badge,
+.pc .pc-run .pc-badge {
+  font-size: 12px;
+  letter-spacing: 0.01em;
+}
+.pc.px-board .pc-drawer {
+  position: relative;
+}
+.os-split-handle {
+  cursor: col-resize;
+  touch-action: none;
+  position: relative;
+  width: 10px;
+  z-index: 2;
+  align-self: stretch;
+  margin-inline: -5px;
+  user-select: none;
+}
+.os-split-handle:after {
+  content: "";
+  position: absolute;
+  inset: 0 4px;
+  transition: background 0.12s;
+}
+.os-split-handle:is(:hover, :focus-visible, :active):after {
+  background: var(--accent);
+}
+.pc-drawer > .os-split-handle,
+.lib-side > .os-split-handle {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 100%;
+}
+@container portfolio (max-width:740px) {
+  .os-shell .pc.px-board {
+    gap: 14px;
+  }
+  .pc .pc-counters {
+    gap: 8px;
+  }
+  .pc .pc-counters > span {
+    padding: 12px;
+  }
+  .pc .pc-counters b {
+    font-size: 22px;
+  }
+  .pc .pc-line:not(.pc-label) {
+    padding-block: 12px;
+  }
+}
+@media (min-width: 1151px) {
+  .os-shell:not(:has(.os-main-workspace)) .os-rail > :is(a, button) {
+    font-size: 14px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pc .pc-badge[data-tone="running"]:before,
+  .pc-run.live .pc-ident > svg,
+  .agent-panel[aria-busy="true"] header svg:first-child {
+    animation: os-breathe 1.65s ease-in-out infinite;
+  }
+  .pc .pc-counters b,
+  .lib-branches,
+  .lib-detail,
+  .pc-group > .pc-line {
+    animation: os-enter 0.18s ease-out;
+  }
+  .os-shell .loading {
+    position: relative;
+    overflow: hidden;
+    border-radius: 8px;
+    background: linear-gradient(
+      105deg,
+      var(--surface-soft) 35%,
+      var(--border) 50%,
+      var(--surface-soft) 65%
+    );
+    background-size: 250% 100%;
+    animation: os-shimmer 1.6s linear infinite;
+  }
+}
+@keyframes os-breathe {
+  50% {
+    opacity: 0.54;
+    filter: drop-shadow(0 0 4px currentColor);
+  }
+}
+@keyframes os-enter {
+  from {
+    opacity: 0.35;
+    transform: translateY(-3px);
+  }
+}
+@keyframes os-shimmer {
+  to {
+    background-position: -250% 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .os-shell *,
+  .os-shell *:before,
+  .os-shell *:after {
+    animation: none !important;
+    transition: none !important;
+    scroll-behavior: auto !important;
+  }
+}

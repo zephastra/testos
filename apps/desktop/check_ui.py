@@ -3,11 +3,24 @@ import os
 import subprocess
 import sys
 import tempfile
+from io import BytesIO
 from pathlib import Path
 from typing import Any
+from zipfile import ZIP_DEFLATED, ZipFile
 
 from playwright.sync_api import sync_playwright
 
+
+def office_part(path: str, xml: str) -> bytes:
+    buf = BytesIO()
+    with ZipFile(buf, "w", compression=ZIP_DEFLATED) as doc:
+        doc.writestr(path, xml)
+    return buf.getvalue()
+
+
+import_case = "--import-only" in sys.argv
+if import_case:
+    sys.argv.append("--typed-only")
 folder = Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
     operations: list[str] = []
@@ -15,6 +28,15 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
 
     def send(req: dict[str, Any]) -> Any:
         operations.append(req["op"])
+        if "--typed-only" in sys.argv and req.get("action") in ("flow_provider", "flow_plan"):
+            assert "FastAPI" in req["prompt"] and "HTTP 1" in req["prompt"]
+            assert not any(
+                v in req["prompt"] for v in ("Service", "main.py", "/orders", str(trial))
+            )
+            if req["action"] == "flow_provider":
+                return {"name": "fixture", "digest": "test-only"}
+            assert req.get("approved") == "test-only"
+            return dict(steps=["suite"], reason="Project plan fixture", gaps=[])
         if replay and req.get("action") in ("flow_provider", "flow_plan"):
             if req["action"] == "flow_provider":
                 return {"name": "Offline parameter replay", "digest": "local-only"}
@@ -26,7 +48,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         if "--site-only" in sys.argv:
             assert req["op"] not in ("pick", "inspect", "advice"), req["op"]
         if req["op"] == "pick":
-            if "--no-suite-only" in sys.argv:
+            if {"--ports-only", "--typed-only", "--no-suite-only", "--ux-only"} & set(sys.argv):
                 return str(trial)
             return str(folder / "project-example")
         req["smoke"] = False
@@ -56,12 +78,325 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
     page.on("pageerror", lambda e: print(str(e)[:150]))
     page.expose_function("send", send)
     page.add_init_script("window.__TAURI__={core:{invoke:(_,args)=>window.send(args.request)}}")
+    if "--portfolio-only" in sys.argv:
+        page.add_init_script("""window.__TAURI_INTERNALS__={}
+        window.frameActions=[]
+        const native={integrated:false,maximized:false}
+        window.__TAURI__={core:{invoke:async(cmd,args)=>{
+            if(cmd!=="window_chrome")return window.send(args.request)
+            const action=args.action
+            frameActions.push(action)
+            if(action==="system"||action==="integrate")native.integrated=action==="integrate"
+            if(action==="maximize")native.maximized=!native.maximized
+            return {...native}
+        }}}""")
     page.goto((Path("apps/desktop/dist/index.html").resolve()).as_uri())
 
     def click(name: str) -> None:
         page.get_by_text(name, exact=True).first.click()
 
     page.locator(".os-app-tiles a").first.wait_for(timeout=30000)
+    if "--typed-only" in sys.argv or "--ports-only" in sys.argv:
+        page.set_default_timeout(14000)
+        trial = Path(temp) / "Service"
+        trial.mkdir()
+        (trial / "main.py").write_text(
+            'from fastapi import FastAPI\napp=FastAPI()\n@app.get("/orders")\n'
+            "async def read(): pass\ndef eligible(total):\n    return total >= 100\n"
+        )
+        (trial / "test_main.http").write_text("GET http://127.0.0.1/never-requested")
+        page.locator(".os-rail").get_by_text("新建测试", exact=True).click()
+        page.get_by_role("button", name="空白工作流").click()
+
+        def add_input(name):
+            page.locator(".wf-document:visible").get_by_text("节点库", exact=True).click()
+            page.locator(".in-option:visible").filter(has_text=name).click()
+
+        add_input("工程项目")
+        click("选择项目并审查")
+        click("生成源码分析工作流")
+        page.locator(".wf-discovery summary").click()
+        assert "FastAPI" in page.locator(".wf-discovery").inner_text()
+        assert "/orders" in page.locator(".wf-discovery").inner_text()
+        assert "test_main.http" in page.locator(".wf-discovery").inner_text()
+        assert not page.get_by_text("没有测试文件，可先检查源码语法").count()
+        assert page.locator(".wf-node.in-source").count() == 1
+        assert len({row.bounding_box()["height"] for row in page.locator(".wf-node").all()}) == 1
+        if "--ports-only" in sys.argv:
+            page.locator(".wf-project-badge").click()
+            assert page.locator(".wf-project-fields input").input_value()=="Service"
+            assert not page.evaluate("localStorage.getItem('testos.project-index.1.desktop')")
+            click("保存新版本")
+            page.locator(".wf-node[data-kind=suite] .wf-body").first.click()
+            page.get_by_text("所属项目 · Service", exact=True).first.wait_for()
+            add_input("测试数据")
+            field = page.locator(".loose-form textarea")
+            assert not field.input_value()
+            out = page.locator(".in-source[data-type=samples] .out")
+            socket = page.locator("[data-socket=samples]")
+
+            def wire():
+                return page.locator('.react-flow__edge[aria-label="测试数据"]')
+
+            out.drag_to(page.locator("[data-socket=requirement]"))
+            assert wire().count() == 0
+            out.drag_to(socket)
+            wire().wait_for()
+            assert field.input_value() == ""
+            click("预览并执行")
+            assert not page.locator(".wf-review input").count()
+            pending = page.locator('.wf-review [data-code="INPUT"]')
+            assert "测试数据" in pending.inner_text() and "代码测试" in pending.inner_text()
+            pending.click()
+            assert page.locator(".loose-form").is_visible()
+            click("填入示例")
+            click("应用输入")
+            page.locator(".in-source[data-type=samples][data-loose=false]").wait_for()
+
+            def edge_click(button):
+                pt = (
+                    wire()
+                    .locator(".react-flow__edge-path")
+                    .evaluate("""el=>{
+                    const mid=el.getPointAtLength(el.getTotalLength()/2);
+                    const p=mid.matrixTransform(el.getScreenCTM());
+                    return [p.x,p.y]
+                }""")
+                )
+                page.mouse.click(*pt, button=button)
+
+            edge_click("right")
+            click("删除连线")
+            assert not wire().count()
+            page.locator(".in-source[data-type=samples] .wf-head").click()
+            assert "100" in field.input_value()
+            click("撤销")
+            wire().wait_for()
+            edge_click("left")
+            page.keyboard.press("Delete")
+            assert not wire().count()
+            out.drag_to(socket)
+            wire().wait_for()
+            assert page.locator(".in-source[data-type=samples]").count() == 1
+            page.screenshot(path="work/rf-port.png", animations="disabled")
+            click("节点库")
+            page.locator(".flow-library").get_by_text("代码测试", exact=True).click()
+            endpoint = wire().locator(".react-flow__edgeupdater-target")
+            endpoint.drag_to(page.locator("[data-socket=samples]").last)
+            sockets = page.locator("[data-socket=samples]")
+
+            def connections():
+                return sockets.evaluate_all("els=>els.map(n=>n.parentElement.dataset.bound)")
+
+            assert connections() == ["false", "true"]
+            page.keyboard.press("Control+z")
+            assert connections() == ["true", "false"]
+            page.keyboard.press("Control+y")
+            assert connections() == ["false", "true"]
+            print("Empty input, preflight, apply, unlink, retain data, reconnect, undo/redo OK")
+            sys.exit(0)
+        click("用项目摘要起草计划")
+        assert "/orders" not in page.locator(".flow-ai textarea").first.input_value()
+        page.locator(".flow-ai").get_by_text("AI 生成工作流", exact=True).click()
+        page.get_by_text("Project plan fixture", exact=True).wait_for()
+        click("采用草案")
+        assert page.locator(".in-source[data-type=project]").count() == 1
+        assert not page.locator(".wf-review").count()
+        page.screenshot(path="work/typed-discovery.png")
+        click("预览并执行")
+        page.locator(".wf-review input").check()
+        click("运行工作流")
+        page.locator(".wf-result").filter(has_text="CHECKED").first.wait_for()
+        page.locator(".flow-log header button").click()
+        page.get_by_role("button", name="新建工作流标签").click()
+        page.locator(".wf-document:visible").get_by_role("button", name="空白工作流").click()
+        assert page.locator(".wf-node:visible").count() == 1
+        page.locator(".wf-document:visible input[aria-label=工作流名称]").first.fill("Independent")
+        page.locator(".wf-tabstrip div button").first.click()
+        assert (
+            "Service"
+            in page.locator(".wf-document:visible input[aria-label=工作流名称]").first.input_value()
+        )
+        add_input("测试需求")
+        if import_case:
+            document = office_part(
+                "word/document.xml",
+                '<w:document xmlns:w="urn:test"><w:body><w:p><w:r><w:t>PrivateNote</w:t>'
+                '</w:r></w:p><w:p><w:r><w:t>Orders must exceed 100</w:t></w:r></w:p>'
+                '</w:body></w:document>',
+            )
+            if "--office-fixture" in sys.argv:
+                document = Path("work/in39-fixture/rule.docx").read_bytes()
+            page.get_by_label("导入需求文档").set_input_files(
+                dict(name="rule.docx", mimeType="application/zip", buffer=document)
+            )
+            page.get_by_text("Orders must exceed 100", exact=True).wait_for()
+            assert not page.locator(".loose-form textarea").input_value()
+            click("Orders must exceed 100")
+            assert page.locator(".loose-form textarea").input_value()=="Orders must exceed 100"
+        else:
+            page.locator(".loose-form textarea").fill("Only above 100 qualifies")
+        first = page.locator(".in-source[data-type=requirement] .out")
+        first.drag_to(page.locator(".wf-node[data-kind=suite] [data-socket=requirement]"))
+        page.locator(".in-source[data-type=requirement][data-loose=false]").wait_for()
+        click("撤销")
+        page.locator(".in-source[data-type=requirement][data-loose=true]").wait_for()
+        click("重做")
+        add_input("测试数据")
+        file = page.locator(".loose-form input[type=file]")
+        if import_case:
+            sheet = "xl/worksheets/sheet1.xml"
+            xml = (
+                '<worksheet><sheetData><row><c r="A1" t="inlineStr"><is><t>amount</t></is></c>'
+                '<c r="B1" t="inlineStr"><is><t>result</t></is></c>'
+                '<c r="C1" t="inlineStr"><is><t>extra</t></is></c></row>'
+                + "".join(
+                    f'<row><c r="A{i}"><v>{amount}</v></c>'
+                    f'<c r="B{i}" t="b"><v>{int(amount>100)}</v></c>'
+                    f'<c r="C{i}" t="inlineStr"><is><t>UnusedCell</t></is></c></row>'
+                    for i, amount in enumerate((99, 100, 101), 2)
+                ) + "</sheetData></worksheet>"
+            )
+            if "--office-fixture" in sys.argv:
+                for name in ("openpyxl", "xlsxwriter"):
+                    file.set_input_files(Path(f"work/in39-fixture/{name}.xlsx"))
+                    page.locator("[data-column=field]").select_option("0")
+                    page.locator("[data-column=expected]").select_option("1")
+                    assert "100 → false" in page.locator(".mapping-grid pre").inner_text()
+                    page.locator(".mapping-grid").get_by_text("取消", exact=True).click()
+                print("Word document and Excel inline / shared strings OK")
+            for body in (xml.replace("<v>99", "<f>1</f><v>99"), xml):
+                file.set_input_files(dict(
+                    name="data.xlsx", mimeType="application/zip", buffer=office_part(sheet, body)
+                ))
+                if "<f>" in body:
+                    page.locator(".source-import [role=alert]").wait_for()
+                    assert not page.locator(".loose-form textarea").input_value()
+            page.locator("[data-column=field]").select_option("0")
+            assert page.get_by_role("button", name="应用映射").is_disabled()
+            page.locator("[data-column=expected]").select_option("1")
+            assert "100 → false" in page.locator(".mapping-grid pre").inner_text()
+            page.locator(".mapping-grid").scroll_into_view_if_needed()
+            assert page.locator(".mapping-grid").evaluate("el=>el.scrollWidth<=el.clientWidth")
+            page.screenshot(path="work/import39-preview.png")
+        else:
+            file.set_input_files(dict(
+                name="data.csv", mimeType="text/csv",
+                buffer=b"input,expected\n99,false\n100,false\n101,true",
+            ))
+        click("应用映射")
+        page.locator(".loose-form textarea").first.wait_for()
+        page.wait_for_function(
+            "document.querySelector('.loose-form textarea').value.includes('100')"
+        )
+        click("绑定到节点")
+        click("预览并执行")
+        page.locator('[data-code="SAMPLES"]').click()
+        click("核对并采用样本")
+        page.locator(".project-selection").filter(has_text="补充样本").wait_for()
+        if import_case:
+            state = page.evaluate("JSON.stringify(localStorage)")
+            assert "PrivateNote" not in state and "UnusedCell" not in state
+        page.locator(".os-theme select").select_option("dark", force=True)
+        page.locator('html[data-theme="dark"]').wait_for()
+        page.evaluate(
+            "Promise.all(document.getAnimations().filter(a => "
+            "a.effect.getTiming().iterations === 1).map(a=>a.finished.catch(()=>{})))"
+        )
+        page.mouse.move(50, 50)
+        page.screenshot(path="work/typed-inputs.png")
+        page.locator(".wf-document:visible").get_by_text("预览并执行", exact=True).click()
+        page.locator(".wf-review input").check()
+        click("运行工作流")
+        page.locator(".wf-result").filter(has_text="预期 false").first.wait_for()
+        assert "BLOCK" in page.locator(".wf-result").first.inner_text()
+        page.locator(".wf-tabstrip div").last.locator("button").first.click()
+        assert (
+            page.locator(".wf-document:visible input[aria-label=工作流名称]").first.input_value()
+            == "Independent"
+        )
+        assert not page.locator(".wf-result:visible").count()
+        page.get_by_role("button", name="关闭标签 2").click()
+        assert page.locator(".wf-result:visible").count()
+        page.locator(".flow-log header button").click()
+        page.locator(".in-source[data-type=samples] .wf-head").click()
+        page.locator(".input-editor textarea").fill('[{"input":100,"expected":true}]')
+        click("更新共享输入")
+        click("预览并执行")
+        page.locator('[data-code="SAMPLES"]').wait_for()
+        assert not page.locator(".wf-review input").count()
+        assert "suite" not in operations
+        print(
+            "Static FastAPI analysis, HTTP inventory, AI draft fixture, draft ports, "
+            + ("DOCX and XLSX" if import_case else "CSV")
+            + " boundary counterexample, JSON reapproval, undo and separate tabs OK"
+        )
+        sys.exit(0)
+    if "--ux-only" in sys.argv:
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Thread
+
+        page.set_default_timeout(15000)
+        page.locator(".os-rail").get_by_text("新建测试",exact=True).click()
+        page.get_by_role("button",name="空白工作流").click()
+        click("节点库")
+        page.locator(".in-option").filter(has_text="测试需求").click()
+        page.locator(".loose-form textarea").fill("订单金额正确")
+        page.locator(".in-source[data-loose=true]").wait_for()
+        page.screenshot(path="work/ux-input.png")
+        page.locator(".loose-form").locator("../..").get_by_text("完成",exact=True).click()
+        click("返回测试方式")
+        page.locator(".wf-resume summary").click()
+        page.locator(".wf-resume button").first.click()
+        page.locator(".in-source[data-loose=true]").wait_for()
+        click("节点库")
+        page.locator(".wf-row").filter(has_text="代码测试").first.click()
+        page.locator(".in-source").click()
+        assert page.locator(".loose-form textarea").input_value()=="订单金额正确"
+        click("绑定到节点")
+        page.locator('.react-flow__edge.input-edge').wait_for()
+        trial = Path(temp)/"SourceOnly"
+        trial.mkdir()
+        (trial/"logic.py").write_text("def eligible(total):\n    return total > 100\n")
+        (trial/"more.py").write_text("def store(a=[]):\n    return a\n")
+        click("选择项目并审查")
+        page.locator(".source-recommend").wait_for()
+        field=page.get_by_label("工作流名称",exact=True).first
+        assert "SourceOnly" in field.input_value(),field.input_value()
+        page.get_by_text("可变默认参数",exact=False).first.wait_for()
+        page.screenshot(path="work/ux-source.png")
+        click("仅检查语法")
+        click("预览检查范围")
+        page.locator(".wf-review input").check()
+        click("运行工作流")
+        page.locator(".wf-result").first.wait_for()
+        click("返回测试方式")
+        page.locator(".wf-tile").filter(has_text="性能测试").click()
+        assert "性能测试" in field.input_value()
+        field.fill("Local smoke")
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(b"ready")
+
+        with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
+            Thread(target=server.serve_forever,daemon=True).start()
+            url=f"http://127.0.0.1:{server.server_port}/orders"
+            page.locator(".wf-quick input").nth(0).fill(url)
+            page.locator(".wf-quick input").nth(1).fill("ready")
+            assert field.input_value()=="Local smoke"
+            page.screenshot(path="work/ux-quick.png")
+            click("预览并执行")
+            page.locator(".wf-review input").check()
+            assert "Local smoke" in page.locator(".wf-review").inner_text()
+            click("运行工作流")
+            page.locator(".wf-result").filter(has_text="PASS").first.wait_for()
+            assert operations.count("quick_run")==1
+            server.shutdown()
+        print("Blank canvas, loose input, session recovery, binding, Python only, naming, k6 OK")
+        sys.exit(0)
+
     if "--portfolio-only" in sys.argv:
         page.evaluate("""() => {
           const uid=()=>crypto.randomUUID(), dt=(n=0)=>new Date(Date.now()-n*3600000).toISOString()
@@ -80,6 +415,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 nodes.push({id:uid(),after:nodes.length?[nodes.at(-1).id]:[],kind,x:nodes.length*320,y:0,
                   url:kind==="ui"?owner.targets[0].value:"",ref:"",mobile:false,dark:false,sample:false})
               }
+              if(!j)nodes[0].inputs=[{kind:"samples",id:uid(),version:1,
+                code:JSON.stringify([{input:100,expected:false},{input:101,expected:true}])}]
               for(let k=0;k<2;k++)vs.push({owner,name,id:uid(),taskId,nodes,date:dt(i+j+k+24)})
               for(let k=0;k<4;k++){
                 const h=i*8+j*2+k*6+.5,time=dt(h),items={},labels={}
@@ -103,6 +440,24 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         }""")
         rail=page.locator(".os-rail")
         board=page.locator(".pc.px-board")
+        frame=page.locator(".os-frame")
+        frame.locator("[data-action=system]").click()
+        frame.locator("[data-action=integrate]").click()
+        page.locator(".os-theme select").select_option("system",force=True)
+        page.wait_for_function("frameActions.includes('follow')")
+        region=frame.locator(".os-drag-region")
+        region.hover()
+        page.mouse.down()
+        page.mouse.move(500,25,steps=3)
+        page.mouse.up()
+        assert page.evaluate("frameActions.filter(a=>a==='drag').length===1")
+        frame.locator(".os-drag-region").dblclick()
+        frame.get_by_role("button",name="还原窗口").click()
+        frame.get_by_role("button",name="最小化").click()
+        frame.get_by_role("button",name="关闭窗口").click()
+        actions=set(page.evaluate("frameActions"))
+        assert {"maximize","minimize","close","integrate","system"}<=actions
+        page.emulate_media(reduced_motion="reduce")
         def navigate(name: str) -> None:
             rail.get_by_text(name,exact=True).click()
             board.locator(".pc-head h1").filter(has_text=name).wait_for()
@@ -113,8 +468,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             strict=True,
         ):
             navigate(name)
-            for width in (960,1366):
-                page.set_viewport_size(dict(width=width,height=816 if width>1000 else 570))
+            for width in (930,960,1366,1920):
+                page.set_viewport_size(dict(width=width,height={930:650,960:570,1366:816,1920:1080}[width]))
                 for theme in ("light","dark"):
                     page.locator(".os-theme select").select_option(theme,force=True)
                     page.locator(f'html[data-theme="{theme}"]').wait_for()
@@ -124,8 +479,73 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                     assert page.locator(".os-main").evaluate(
                         "e=>e.scrollWidth<=e.clientWidth+1"
                     ), name
-                    if width>1000 and theme=="dark":
+                    assert page.locator(".os-topbar").evaluate(
+                        "e=>e.scrollWidth<=e.clientWidth+1"
+                    ), (width, theme, "native title bar")
+                    assert page.evaluate("frameActions.includes('"+theme+"')")
+                    if width==1366 and theme=="dark":
                         page.screenshot(path=f"work/center-{center}.png",animations="disabled")
+            if center=="assets":
+                tree = board.get_by_role("navigation", name="资源目录")
+                branches = tree.locator(".pc-branch")
+                assert branches.count()==5
+                branches.first.click()
+                assert branches.first.get_attribute("aria-expanded")=="false"
+                assert "订单管理系统" in board.locator(".lib-heading").inner_text()
+                tree.get_by_label("全部展开").click()
+                assert tree.locator(".pc-branch[aria-expanded=true]").count()==5
+                tree.get_by_label("全部折叠").click()
+                assert not tree.locator(".lib-branches").count()
+                branches.first.click()
+                branches.nth(1).click()
+                tree.get_by_text("工作流版本",exact=True).first.click()
+                board.locator(".lib-entry button").first.click()
+                detail=board.locator(".lib-detail")
+                detail.wait_for()
+                assert detail.locator(".pc-mini").count()==1
+                handle=board.get_by_role("separator",name="调整目录宽度")
+                handle.press("ArrowRight")
+                assert handle.get_attribute("aria-valuenow")=="276"
+                splitter=board.get_by_role("separator",name="调整详情宽度")
+                box=splitter.bounding_box()
+                assert box
+                page.mouse.move(box["x"]+5,box["y"]+60)
+                page.mouse.down()
+                page.mouse.move(box["x"]-25,box["y"]+60,steps=4)
+                page.mouse.up()
+                assert splitter.get_attribute("aria-valuenow")=="350"
+                page.screenshot(path="work/ui40-versions.png",animations="disabled")
+                detail.get_by_label("关闭详情").click()
+                tree.get_by_text("输入快照",exact=True).first.click()
+                board.locator(".lib-entry button").first.click()
+                assert "false" in detail.locator(".lib-table").inner_text()
+                assert detail.locator(".px-ref").count()==6
+                for width in (930, 1280, 1550):
+                    page.set_viewport_size(dict(width=width,height=830))
+                    assert board.evaluate("e=>e.clientWidth>=e.scrollWidth-1")
+                    assert detail.evaluate("e=>e.clientWidth>=e.scrollWidth-1")
+                page.screenshot(path="work/ui40-snapshots.png",animations="disabled")
+                detail.locator(".px-ref").filter(has_text="受阻").first.click()
+                board.locator(".pc-head h1").filter(has_text="测试报告").wait_for()
+                board.get_by_text("返回列表",exact=True).first.wait_for()
+                navigate("测试资产")
+                tree.get_by_text("输入快照",exact=True).first.click()
+                board.locator(".lib-entry button").first.click()
+                detail.locator(".px-ref").filter(has_text="已保存").first.click()
+                board.locator(".pc-head h1").filter(has_text="测试任务").wait_for()
+                board.get_by_text("返回列表",exact=True).first.wait_for()
+                navigate("项目")
+                navigate("测试资产")
+                assert tree.locator(".pc-branch[aria-expanded=true]").count()==2
+                assert handle.get_attribute("aria-valuenow")=="276"
+                tree.get_by_text("项目笔记",exact=True).first.click()
+                board.locator("textarea[name=notes]").fill("# Hello\n- Local note")
+                board.locator("form .pc-seg").get_by_text("预览",exact=True).click()
+                assert board.locator(".lib-markdown h3").inner_text()=="Hello"
+                tree.locator(".lib-project-name").nth(1).click()
+                assert "支付服务" in board.locator(".lib-heading").inner_text()
+                assert "Local note" not in board.inner_text()
+                print("Title controls, assets, references, resize and note preview OK")
             if center=="spaces":
                 assert board.locator(".pc-project").count()==5
                 board.locator(".pc-seg button").last.click()
@@ -174,6 +594,9 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 board.locator(".pc-report .pc-ident").first.click()
                 board.locator(".px-proof").first.wait_for()
                 assert board.get_by_text("返回列表",exact=True).count()==1
+                assert board.locator(".ds").evaluate(
+                    "el=>el.clientWidth>600 && el.scrollWidth<=el.clientWidth+1"
+                )
                 page.screenshot(path="work/center-report.png",animations="disabled")
                 page.emulate_media(media="print")
                 assert board.locator(".pc-detail").is_visible()
@@ -220,6 +643,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         click("保存新版本")
         click("审查并运行固定测试")
         assert "ERP" in page.locator(".wf-review").inner_text()
+        original_cases = page.locator(".wf-review .wf-cases").inner_text()
         page.locator(".wf-review input").check()
         # Hold the actual suite invocation until after a project change.
         page.evaluate("""() => {
@@ -306,7 +730,85 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         page.keyboard.press("Escape")
         nav("测试报告")
         board.get_by_text("Payment review",exact=True).wait_for()
-        print("Project identity, traceability, reload, rename and archive OK")
+        if os.getenv("TESTOS_PREVIOUS_UI"):
+            from check_previous import verify_previous
+
+            verify_previous(page, desktop=True)
+            page.reload()
+            nav("测试报告")
+            board.get_by_text("Payment review",exact=True).click()
+            board.locator(".px-proof").filter(has_text="BLOCK").first.wait_for()
+            assert logs()[0]["owner"]["id"] == first_id
+            assert operations.count("suite") == 1
+        nav("测试资产")
+        directory = board.get_by_role("navigation", name="资源目录")
+        directory.get_by_text("工作流版本",exact=True).click()
+        board.locator(".pc-resources").get_by_text("Payment review",exact=True).first.wait_for()
+        directory.get_by_text("测试对象",exact=True).click()
+        asset = board.locator(".pc-resources .pc-note").filter(has_text="Checkout")
+        asset.wait_for()
+        assert str(folder / "project-example") in asset.inner_text()
+        nav("新建测试")
+        saved = page.locator(".wf-row").filter(has_text="Payment review").first
+        assert first_id[:8] in saved.inner_text()
+        saved.scroll_into_view_if_needed()
+        page.screenshot(path="work/w4-reopen-version.png", animations="disabled")
+        saved.click()
+        assert page.evaluate(
+            "sessionStorage.getItem('testos.project-index.1.desktop.selected')"
+        ) == first_id
+        page.locator(".project-methods").wait_for(timeout=25000)
+        click("预览并执行")
+        assert "Checkout" in page.locator(".wf-review").inner_text()
+        assert page.locator(".wf-review .wf-cases").inner_text() == original_cases
+        assert not page.locator(".wf-review input").first.is_checked()
+        assert operations.count("suite") == 1
+        page.locator(".wf-review header button").click()
+        nav("测试任务")
+        board.locator(".pc-task.pc-line .pc-ident").filter(has_text="Payment review").click()
+        page.locator(".project-methods").wait_for(timeout=25000)
+        click("预览并执行")
+        assert page.locator(".wf-review .wf-cases").inner_text() == original_cases
+        assert not page.locator(".wf-review input").first.is_checked()
+        # Execute the explicitly approved same version. Compare stable bindings across
+        # the rename, not the full run hash which includes the project display name.
+        first_run = logs()[0]
+        page.locator(".wf-review input").check()
+        click("运行工作流")
+        page.locator(".wf-result").filter(has_text="BLOCK").first.wait_for(timeout=45000)
+        latest, earlier = logs()
+        assert first_run == earlier and latest["id"] != earlier["id"]
+        for field in ("taskId", "versionId", "suiteId", "summary"):
+            assert latest[field] and latest[field] == earlier[field], field
+        assert latest["owner"]["targets"] == earlier["owner"]["targets"]
+        assert latest["owner"]["id"] == earlier["owner"]["id"] == first_id
+        # Simulate a checkout whose current suite differs from the original.
+        original_log = logs()[0]
+        page.evaluate("""() => {
+            const invoke=window.send
+            window.send=async req=>{
+              const result=await invoke(req)
+              if(req.op==="inspect" && req.review) result.suite.id="b".repeat(64)
+              return result
+            }
+        }""")
+        nav("问题中心")
+        board.locator(".pc-problem").first.click()
+        board.locator(".px-issue button").first.click()
+        click("载入原计划复测")
+        page.locator(".project-methods").wait_for(timeout=25000)
+        click("预览并执行")
+        assert "项目计划已变化" in page.locator(".wf-review").inner_text()
+        page.screenshot(path="work/w4-version-mismatch.png", animations="disabled")
+        assert not page.locator(".wf-review input").count()
+        assert logs() == [original_log, first_run] and operations.count("suite") == 2
+        page.locator(".flow-audit [data-code=PLAN_CHANGED]").click()
+        page.locator(".wf-project-review [role=alert]").wait_for()
+        click("运行已有测试")
+        click("预览并执行")
+        assert not page.locator(".wf-review input").first.is_checked()
+        assert logs() == [original_log, first_run] and operations.count("suite") == 2
+        print("Project identity, matching plan bindings, drift rejection and original failure OK")
         browser.close()
         sys.exit(0)
     if "--no-suite-only" in sys.argv:
@@ -504,11 +1006,21 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         os.environ.pop("K6_BIN", None)
         page.set_default_timeout(30000)
         page.locator(".os-theme select").select_option("dark")
+        # Keep the Node inventory pending until the independent Chromium check finishes.
+        page.evaluate("""() => {
+          const invoke = window.send
+          window.send = req => req.action==="engine_list" && req.engine==="node"
+            ? new Promise(resolve => {window.releaseInventory=()=>resolve(invoke(req))})
+            : invoke(req)
+        }""")
         page.locator(".os-rail").get_by_text("驱动中心",exact=True).click()
+        page.wait_for_function("typeof window.releaseInventory==='function'")
         pw_row = page.locator("[data-engine=playwright]")
         k6_row = page.locator("[data-engine=k6]")
         pw_row.get_by_text("自检", exact=True).click()
         pw_row.get_by_text("就绪", exact=True).wait_for()
+        assert page.get_by_text("安装驱动", exact=True).first.is_disabled()
+        page.evaluate("window.releaseInventory()")
         click("安装驱动")
         k6_row.locator(".dc-manage").click()
         page.locator("#driver-tab-versions").click()
@@ -703,11 +1215,42 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 choices.get_by_text("/orders", exact=True).click()
                 choices.get_by_text("filters", exact=False).click()
                 assert choices.locator("input:checked").count() == 2
+                panel = page.locator(".flow-inspector .input-editor")
+                panel.locator(":scope > summary").click()
+                panel.locator('input[name=value]').fill("REQ-023")
+                panel.locator("textarea").fill("检查订单页面及筛选操作")
+                panel.locator("form button").click()
+                for kind in ("target", "dataset"):
+                    panel.locator(f'[data-type={kind}]').click()
+                    if kind=="dataset":
+                        panel.get_by_label("导入路径文件").set_input_files(dict(
+                            name="pages.json", mimeType="application/json",
+                            buffer=b'[{"endpoint":"/orders","other":"UnusedCell"}]',
+                        ))
+                        panel.locator("[data-column=field]").select_option("0")
+                        click("应用映射")
+                        assert panel.locator('textarea[name=value]').input_value()=="/orders"
+                    panel.locator("form button").click()
+                assert page.locator(".in-source").count()==3
                 click("添加验收断言")
-                minimum = page.locator(".flow-inspector input[type=number]")
-                assert page.locator('.wf-board path[data-port="ui.v1"]').count() == 1
+                minimum = page.locator(".flow-inspector > .node-scroll > label input[type=number]")
+                assert page.locator('.react-flow__edge.evidence-edge').count() == 1
                 minimum.fill("1")
+                click("节点库")
+                page.locator(".in-option").filter(has_text="验收依据").click()
+                page.locator(".in-source[data-loose=true]").wait_for()
+                assert page.locator(".loose-form input").input_value()=="1"
+                page.locator(".loose-form form button").click()
+                assert page.locator(".in-source").count()==4
+                assert page.locator('.react-flow__edge.input-edge').count()==4
+                click("保存新版本")
+                page.screenshot(path="work/w4-inputs.png",animations="disabled")
                 execute_assertion("PASS")
+                frozen = page.evaluate("""() => {
+                    const run=JSON.parse(localStorage.getItem("desktop:local.proofs"))[0];
+                    return [run.versionId,run.plan.flatMap(n=>n.inputs||[]).map(i=>i.kind)]
+                }""")
+                assert frozen[0] and set(frozen[1])=={"requirement","target","dataset","criterion"}
                 assert "/orders" in seen
                 assert "截图索引 · 2" in page.locator(".wf-result").first.inner_text()
                 page.screenshot(path="work/flow-evidence.png")
@@ -715,13 +1258,20 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 inspector.get_by_text("执行记录",exact=True).click()
                 assert "PASS" in inspector.inner_text() and "SHA-256" in inspector.inner_text()
                 inspector.get_by_text("配置",exact=True).click()
-                minimum.fill("2")
+                click("编辑验收依据")
+                panel.locator("input[name=value]").fill("2")
+                panel.locator("form button").click()
                 execute_assertion("FAIL")
             finally:
                 server.shutdown()
         page.locator(".flow-log header button").click()
         page.locator(".wf-node").first.locator(".wf-body").click()
-        page.locator(".flow-inspector input[type=url]").fill("http://127.0.0.1:1/")
+        click("编辑共享目标")
+        panel.locator("input[name=value]").fill("http://127.0.0.1:1/")
+        panel.locator("form button").click()
+        assert page.locator('.in-source[data-type=dataset][data-loose=true]').count()==1
+        dataset = page.locator('.wf-node[data-kind=ui] [data-socket=dataset]')
+        assert dataset.evaluate("n=>n.parentElement.dataset.bound") == "false"
         assert not page.locator(".flow-candidates input:checked").count()
         execute_assertion("INCONCLUSIVE")
         page.locator(".os-rail").get_by_text("测试报告",exact=True).click()
@@ -731,7 +1281,112 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         assert page.locator(".pc-images img").first.evaluate(
             "async e=>{await e.decode();return e.naturalWidth>0}"
         )
+        page.locator(".ds-line").first.click()
+        focus = page.locator(".ev-media .pc-images")
+        focus.get_by_role("button", name="查看截图").click()
+        page.get_by_role("button", name="固定对照画面").click()
+        assert page.locator(".ev-pair figure img").evaluate("img=>img.naturalWidth>0")
+        page.get_by_role("button", name="取消对照").click()
+        assert not page.locator(".ev-pair").count()
         print("Discovery, consent, assertions, missing data and original screenshot OK")
+        sys.exit(0)
+
+    if "--ownership-only" in sys.argv:
+        page.evaluate("""() => {
+          const url="http://127.0.0.1:1/";
+          const projects=["alpha","beta"].map(id=>({
+            id,name:"Same",workspace:"local",targets:[
+              {id:id+"1",kind:"web",value:url,name:"Main",environment:"local"},
+              {id:id+"2",kind:"web",value:url+id,name:"Service",environment:"local"}
+            ]
+          }));
+          localStorage.setItem("testos.project-index.1.desktop",
+            JSON.stringify({version:1,assigned:{},reviewed:{},projects}));
+        }""")
+        page.reload()
+        page.locator(".os-rail").get_by_text("新建测试",exact=True).click()
+        for suffix in ("", "alpha", "alpha"):
+            click("自定义工作流")
+            page.locator(".wf-layout input[type=url]").fill("http://127.0.0.1:1/"+suffix)
+            if not suffix:
+                click("预览并执行")
+                review=page.locator(".wf-review")
+                assert "请选择所属项目" in review.inner_text()
+                assert not review.locator("input[type=checkbox]").count()
+                review.locator("header button").click()
+                click("保存新版本")
+                assert not page.evaluate("localStorage.getItem('desktop:local.flows')")
+                page.locator(".wf-project-fields select").select_option("beta")
+            else:
+                assert "Same" in page.locator(".wf-project-badge").inner_text()
+            click("保存新版本")
+            click("返回测试方式")
+        assert page.evaluate("""() => {
+            const [v,u,w]=JSON.parse(localStorage.getItem("desktop:local.flows"));
+            return w.owner.id==="beta" && w.owner.targets[0].id==="beta1" &&
+              u.owner.id==="alpha" && u.owner.targets[0].id==="alpha2" &&
+              v.owner.id==="alpha" && v.name===u.name+" (2)" && v.taskId!==u.taskId
+        }""")
+        print("Ambiguous target blocked, explicit assignment and exact multi-target match OK")
+        sys.exit(0)
+
+    if "--model-only" in sys.argv:
+        rail = page.locator(".os-rail")
+        rail.get_by_text("新建测试",exact=True).click()
+        click("自定义工作流")
+        page.locator(".wf-project-badge").click()
+        page.locator(".wf-project-fields input").fill("Studio")
+        page.locator(".wf-actions input").fill("Smoke")
+        assert not page.evaluate("localStorage.getItem('testos.project-index.1.desktop')")
+        page.reload()
+        rail.get_by_text("新建测试",exact=True).click()
+        page.locator(".wf-resume summary").click()
+        page.locator(".wf-resume button").filter(has_text="Smoke").click()
+        assert "Studio" in page.locator(".wf-project-badge").inner_text()
+        click("离线故障样例")
+        click("预览并执行")
+        assert "Studio" in page.locator(".wf-review").inner_text()
+        assert not page.evaluate("localStorage.getItem('testos.project-index.1.desktop')")
+        page.locator(".wf-review input[type=checkbox]").check()
+        click("运行工作流")
+        page.locator(".wf-result").first.wait_for()
+        click("保存新版本")
+        click("预览并执行")
+        page.locator(".wf-review input[type=checkbox]").check()
+        click("运行工作流")
+        # Both loopback browser jobs must have a stored terminal result for each step.
+        page.wait_for_function("""() => {
+          const rows=JSON.parse(localStorage.getItem("desktop:local.proofs")||"[]")
+          return rows.length===2 && rows.every(r=>Object.keys(r.labels).length>0 &&
+            Object.keys(r.labels).every(id=>
+              ["done","blocked","skipped","review"].includes(r.items[id]?.state)))
+        }""", timeout=30000)
+        assert page.evaluate("""() => {
+          const [a,b]=JSON.parse(localStorage.getItem("desktop:local.proofs"))
+          const [v]=JSON.parse(localStorage.getItem("desktop:local.flows"))
+          const ps=JSON.parse(localStorage.getItem("testos.project-index.1.desktop")).projects
+          return a.id!==b.id && a.taskId===b.taskId && a.taskId===v.taskId && a.versionId===v.id &&
+            a.taskName==="Smoke" && b.taskName==="Smoke" &&
+            ps.length===1 && ps[0].name==="Studio" &&
+            [a,b,v].every(r=>r.owner.id===ps[0].id)
+        }""")
+        page.locator(".wf-project-badge").click()
+        assert page.locator(".wf-project-fields select").is_disabled()
+        click("返回测试方式")
+        click("自定义工作流")
+        page.locator(".wf-project-badge").click()
+        page.locator(".wf-project-fields select").select_option(index=0)
+        click("保存新版本")
+        assert page.evaluate("""() => {
+          const [a,b]=JSON.parse(localStorage.getItem("desktop:local.flows"))
+          return a.taskId!==b.taskId && !!a.name && a.owner.id===b.owner.id
+        }""")
+        for label in ("项目","测试任务","执行中心","测试资产","问题中心","测试报告"):
+            rail.get_by_text(label,exact=True).click()
+            page.locator(".pc-head h1").filter(has_text=label).wait_for()
+            assert not page.locator(".pc").get_by_text("临时测试",exact=False).count()
+            assert not page.locator(".pc").get_by_text("未归档",exact=False).count()
+        print("Draft, auto project, one task / two runs, second task and six scoped pages OK")
         sys.exit(0)
 
     if "--migration-only" in sys.argv:
@@ -746,6 +1401,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             const scope=Object.keys(localStorage).find(k=>k.endsWith(".flows")).slice(0,-6)
             const version = JSON.parse(localStorage.getItem(scope+".flows"))[0]
             if(!version.taskId || version.goalRef!=="REQ-1024") throw Error("missing linkage")
+            delete version.owner
             delete version.taskId
             delete version.goalRef
             localStorage.setItem(scope+".flows", JSON.stringify([version]))
@@ -757,6 +1413,20 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             return scope+".disabled."
         }""")
         page.reload()
+        page.locator(".os-rail").get_by_text("项目",exact=True).click()
+        page.locator(".pc-unowned > summary").click()
+        original=page.evaluate("localStorage.getItem('desktop:local.proofs')")
+        select=page.locator(".pc-unowned .px-row select")
+        assert select.count()==2
+        for _ in range(2):
+            page.once("dialog",lambda d:d.accept())
+            select.first.select_option(index=1)
+        assert not select.count()
+        assignments=page.evaluate(
+            "JSON.parse(localStorage.getItem('testos.project-index.1.desktop')).assigned"
+        )
+        assert len(assignments)>=2
+        assert original==page.evaluate("localStorage.getItem('desktop:local.proofs')")
         page.locator(".os-rail").get_by_text("新建测试",exact=True).click()
         page.locator("details:has(.wf-result)").first.locator(":scope > summary").click()
         assert "ORIGINAL FAIL" in page.locator(".wf-result").first.inner_text()
@@ -774,7 +1444,26 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         click("预览并执行")
         assert page.get_by_text("运行工作流", exact=True).is_disabled()
         assert not page.locator(".wf-result").count()
-        print("Legacy stop, cancel, isolated migration and fresh approval OK")
+        page.evaluate("""() => {
+            for (const suffix of [".flows",".proofs"]) {
+              const key=Object.keys(localStorage).find(k=>k.endsWith(suffix))
+              const records=JSON.parse(localStorage.getItem(key))
+              localStorage.setItem(key,JSON.stringify([null,{id:"damaged"},...records]))
+            }
+        }""")
+        page.reload()
+        page.locator(".os-rail").get_by_text("新建测试",exact=True).click()
+        page.get_by_text("部分本地记录无法读取，已保留原数据。",exact=True).wait_for()
+        page.locator("details:has(.wf-result)").first.locator(":scope > summary").click()
+        assert "ORIGINAL FAIL" in page.locator(".wf-result").first.inner_text()
+        page.locator(".wf-row").first.click()
+        click("保存新版本")
+        assert page.evaluate("""() => {
+          const key=Object.keys(localStorage).find(k=>k.endsWith(".flows"))
+          const records=JSON.parse(localStorage.getItem(key))
+          return records.length===4 && records[1]===null && records[2].id==="damaged"
+        }""")
+        print("Legacy stop, cancel, isolated migration, damaged neighbors and fresh approval OK")
         sys.exit(0)
 
     if "--review-only" in sys.argv:
@@ -898,6 +1587,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 reply = json.dumps(
                     {"answer": "Fixture response", "sources": ["F1"], "next": "Review"}
                 )
+                if "Plain request" in received[-1]["messages"][-1]["content"]:
+                    reply = json.dumps({"answer": "Text only", "sources": [], "next": "Review"})
                 if received[-1]["messages"][-1]["content"] == "检查网站布局":
                     reply = json.dumps(
                         dict(
@@ -935,6 +1626,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 assistant.locator(".agent-local").click()
                 assistant.locator(".agent-data").get_by_text("pytest", exact=False).first.wait_for()
                 assistant.locator("textarea").fill("Explain this plan")
+                assistant.get_by_label("附上页面摘要").check()
                 click("预览问题")
                 assistant.locator(".agent-preview").wait_for(timeout=15000)
                 assert not received
@@ -954,10 +1646,14 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 )
                 assistant.locator("textarea").fill("检查网站布局")
                 assert len(received) == 1
-                page.once("dialog", lambda dialog: dialog.accept())
+                assistant.locator("textarea").fill("Plain request")
+                assistant.get_by_text("发送",exact=True).click()
+                assistant.get_by_text("Text only",exact=True).wait_for(timeout=15000)
+                assert len(received)==2 and not assistant.locator(".agent-preview").count()
+                assistant.locator("textarea").fill("检查网站布局")
                 assistant.locator(".agent-model").click()
                 page.get_by_text("Planner fixture", exact=True).wait_for(timeout=18000)
-                assert len(received) == 2 and "project-example" not in str(received)
+                assert len(received) == 3 and "project-example" not in str(received)
                 assert not page.locator(".wf-node").count()
                 click("采用草案")
                 assert page.locator(".wf-node").count() == 2
@@ -1026,18 +1722,20 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         port_box = page.get_by_label("output 1", exact=True).bounding_box()
         dest = page.get_by_label("input 2", exact=True).bounding_box()
         assert port_box and dest
-        sx, sy = port_box["x"] + 9, port_box["y"] + 9
+        sx, sy = port_box["x"] + 7, port_box["y"] + 7
         move_between(sx, sy, dest["x"] + 9, dest["y"] + 9)
-        assert screen.locator(".wf-board > svg > path").count() == 0
+        assert screen.locator(".react-flow__edge").count() == 0
         click("撤销")
         move_between(sx, sy, ox, oy)
         page.locator(".flow-library").get_by_text("UI 自动巡检", exact=True).click()
-        assert nodes.count() == 3 and screen.locator(".wf-board > svg > path").count() == 3
+        page.wait_for_function("document.querySelectorAll('.react-flow__edge').length===3")
+        assert nodes.count() == 3 and screen.locator(".react-flow__edge").count() == 3
         click("撤销")
         page.mouse.dblclick(ox, oy)
         page.get_by_placeholder("搜索节点或驱动").fill("Playwright")
         page.get_by_placeholder("搜索节点或驱动").press("Enter")
-        assert nodes.count() == 3 and screen.locator(".wf-board > svg > path").count() == 2
+        page.wait_for_function("document.querySelectorAll('.react-flow__edge').length===2")
+        assert nodes.count() == 3 and screen.locator(".react-flow__edge").count() == 2
         click("撤销")
         click("步骤")
         assert page.locator(".flow-list .wf-row").count() == 2
@@ -1059,13 +1757,16 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         pos = nodes.first.bounding_box()
         assert pos
         move_between(pos["x"] + 80, pos["y"] + 90, pos["x"] + 15, pos["y"] - 68)
-        assert nodes.first.evaluate("n=>parseFloat(n.style.top)<0")
+        assert nodes.first.evaluate(
+            "n=>new DOMMatrix(getComputedStyle(n.closest('.react-flow__node')).transform).m42<0"
+        )
         click("保存新版本")
         page.locator(".notice button").click()
         click("节点库")
         click("插入已保存工作流")
         page.locator(".flow-library details button").first.click()
-        assert nodes.count() == 3 and screen.locator(".wf-board > svg > path").count() == 2
+        page.wait_for_function("document.querySelectorAll('.react-flow__edge').length===2")
+        assert nodes.count() == 3 and screen.locator(".react-flow__edge").count() == 2
         assert nodes.evaluate_all("els=>new Set(els.map(e=>e.dataset.id)).size") == 3
         click("预览并执行")
         assert not page.locator(".wf-review input").is_checked()
@@ -1328,6 +2029,11 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 field.wait_for()
                 key = field.input_value()
                 assert len(key) == 32
+                assert page.evaluate("""() => {
+                  const [v]=JSON.parse(localStorage.getItem("desktop:local.flows"))
+                  return v.name && v.taskId &&
+                    localStorage.getItem("desktop:local.background-project")===v.owner.id
+                }""")
                 page.reload()
                 page.locator(".os-rail").get_by_text("新建测试", exact=True).click()
                 click("后台巡检与接管")
@@ -1373,6 +2079,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
     page.reload()
     page.locator(".os-app-tiles a").first.wait_for(timeout=30000)
     page.locator(".os-rail").get_by_text("测试报告", exact=True).click()
+    click_history = page.locator(".pc-unowned > summary")
+    click_history.click()
     page.locator(".pc-external .pc-ident").first.click()
     click("运行报告")
     assert summary.inner_text() == report_id
@@ -1451,6 +2159,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
     page.locator(".pc-drawer .suite-plan").wait_for(timeout=20000)
     page.keyboard.press("Escape")
     page.locator(".os-rail").get_by_text("测试资产", exact=True).click()
+    page.get_by_text("从当前目录创建项目",exact=False).first.click()
     page.locator(".pc-library nav").get_by_text("候选需求",exact=True).click()
     page.get_by_text("管理团队需求、用例与数据").wait_for()
     page.locator(".os-rail").get_by_text("驱动中心", exact=True).click()
@@ -1463,6 +2172,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
     click("确认执行")
     page.get_by_text("等待修复并复测", exact=False).wait_for(timeout=30000)
     page.get_by_text("AI 诊断", exact=False).first.wait_for()
+    assert page.locator(".ev").evaluate("""e=>e.getBoundingClientRect().right <=
+        document.querySelector('.ws-assistant').getBoundingClientRect().left+1""")
     page.screenshot(path="work/evidence.png")
     click("测试计划")
     page.get_by_text("test_retry.py", exact=True).wait_for()
@@ -1470,6 +2181,30 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
     report_body = page.locator(".ws-content")
     report_body.locator(".ws-case-report").get_by_text("test_retry.py", exact=True).wait_for()
     report_body.locator(".ws-measures dd").first.wait_for()
+    assert report_body.locator("article.ds > section").count()==8
+    assert report_body.locator(".ds-stats button").all_text_contents()[2].startswith("1")
+    with page.expect_download() as download:
+        report_body.get_by_text("HTML",exact=True).click()
+    html = download.value.path().read_text(encoding="utf-8")
+    assert html.count("<h2>")==8 and "test_retry.py" in html and "<script" not in html
+    print_check = browser.new_page()
+    print_check.set_content(html)
+    pdf = print_check.pdf(format="A4", print_background=True)
+    assert pdf.startswith(b"%PDF")
+    Path("work/w4-standard-sample.pdf").write_bytes(pdf)
+    Path("work/w4-standard-sample.html").write_text(html, encoding="utf-8")
+    print_check.close()
+
+    page.locator(".ds-line").filter(has_text="test_retry.py").click()
+    page.locator(".ev-list .selected").filter(has_text="test_retry.py").wait_for()
+    page.locator(".ev-list button").filter(has_text="test_normal.py").click()
+    assert "test_normal.py" in page.locator(".ev-view").inner_text()
+    page.locator(".ev-bottom button").last.click()
+    assert "test_normal.py" in page.locator(".ev-bottom pre").inner_text()
+    page.locator(".ev-view").get_by_role("button", name="全屏", exact=True).click()
+    page.locator(".ev-dialog[open]").wait_for()
+    page.keyboard.press("Escape")
+    click("运行报告")
     raw = report_body.get_by_text("完整报告", exact=True).locator("..")
     assert not raw.locator("pre").is_visible()
     raw.locator("summary").click()
@@ -1497,6 +2232,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
     click("验证候选")
     page.get_by_text("完整报告").wait_for()
     page.locator(".os-rail").get_by_text("测试报告", exact=True).click()
+    click_history.click()
     page.locator(".pc-external .pc-ident").first.click()
     page.get_by_text("完整报告").wait_for()
     page.locator(".os-language select").select_option("en-US")

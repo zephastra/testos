@@ -89,6 +89,12 @@ def evidence(root: Path, path: Path, report: Record) -> Record:
 
 def dispatch(req: Record) -> Any:
     op = req["op"]
+    if op in ("quick_preview", "quick_run"):
+        from testos_cli.quick_performance import dispatch as measure
+        return measure(history_file().parent, req)
+    if op == "scan_status":
+        from testos_cli.scan_session import poll
+        return poll(history_file().parent, req["token"], req.get("stop") is True)
     if op == "workspace_ask":
         from testos_kernel.assistant import SYSTEM, parse_answer, prepare
 
@@ -233,30 +239,51 @@ def dispatch(req: Record) -> Any:
                     dict(op="compare", rule=root / "rule.json", candidate=root / "candidate.json")
                 )
             }
-        files: dict[str, bytes] = {}
-        data = scan(root, inventory=files)
-        center = inspect(root, inventory=files, data=data, python=req.get("python") or None)
-        plan = project_engine.save_scan(root, data)
-        center["exampleKey"] = plan.parent.name
-        center["targets"] = desk_ai.candidates(data)
-        center["mutation"] = data["mutation"]
-        center["suitePlan"] = (
-            project_suite.checked_suite(root, center["suite"]["id"])
-            if center["suite"]["cases"]
-            else None
-        )
-        center["examplePlan"] = json.loads(plan.read_text(encoding="utf8"))
-        if req.get("review") is True:
-            from testos_cli import project_checks
-            from testos_cli.guided import Reads, review_files
-            center["workflowChecks"] = project_checks.describe(root, data, files)
-            missing = data["missing_signals"][:20]
-            reads = Reads(history_file().parent, {"review_files": lambda: review_files(files),
-                "discover_tests": lambda: {"missing": missing,
-                    "tests":center["suite"]["test_files"]}})
-            center["review"] = {**reads.read("review_files"), **reads.read("discover_tests"),
-                                "audit":reads.id}
-        return center
+        from testos_cli.scan_session import session
+        with session(history_file().parent, req.get("scanId")) as tick:
+            files: dict[str, bytes] = {}
+            http = []
+            data = scan(root, inventory=files, progress=tick, http=http)
+            if tick:
+                tick("dependencies", len(files), data["skipped"])
+            center = inspect(root, inventory=files, data=data, python=req.get("python") or None)
+            if tick:
+                tick("plan", len(files), data["skipped"])
+            plan = project_engine.save_scan(root, data)
+            center["exampleKey"] = plan.parent.name
+            center["targets"] = desk_ai.candidates(data)
+            center["mutation"] = data["mutation"]
+            center["suitePlan"] = (
+                project_suite.checked_suite(root, center["suite"]["id"])
+                if center["suite"]["cases"]
+                else None
+            )
+            center["examplePlan"] = json.loads(plan.read_text(encoding="utf8"))
+            if req.get("review") is True:
+                from testos_cli import project_checks
+                from testos_cli.guided import Reads, review_files
+                if tick:
+                    tick("syntax", len(files), data["skipped"])
+                center["workflowChecks"] = project_checks.describe(root, data, files)
+                from testos_cli.api_inventory import routes
+                center["workflowChecks"]["inventory"] = {**routes(files), "http": http}
+                center["workflowChecks"]["projectKey"] = fingerprint(
+                    [str(root.resolve()), data["snapshot"]]
+                )
+                from testos_cli.static_hints import advisory
+                try:
+                    center["workflowChecks"]["staticHints"] = advisory(
+                        files, history_file().parent, tick
+                    )
+                except (sqlite3.Error, PermissionError):
+                    center["workflowChecks"]["staticHints"] = None
+                missing = data["missing_signals"][:20]
+                reads = Reads(history_file().parent, {"review_files": lambda: review_files(files),
+                    "discover_tests": lambda: {"missing": missing,
+                        "tests":center["suite"]["test_files"]}})
+                center["review"] = {**reads.read("review_files"), **reads.read("discover_tests"),
+                                    "audit":reads.id}
+            return center
     if op == "static":
         data = scan(root)
         if not data["mutation"]:

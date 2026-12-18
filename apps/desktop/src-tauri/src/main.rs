@@ -84,6 +84,35 @@ async fn desktop(window: tauri::Webview, request: Value) -> Result<Value, String
         .map_err(|_| "Desktop task failed".to_string())?
 }
 
+// Keep the native frame until the local React shell has mounted its controls.
+// A remote team webview never has access to the host window commands.
+#[tauri::command]
+async fn window_chrome(window: tauri::Webview, action: String) -> Result<Value, String> {
+    if window.label() != "main" {
+        return Err("Local view required".into());
+    }
+    let win = window.window();
+    let op = match action.as_str() {
+        "follow" => win.set_theme(None),
+        "dark" => win.set_theme(Some(tauri::Theme::Dark)),
+        "light" => win.set_theme(Some(tauri::Theme::Light)),
+        "integrate" => win.set_decorations(false),
+        "system" => win.set_decorations(true),
+        "drag" => win.start_dragging(),
+        "minimize" => win.minimize(),
+        "maximize" if win.is_maximized().map_err(|e| e.to_string())? => win.unmaximize(),
+        "maximize" => win.maximize(),
+        "close" => return win.close().map(|_| Value::Null).map_err(|e| e.to_string()),
+        "state" => Ok(()),
+        _ => return Err("Unknown window action".into()),
+    };
+    op.map_err(|e| e.to_string())?;
+    Ok(json!({
+        "integrated": !win.is_decorated().map_err(|e| e.to_string())?,
+        "maximized": win.is_maximized().map_err(|e| e.to_string())?,
+    }))
+}
+
 #[tauri::command]
 fn finish_smoke(window: tauri::Webview, app: tauri::AppHandle, ok: bool) {
     if smoke() && window.label() == "main" {
@@ -237,6 +266,7 @@ fn main() {
             desktop,
             workspace,
             local_workspace,
+            window_chrome,
             finish_smoke
         ])
         .run(tauri::generate_context!())

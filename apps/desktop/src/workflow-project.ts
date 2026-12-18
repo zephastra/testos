@@ -1,13 +1,17 @@
 import { translate as tr } from "@testos/i18n";
 import type {
   ProjectRead,
+  ScanWatch,
   ProjectChecks,
   LocalCheck,
   Proof,
 } from "@testos/platform/workflow";
 import { call } from "./desktopRuntime";
 
+import { sampleKey } from "@testos/platform/sample-data";
 function scope(check: LocalCheck) {
+  if (check.method === "analysis")
+    return tr("语法、Python 静态提示与路由声明。不会运行源码或调用接口。");
   if (check.method === "syntax")
     return tr("仅检查 Python 与 JSON 语法，不验证业务行为。");
   if (check.method === "saved") {
@@ -40,8 +44,37 @@ function scope(check: LocalCheck) {
 export async function readProject(
   root: string,
   python: string,
+  watch?: ScanWatch,
 ): Promise<ProjectRead> {
-  const data = await call("inspect", { root, review: true, python });
+  const token = crypto.randomUUID().replaceAll("-", "");
+  watch?.signal.throwIfAborted();
+  watch?.progress("files", 0, 0);
+  let ended = false;
+  let timer: number | undefined;
+  const poll = async () => {
+    if (ended) return;
+    try {
+      const r = await call("scan_status", {
+        token,
+        stop: watch?.signal.aborted,
+      });
+      if (!ended && r.stage) watch?.progress(r.stage, r.count, r.skipped);
+    } catch {
+      /* Elapsed time stays visible on older hosts. */
+    }
+    if (!ended) timer = window.setTimeout(poll, 850);
+  };
+  if (watch) timer = window.setTimeout(poll, 650);
+  const data = await call("inspect", {
+    root,
+    review: true,
+    python,
+    scanId: token,
+  }).finally(() => {
+    ended = true;
+    window.clearTimeout(timer);
+  });
+  watch?.signal.throwIfAborted();
   if (!data.review) throw Error(tr("请使用源码项目，演示目录请从项目页打开。"));
   const fixed = data.suite.id;
   const checks: ProjectChecks = data.workflowChecks;
@@ -54,7 +87,7 @@ export async function readProject(
     incomplete: data.incomplete,
     limits: data.limits,
     gaps: data.suite.gaps,
-    rescan: () => readProject(root, python),
+    rescan: (next) => readProject(root, python, next),
     suggest: (target, requirement, digest) =>
       call("workflow_check", {
         root,
@@ -72,14 +105,24 @@ export async function readProject(
         action: "preview",
       });
       const label = tr(
-        check.method === "syntax"
-          ? "仅检查语法"
-          : check.method === "saved"
-            ? "本地独立规则"
-            : "补充样本",
+        check.method === "analysis"
+          ? "源码分析"
+          : check.method === "syntax"
+            ? "仅检查语法"
+            : check.method === "saved"
+              ? "本地独立规则"
+              : "补充样本",
       );
       return {
         id: key,
+        ...(check.method === "examples"
+          ? {
+              examples: {
+                samples: sampleKey(check.cases),
+                requirement: check.requirement,
+              },
+            }
+          : {}),
         title: data.project + " · " + label,
         method: check.method,
         detail: scope(check),
@@ -94,7 +137,12 @@ export async function readProject(
           const failures = r.rows.filter(
             (row: any) => row.expected !== row.actual,
           );
-          const hasRows = check.method === "syntax" || r.rows.length > 0;
+          if (check.method === "analysis" && !r.analysis)
+            throw Error("INCONCLUSIVE");
+          const hasRows =
+            check.method === "analysis" ||
+            check.method === "syntax" ||
+            r.rows.length > 0;
           const blocked = r.gate === "BLOCK";
           const state = blocked
             ? "blocked"
@@ -113,7 +161,26 @@ export async function readProject(
               (i: any) => i.file + ":" + (i.line ?? "—") + " " + i.kind,
             ),
           ];
-          if (check.method !== "syntax")
+          if (check.method === "analysis") {
+            lines.push(
+              scope(check),
+              tr("API 路由声明") + " · " + r.analysis.total,
+              tr("Python 静态提示") + " · " + r.analysis.count,
+              ...r.analysis.hints.map(
+                (v: any) => v.file + ":" + v.line + " · " + v.kind,
+              ),
+              ...r.analysis.routes.map(
+                (v: any) =>
+                  v.method +
+                  " " +
+                  (v.path || "…") +
+                  " · " +
+                  v.file +
+                  ":" +
+                  v.line,
+              ),
+            );
+          } else if (check.method !== "syntax")
             lines.push(
               tr("边界样本") +
                 " " +
@@ -147,7 +214,8 @@ export async function readProject(
             id: r.path,
             hash: key,
             state,
-            business: r.gate==="PASS"||r.gate==="BLOCK"?r.gate:undefined,
+            business:
+              r.gate === "PASS" || r.gate === "BLOCK" ? r.gate : undefined,
             note: label + " · " + r.gate,
             detail: lines.join("\n"),
           };
@@ -210,9 +278,10 @@ export async function readProject(
             if (r.plan !== fixed || !r.report) throw Error("INCONCLUSIVE");
             return {
               state: r.gate === "PASS" ? "done" : "review",
-              business:r.gate==="PASS"||r.gate==="BLOCK"?r.gate:undefined,
+              business:
+                r.gate === "PASS" || r.gate === "BLOCK" ? r.gate : undefined,
               note: r.gate,
-              id: r.path||r.report,
+              id: r.path || r.report,
               hash: r.plan,
               detail: JSON.stringify(r.counts),
             };

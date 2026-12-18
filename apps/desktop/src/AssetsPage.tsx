@@ -14,6 +14,7 @@ export function AssetsPage({ ui }: { ui: DesktopContext }) {
   return (
     <Assets
       tabs={{ rules, tests }}
+      totals={{rules:p?.rules?.length,tests:p?.tests?.length}}
       active={tab}
       onChange={setTab}
       title={tr("测试资产")}

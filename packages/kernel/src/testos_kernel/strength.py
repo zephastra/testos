@@ -35,7 +35,11 @@ def predicate(source: str, name: str) -> tuple[str, int]:
     ]
     if len(functions) != 1:
         raise ValueError("Expected one top-level predicate")
-    fn = functions[0]
+    return predicate_node(functions[0])
+
+
+def predicate_node(fn: ast.FunctionDef) -> tuple[str, int]:
+    """Use after checking that the definition is unique in its module."""
     args = fn.args
     if (
         fn.decorator_list

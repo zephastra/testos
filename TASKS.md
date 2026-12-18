@@ -22,6 +22,22 @@
 
 ### W4.UI 本轮产品验收（2026-12-16）
 
+- [x] [工作区布局、资产目录与桌面标题栏](docs/implementation-status.md#w4-work-surfaces) · [ADR 0040](docs/adr/0040-work-surfaces.md)。2026-12-19 完成本机隔离回归。Windows 跨屏、贴靠和干净设备独立试用待验。
+
+- [x] [主流程走查、项目追溯、输入预检、需求与数据导入](docs/implementation-status.md#w4-input-review) · [ADR 0039](docs/adr/0039-input-review.md)。2026-12-19 完成本机隔离验证，25 组中 1 组超时后复测通过。独立试用及跨设备恢复仍待验。
+
+- [x] [项目与任务归属](docs/implementation-status.md#w4-product-model) · 固定[产品模型](docs/adr/0038-product-model.md)，统一草稿、命名、首次保存与运行、六页筛选和历史关联。22 组桌面侧隔离检查与 Web 回归通过，保留跨设备恢复及独立试用待验。
+
+- [x] [React Flow 共享画布与临时测试](docs/implementation-status.md#w4-react-flow) · 统一节点库、空值连线、断线保留内容、改接与撤销。18 组本机回归通过，外部验收仍待进行。
+
+- [x] [输入端口与无测试文件项目](docs/implementation-status.md#w4-typed) · 共享输入、源码分析、FastAPI 与 HTTP 清单、项目摘要模拟规划、边界样本重新核对和标签隔离。仅限本机验证。
+
+- [x] [工作流编辑器试用反馈](docs/implementation-status.md#w4-editor) · 扫描进度与取消、纯 Python 源码提示、输入草稿与绑定、自动命名、提问和本机 k6 测量。仅限本机隔离回归。
+- [ ] 多标签已支持独立编辑和按目录隔离的只读检查。通用并行调度仍待验证预算、跨窗口互斥、停止与恢复归属，见 [ADR 0036](docs/adr/0036-typed-inputs.md)。
+
+- [x] [版本化输入、八章运行报告和证据联动](docs/implementation-status.md#w4-standard-report) · 已验证双端共享视图、本机输入与前台执行、状态分离、旧记录、HTML 和无头 Edge 打印样例。仅限隔离验证。
+- [ ] W4.UI 独立试用时复核输入的发现与复用、失败定位、跨设备恢复和系统打印。需要第二设备与独立试用者，未计为通过。
+
 - [x] [双端工作流交互与证据定位](docs/implementation-status.md#w4nodes) · 四步展开、实时阶段、未验证原因、失败优先跳转。本机自动化验证，含 Web 隔离登录和真实临时配对。
 
 - [x] [新建测试与只读四步计划](docs/implementation-status.md#w4flow) · 本机双端验证。范围仅含导航、计划预览、离线故障样例与证据打开。
@@ -37,7 +53,8 @@
 - [x] W4.UI [项目选择状态、可操作预检及无测试文件时的检查方式](docs/implementation-status.md#project-preflight) · 本地实测原试用项目、旧计划拒绝、语法与边界检查、模拟模型和文档回放，真实模型与独立验收未验。
 - [x] W4.UI [项目归属、任务与版本、执行、问题、报告和复测关联](docs/implementation-status.md#project-context) · 本机及隔离接口验证通过。真实团队与旧端回退另验。
 - [x] W4.UI [项目范围下的六个共享页面与首页](docs/implementation-status.md#project-pages) · 双端本机界面、隔离模拟接口、旧报告回看、停止后恢复的限定验证。独立用户及跨端回退另验。
-- [ ] W4.UI 验证更广入口完整绑定一致性、跨端旧客户端回退，保留原失败并确认旧报告可读。按 [ADR 0028](docs/adr/0028-workflow-product.md) 留存双端回归和回退证据。
+- [x] W4.UI [多入口项目绑定与双端新旧前端往返](docs/implementation-status.md#w4-journey) · 本机样例复跑、变化拒绝、旧报告回读和原失败不变，限定隔离验证。
+- [ ] W4.UI 在真实团队隔离环境验证跨设备绑定和已部署旧客户端回退。按 [ADR 0028](docs/adr/0028-workflow-product.md) 核对原失败、旧报告与派发次数，留存双端证据。
 
 - [x] W4.UI [受控会话本机回归](docs/implementation-status.md#guided-session) · 取代下方直接分流。两条真实规划分段回放通过，独立项目对照、持续会话与真实模型工具选择未验。
 

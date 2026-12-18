@@ -1,7 +1,7 @@
 "use client";
 import {
   Workbench,
-  Checks,
+
   Diagnosis,
   RunReport,
   Evidence,
@@ -10,6 +10,7 @@ import {
   type Pane,
 } from "@testos/features/workbench";
 import { RunHeader } from "@testos/features/panels";
+import {useProjects} from "@testos/features/project-space";
 import { useAgentPage,planFacts } from "@testos/features/workspace-agent";
 import { translate as tr, useLocale } from "@/lib/i18n";
 import Link from "next/link";
@@ -37,6 +38,7 @@ import { useData } from "@/lib/use-data";
 import { request, API_URL } from "@/lib/api";
 import { ErrorState, Loading, formatTime } from "@/components/ui";
 import type { AITask, Run, RunReport as RunData, Scenario } from "@/lib/types";
+import {displayValue, type CheckLine} from "@testos/platform/report";
 type Artifact = {
   path: string;
   kind: string;
@@ -75,6 +77,7 @@ type LocatorPreview = {
 };
 
 function Workspace() {
+  const projects=useProjects();
   const { locale } = useLocale();
   const params = useSearchParams();
   const router = useRouter();
@@ -202,13 +205,29 @@ function Workspace() {
       ...(plan?planFacts(plan):[])],
     hint:run?tr("只引用运行状态与步骤摘要。截图和日志原文不会发送。"):tr("先核对需求、用例和待确认项。计划尚不能证明实际通过。")
   }:null);
+  const byIndex=new Map<number,CheckLine>();
+  for(const s of steps) byIndex.set(s.index,{id:s.index,label:s.action,status:s.passed===true?"PASS":s.passed===false?"FAIL":"NOT_ASSESSED",raw:s,note:s.message,
+     expected:displayValue(s.details?.expected),observed:displayValue(s.details?.actual)});
+  for(const c of report.data?.checks||[]){
+    const s=byIndex.get(c.index);
+    byIndex.set(c.index,{id:c.index,label:c.name,status:c.passed===false||s?.status==="FAIL"?"FAIL":c.passed===true?"PASS":"NOT_ASSESSED",
+      raw:{step:s?.raw,check:c},note:s?.note||displayValue(c.details?.message),expected:displayValue(c.details?.expected)??s?.expected,
+      observed:displayValue(c.details?.actual)??s?.observed});
+  }
+  const lines=Array.from(byIndex.values());
+  for(const [i,test] of (report.data?.traceability?.results||[]).entries()){
+    lines.push({id:-i-1,label:test.case_id+" · "+test.metric,source:test.requirement.id+" v"+test.requirement.version+" / "+test.requirement.criterion_id,
+      status:test.validity==="VALID"?test.outcome:"INCONCLUSIVE",expected:test.expression,
+      observed:displayValue(report.data?.observations?.metrics?.[test.metric]),note:test.reasons.join(" · "),raw:test});
+  }
+  const focused=selectedStep??firstFailure??lines.find(r=>r.status==="FAIL")?.id??lines[0]?.id;
   const selectedCheck = report.data?.checks?.find(
-    (c) => c.index === (selectedStep ?? firstFailure),
+    (c) => c.index === focused,
   );
   const selectedRecord = steps.find(
-    (s) => s.index === (selectedStep ?? firstFailure),
+    (s) => s.index === focused,
   );
-  const details = selectedCheck?.details ?? selectedRecord?.details ?? {};
+  const details = {...selectedRecord?.details,...selectedCheck?.details};
   const region = details.region as
     | {
         x: number;
@@ -226,7 +245,7 @@ function Workspace() {
     shots.find(
       (a) => preferred && a.path.split(/[\\/]/).at(-1) === preferred,
     ) ??
-    shots.at(-1);
+    (focused===undefined ? shots.at(-1) : undefined);
   const title =
     plan?.title ??
     run?.scenario_id ??
@@ -285,6 +304,7 @@ function Workspace() {
         return r.blob();
       })
       .then((blob) => {
+        if(controller.signal.aborted)return;
         objectUrl = URL.createObjectURL(blob);
         setImageUrl(objectUrl);
       })
@@ -366,6 +386,10 @@ function Workspace() {
     setMessage("");
     key.current ??= crypto.randomUUID();
     try {
+      const source=task.data?projects.ownerOf("ai",task.data.id):runId?projects.ownerOf("run",runId):"";
+      const owner=source||projects.id;
+      if(!projects.projects.some(p=>!p.archived&&p.id===owner)||projects.id&&owner!==projects.id)
+        throw Error(tr("请选择所属项目"));
       let result: Run;
       if (task.data) {
         result = await request<Run>(
@@ -398,6 +422,7 @@ function Workspace() {
         });
       }
       key.current = null;
+      projects.bind("run",result.id,owner);
       setRunChoice(result.id);
       setImageIndex(null);
       setSelectedStep(null);
@@ -1184,7 +1209,7 @@ function Workspace() {
       ) : null}
       {tab === "evidence" ? (
         <>
-          <Evidence
+          <Evidence key={runId||"idle"}
             description={tr(
               "运行时随步骤采集执行画面，完成后切换为证据截图；此处不会操作被测网站。",
             )}
@@ -1221,7 +1246,12 @@ function Workspace() {
                   }
                 : undefined
             }
-          >
+            rows={lines} active={focused} onPick={index=>{setSelectedStep(index);setImageIndex(null)}}
+            tools={<button className="button button-secondary" onClick={()=>setAssistant(true)}>{tr("打开诊断助手")}</button>}
+            viewer={focused!==undefined&&focused<0?<div className="ev-code"><pre>{JSON.stringify(lines.find(r=>r.id===focused)?.raw,null,2)}</pre></div>:
+            !shots.length && !liveUrl && report.data?.observations &&
+              Object.keys(report.data.observations.metrics ?? {}).length > 0 ?
+             <div className="ev-code">{Object.entries(report.data.observations.metrics??{}).map(([key,value])=><p key={key}>{key} · {value}</p>)}</div>:<>
             <div className="ws-browser-chrome">
               <span>● ● ●</span>
               <span>
@@ -1258,7 +1288,7 @@ function Workspace() {
                       })
                     }
                   />
-                  {region && imageIndex === null ? (
+                  {region && preferred && imageIndex === null ? (
                     <div
                       className="ws-error-region"
                       aria-label={tr("失败元素位置")}
@@ -1311,34 +1341,8 @@ function Workspace() {
                 ))}
               </div>
             ) : null}
-            <Checks
-              rows={(report.data?.checks ?? []).map((c) => ({
-                id: c.index,
-                label: (
-                  <>
-                    {tr("步骤")}
-                    {c.index} · {c.name}
-                  </>
-                ),
-                passed: c.passed,
-                active: selectedStep === c.index,
-                select: () => inspect(c.index),
-              }))}
-              empty={
-                <p className="ws-muted">
-                  {tr(
-                    "尚无浏览器断言结果。性能测试可在运行报告中查看真实指标。",
-                  )}
-                </p>
-              }
-            />
-            {selectedCheck ? (
-              <details className="ws-case" open>
-                <summary>{tr("选中检查的实际与预期")}</summary>
-                <pre>{JSON.stringify(selectedCheck.details, null, 2)}</pre>
-              </details>
-            ) : null}
-          </Evidence>
+            </>}
+          />
         </>
       ) : null}
       {tab === "report" ? (
@@ -1360,8 +1364,12 @@ function Workspace() {
                   run.outcome,
                   run.release_decision,
                 ]}
-                id={run.id}
+                id={run.id} title={title} rows={lines} inspect={index=>{if(index>=0)inspect(index);else {setSelectedStep(index);setImageIndex(null);setTab("evidence")}}}
+                gaps={report.data?.traceability?report.data.traceability.results.filter(r=>r.validity!=="VALID"||r.outcome==="NOT_ASSESSED").map(r=>r.case_id+" · "+r.validity+" · "+r.outcome):[tr("本次未关联需求用例，不能据此宣称需求覆盖。")]}
+                analysis={currentDiagnosis?.result?.diagnosis.findings.map(f=>[f.observation,f.hypothesis?tr("可能原因")+" · "+f.hypothesis:"",f.evidence_ids.join(", ")].filter(Boolean).join(" · "))}
+                advice={<button className="button button-secondary" onClick={()=>setAssistant(true)}>{tr("打开诊断助手")}</button>}
                 fields={[
+                  [tr("场景"),run.scenario_id||"—"],
                   [
                     tr("开始 / 结束"),
                     formatTime(run.started_at) +
@@ -1381,8 +1389,7 @@ function Workspace() {
                 ]}
                 observations={report.data?.observations}
               >
-                <h3>{tr("数据生命周期")}</h3>
-                <pre>
+<details><summary>{tr("数据生命周期")}</summary><pre>
                   {JSON.stringify(
                     report.data?.data_lease ??
                       report.data?.details?.data_lifecycle ??
@@ -1390,7 +1397,7 @@ function Workspace() {
                     null,
                     2,
                   )}
-                </pre>
+                </pre></details>
                 <Link
                   className="button button-secondary"
                   href={

@@ -100,6 +100,8 @@ export default function TestDesignPage() {
         : datasets;
 
   const visible=(kind:string,id:string)=>!project.category&&!project.id||project.ownerOf(kind,id)===project.id;
+  const legacy=project.id && !project.current?.archived
+    ? (source.data as Asset[]).filter(r=>!project.ownerOf(tab,r.id)) : [];
   const all = (source.data as Asset[]).filter(r=>visible(tab,r.id)&&(!project.query||r.content.title.toLowerCase().includes(project.query.toLowerCase())));
   function newCheck(): CaseCheck {
     const req = requirements.data.find(r=>visible("requirements",r.id));
@@ -236,6 +238,11 @@ export default function TestDesignPage() {
   return (
     <>
       <Assets<Tab>
+        totals={{
+          requirements:requirements.loading||requirements.error?undefined:requirements.data.filter(r=>visible("requirements",r.id)).length,
+          "test-cases":cases.loading||cases.error?undefined:cases.data.filter(r=>visible("test-cases",r.id)).length,
+          datasets:datasets.loading||datasets.error?undefined:datasets.data.filter(r=>visible("datasets",r.id)).length
+        }}
         title={tr("需求与用例")}
         description={tr(
           "保存测试依据、验收检查和数据版本，追溯到实际执行结果。",
@@ -264,6 +271,15 @@ export default function TestDesignPage() {
         }
         notice={
           <>
+            {legacy.length>0&&<details className="pc-unowned">
+              <summary>{tr("关联历史资产")} · {legacy.length}</summary>
+              {legacy.map(r=><div key={r.id} className="px-row">
+                <span>{r.content.title} · v{r.version}</span>
+                <button className="button button-secondary" onClick={()=>{
+                  if(window.confirm(tr("关联项目")+" · "+project.current?.name+" / "+r.content.title+"?"))project.bind(tab,r.id,project.id)
+                }}>{tr("关联项目")}</button>
+              </div>)}
+            </details>}
             {[source.error, coverage.error, error]
               .filter(Boolean)
               .map((message, i) => (
@@ -292,6 +308,11 @@ export default function TestDesignPage() {
           id: record.id,
           name: <>{record.content.title} <LinkRecord type={tab} record={record.id}/></>,
           description: "v" + record.version,
+          preview: tab==="datasets"?<table className="lib-table">
+            <thead><tr><th>{tr("参数")}</th><th>{tr("值")}</th></tr></thead>
+            <tbody>{Object.entries((record.content as DatasetData).parameters).map(([name,value])=>
+              <tr key={name}><td>{name}</td><td>{value}</td></tr>)}</tbody>
+          </table>:null,
           state: (
             <>
               {tab === "requirements" ? (

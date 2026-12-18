@@ -1,4 +1,6 @@
+@import "./report.css";
 @import "./workflow.css";
+@import "./react-flow.css";
 @import "./project-space.css";
 @import "./portfolio.css";
 @import "./drivers.css";
@@ -551,6 +553,18 @@ tbody tr:hover { background: #fbfbfe; }
 [data-page="workspace"] .ws-content summary{cursor:pointer;padding:8px 0;color:var(--primary)}
 [data-page="workspace"] .ws-content textarea{width:100%}
 [data-page="workspace"] .ws-assistant-content button{max-width:100%}
+@media(min-width:1040px) and (max-width:1250px){
+ .os-workspace[data-tree=false][data-assistant=true]{
+   --dock:min(var(--ws-assistant-width,340px),45%);
+   grid-template-columns:0 minmax(0,1fr) var(--dock);
+ }
+ .os-workspace[data-tree=false][data-assistant=true] .ws-assistant{
+   grid-area:assistant;position:relative;inset:auto;width:100%;box-shadow:none
+ }
+ .os-workspace[data-tree=false][data-assistant=true] .ws-divider-assistant{
+   grid-area:assistant;position:relative;inset:auto;margin-left:-6px;
+ }
+}
 [data-page="projects"] .workspace-head> :last-child{margin-left:auto}
 
 .wf .mission{max-width:940px;margin:0 auto;display:grid;gap:16px;padding:clamp(14px,3vw,32px);border:1px solid var(--border);border-radius:18px;background:var(--surface);overflow-wrap:anywhere}

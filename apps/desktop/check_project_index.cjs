@@ -17,6 +17,24 @@ require("node:vm").runInNewContext(out.outputFiles[0].text, {
   module: lib, exports: lib.exports, localStorage: local, URL
 });
 const { collect, blank, findings, targetValue, summaryOf, ref } = lib.exports;
+const {resolveHistory,matchingProjects,uniqueTitle}=lib.exports;
+const app={id:"erp",targets:[
+  {kind:"folder",value:"C:/work/backend"},{kind:"folder",value:"C:/work/ui"},
+  {kind:"web",value:"https://example.org"}
+]};
+const match=(value,kind="folder",projects=[app])=>matchingProjects(projects,[{kind,value}]);
+assert.equal(match("c:\\work\\UI\\")[0].id,"erp");
+assert.equal(match("C:/work/backend")[0].id,"erp");
+assert.equal(match("https://example.org/","web")[0].id,"erp");
+assert.equal(match("https://private@example.org/","web").length,0);
+assert.equal(match("C:/work/ui","folder",[app,{...app,id:"other"}]).length,2);
+assert.equal(match("C:/work/ui","folder",[{...app,archived:true}]).length,0);
+assert.equal(uniqueTitle("Smoke",["smoke","Smoke (2)"]),"Smoke (3)");
+const orphan={scope:"a",task:"one",project:""}, owned={...orphan,project:"A"};
+assert.equal(resolveHistory([orphan,owned])[0].project,"A");
+assert.equal(resolveHistory([orphan,owned,{...owned,project:"B"}])[0].project,"");
+assert.equal(resolveHistory([orphan,{...owned,scope:"b"}])[0].project,"");
+assert.equal(orphan.project,"");
 const scope = "desktop:first";
 const book = blank();
 const failure = {
@@ -63,6 +81,20 @@ const incomplete={...first,run:{...failure,items:{},labels:{a:"suite",b:"report"
 assert.equal(inspectResults(incomplete).unknown,1);
 assert.equal(inspectResults(incomplete).pass,0);
 assert.equal(compareRuns(first,replay),true);
+assert.equal(compareRuns(first,{...replay,scope:"other"}),false);
+assert.equal(lib.exports.canVerify(first,{...replay,scope:"other"},"a"),false);
 assert.equal(compareRuns(first,{...replay,project:"other"}),false);
 assert.equal(compareRuns(first,{...replay,run:{...done,summary:"changed"}}),false);
+// A damaged neighbor must neither hide an intact failure nor approve a retest.
+storage.set(scope+".flows",JSON.stringify([{id:"missing-date",nodes:[]}]));
+storage.set(scope+".proofs",JSON.stringify([failure,null,{...failure,id:"bad",items:{a:null}},
+  {...failure,id:"unknown",labels:{a:"removed-driver"}},
+  {...failure,id:"partial",items:{a:{state:"done",output:{type:"ui.v1"}}}}]));
+const mixed=collect(scope,book);
+assert.equal(mixed.broken,5);
+assert.equal(mixed.rows.length,2);
+assert.equal(findings(mixed.rows,book).length,2);
+assert.equal(lib.exports.statusOf({...done,labels:{a:"suite",b:"ui"},
+  items:{...done.items,wrong:{state:"done"}}}),"review");
+assert.equal(lib.exports.statusOf({...done,items:{a:{state:"done",verdict:"INCONCLUSIVE"}}}),"review");
 console.log("Scope, ownership, evidence, retest, review, recurrence and metadata boundaries OK");

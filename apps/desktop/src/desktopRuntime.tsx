@@ -25,6 +25,11 @@ export async function smoke(start: Row) {
         server: "http://127.0.0.1:" + start.testPort,
         path: "/console",
       });
+    for(const mode of ["light","dark","follow","system","integrate"]){
+      const state=await invoke("window_chrome",{action:mode});
+      if(typeof state.maximized!=="boolean" || (mode==="system"&&state.integrated) ||
+        (mode==="integrate"&&!state.integrated))throw Error("Window frame mismatch");
+    }
     const root = start.projects;
     const p = await call("inspect", { root });
     const result = await call("suite", { root, key: p.suite.id });

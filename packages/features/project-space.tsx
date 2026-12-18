@@ -20,7 +20,7 @@ import {
   statusOf, liveJob,
   canVerify,
   localURL,
-  targetValue,
+  targetValue, targetIdentity,
   type Profile,
   type ProjectBook,
   type Target,
@@ -124,10 +124,11 @@ function useIndex(port: Port) {
     const title=data.b.tasks?.[JSON.stringify([row.project,row.task])]?.title;
     return title?{...row,name:title}:row
   });
+  const legacy = allRows.filter(r=>!r.project);
   const rows = allRows.filter((row) =>
     id
       ? row.project === id && !!current
-      : !row.project || projects.some((p) => p.id === row.project),
+      : projects.some((p) => p.id === row.project),
   );
   const runs = rows.filter((r) => r.run);
   const issues = findings(rows, data.b);
@@ -183,7 +184,7 @@ function useIndex(port: Port) {
       return;
     if (
       !window.confirm(
-        tr("将整个任务和相关未归档记录关联到此项目？原始证据保持不变。"),
+        tr("将此任务的历史记录关联到所选项目？原始证据保持不变。"),
       )
     )
       return;
@@ -202,8 +203,8 @@ function useIndex(port: Port) {
   const legacyKey=(type:string,id:string)=>JSON.stringify(["link",type,id]);
   function ownerOf(type:string,id:string){
     if(type==="run"||type==="desktop"){
-      const trace=data.rows.find(r=>r.run&&r.project&&Object.values(r.run.items).some(item=>item.id===id));
-      if(trace)return trace.project;
+      const owners=new Set(data.rows.filter(r=>r.run&&r.project&&Object.values(r.run.items).some(item=>item.id===id)).map(r=>r.project));
+      if(owners.size===1)return [...owners][0];
     }
     return data.b.assigned[legacyKey(type,id)]||"";
   }
@@ -230,6 +231,7 @@ function useIndex(port: Port) {
     runs,
     tasks,
     issues,
+    legacy,
     info: data,
     activate,
     change,
@@ -484,6 +486,7 @@ export function TaskList({ rows }: { rows: Trace[] }) {
         <div key={row.id} className="px-row">
           <button
             className="px-ref"
+            disabled={!row.project}
             onClick={() => c.open(row, row.run ? "evidence" : "ai")}
           >
             {row.run ? <Activity size={16} /> : <Layers size={16} />}
@@ -491,7 +494,7 @@ export function TaskList({ rows }: { rows: Trace[] }) {
               <strong>{titleOf(row)}</strong>
               <small>
                 {c.projects.find((p) => p.id === row.project)?.name ||
-                  tr("未归档")}{" "}
+                  tr("历史记录")}{" "}
                 · {row.run?tr("执行"):tr("版本")} · {stamp(row.time)}
               </small>
             </span>
@@ -653,11 +656,11 @@ export function TracePanel({ row }: { row: Trace }) {
         <h2>{titleOf(row)}</h2>
       </header>
       <div className="px-links">
-        <button onClick={() => c.activate(row.project,{page:"spaces"})}>
-          {owner?.name || c.projects.find(p=>p.id===row.project)?.name || tr("未归档")}
+        <button disabled={!row.project} onClick={() => c.activate(row.project,{page:"spaces"})}>
+          {owner?.name || c.projects.find(p=>p.id===row.project)?.name || tr("历史记录")}
         </button>{" "}
         /
-        <button onClick={() => c.go({ page: "ai", task: row.task, row })}>
+        <button disabled={!row.project} onClick={() => c.go({ page: "ai", task: row.task, row })}>
           {tr("测试任务")} {short(row.task)}
         </button>{" "}
         /
@@ -879,7 +882,7 @@ export function Targets() {
                   other.targets.some(
                     (a) =>
                       a.kind === "folder" &&
-                      a.value.toLowerCase() === v.toLowerCase(),
+                      targetIdentity(kind,a.value) === targetIdentity(kind,v),
                   ),
               )
             )
@@ -1096,6 +1099,8 @@ export function Assets() {
   const c = useProjects(),
     p = c.current!;
   const goals = Array.from(new Set(c.rows.map((r) => r.goal).filter(Boolean)));
+  const [notes,write]=useState(p.notes||"");
+  const [preview,toggle]=useState(!!p.notes);
   return (
     <>
       <section className="px-card">
@@ -1117,11 +1122,19 @@ export function Assets() {
               c.say(tr("已保存"));
           }}
         >
-          <textarea
+          <div className="pc-seg">
+            <button type="button" aria-pressed={!preview} onClick={()=>toggle(false)}>{tr("编辑")}</button>
+            <button type="button" aria-pressed={preview} onClick={()=>toggle(true)}>{tr("预览")}</button>
+          </div>
+          {preview&&<div className="lib-markdown">
+            {notes.split("\n").map((line,i)=>/^#{1,3} /.test(line)?<h3 key={i}>{line.replace(/^#{1,3} /,"")}</h3>:
+              <p key={i}>{line.replace(/^[-*] /,"• ")||" "}</p>)}
+          </div>}
+          <textarea hidden={preview} readOnly={p.archived}
             name="notes"
             rows={4}
             maxLength={4096}
-            defaultValue={p.notes}
+            value={notes} onChange={e=>write(e.target.value)}
             placeholder={tr("记录项目约定与历史风险，请勿填写密钥。")}
           />
           {!p.archived && <button className={btn}>{tr("保存笔记")}</button>}

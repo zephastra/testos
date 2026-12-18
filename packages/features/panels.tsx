@@ -132,10 +132,7 @@ export function ReportSummary({
   useLocale();
   return (
     <>
-      <div className="ws-section-head">
-        <h2>{tr("运行报告")}</h2>
-        {action}
-      </div>
+      {action}
       <div className="ws-verdict">
         {states.map((s, i) => (
           <span

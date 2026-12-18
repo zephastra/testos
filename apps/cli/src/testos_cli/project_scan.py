@@ -7,6 +7,7 @@ import os
 import re
 import warnings
 from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -169,7 +170,13 @@ def suite_options(raw: bytes) -> dict[str, Record]:
         raise ValueError("testos.suite.json 无效，请检查项目内相对路径和 1–120 秒时限") from None
 
 
-def scan(root: Path, *, inventory: dict[str, bytes] | None = None) -> Record:
+def scan(
+    root: Path,
+    *,
+    inventory: dict[str, bytes] | None = None,
+    http: list[dict] | None = None,
+    progress: Callable[[str, int, int], None] | None = None,
+) -> Record:
     root = root.resolve(strict=True)
     if not root.is_dir():
         raise ValueError("Choose a project folder")
@@ -206,8 +213,11 @@ def scan(root: Path, *, inventory: dict[str, bytes] | None = None) -> Record:
         hashes[SUITE_CONFIG] = hashlib.sha256(config_data).hexdigest()
         if inventory is not None:
             inventory[SUITE_CONFIG] = config_data
+    extensions = tuple(set(LANG) | DOC | {".json", ".csv", ".html", ".xml", ".yaml", ".yml"})
     limits: set[str] = set()
     for parent, dirs, files in os.walk(root, followlinks=False):
+        if progress:
+            progress("files", len(hashes), skipped)
         here = Path(parent)
         dirs[:] = sorted(
             d
@@ -218,6 +228,22 @@ def scan(root: Path, *, inventory: dict[str, bytes] | None = None) -> Record:
             and not (here / d).is_junction()
         )
         for name in sorted(files):
+            if progress:
+                progress("files", len(hashes), skipped)
+            # Index locations only. Never copy request content to the project snapshot.
+            if http is not None and name.lower().endswith((".http", ".rest")) and len(http) < 101:
+                request = here / name
+                relative = request.relative_to(root).as_posix()
+                if (
+                    not name.startswith(".")
+                    and not PRIVATE.search(relative)
+                    and not request.is_symlink()
+                    and request.is_file()
+                ):
+                    http.append(dict(file=relative))
+                continue
+            if not (name in MODULES or name.lower().endswith(extensions)):
+                continue
             if len(hashes) >= 5000 or size > 40_000_000:
                 limits.add("文件扫描达到容量上限")
                 truncated = True
@@ -464,6 +490,8 @@ def scan(root: Path, *, inventory: dict[str, bytes] | None = None) -> Record:
         if "文件扫描达到容量上限" in limits:
             truncated = True
             break
+    if progress:
+        progress("analysis", len(hashes), skipped)
     for rule in requirements:
         rule["methods"] = suggest(rule["text"])
     generated_pairs = expand(pairs, definitions)

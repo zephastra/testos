@@ -1,0 +1,101 @@
+/* React Flow owns transforms, selection, port hit areas and the viewport. */
+.os-shell .flow-stage .wf-scroll { background: var(--bg); position:relative; outline:none }
+.flow-stage .react-flow {
+  --xy-background-color:var(--bg);
+  --xy-selection-background-color:color-mix(in srgb,var(--primary) 12%,transparent);
+  --xy-selection-border:1px solid var(--primary);
+  --xy-minimap-background-color:var(--surface);
+  --xy-connectionline-stroke:var(--primary);
+  --xy-connectionline-stroke-width:2;
+}
+.os-shell .flow-stage .react-flow .wf-node {
+  position:relative;
+  width:100%;height:100%;
+  border:1px solid var(--border-strong);border-radius:12px;
+  overflow:visible;padding:0;
+  background:var(--surface); box-shadow:var(--shadow);
+  cursor:grab;user-select:none;
+}
+.os-shell .flow-stage .react-flow .wf-node[data-active=true] {border-color:var(--wire);box-shadow:0 0 0 3px color-mix(in srgb,var(--wire) 20%,transparent)}
+.os-shell .flow-stage .react-flow .wf-node[data-loose=true]:not([data-active=true]) {border-style:dashed}
+.os-shell .flow-stage .in-source {--wire:var(--info);--state:var(--muted)}
+.os-shell .flow-stage .in-source[data-type=project] {--wire:var(--primary)}
+.os-shell .flow-stage .in-source:is([data-type=samples],[data-type=dataset]) {--wire:var(--success)}
+.os-shell .flow-stage .in-source[data-type=criterion] {--wire:var(--warning)}
+.os-shell .flow-stage .react-flow .wf-body {height:156px;cursor:grab}
+.os-shell .flow-stage .react-flow .wf-head {cursor:grab}
+.os-shell .flow-stage .react-flow .wf-head:active,.os-shell .flow-stage .react-flow .wf-body:active {cursor:grabbing}
+.os-shell .flow-stage .react-flow .wf-body span {margin-top:7px;max-height:35px}
+.os-shell .flow-stage .react-flow .wf-body small {height:29px}
+.rf-socket {position:absolute;left:0;right:0;height:0;pointer-events:none;display:flex;align-items:center}
+.rf-socket>span,.os-shell .flow-stage .rf-format{font-size:11px;color:var(--muted);line-height:16px;padding:0 14px}
+.rf-out {justify-content:flex-end}
+.rf-socket[data-bound=true]>span,.rf-socket[data-lit=true]>span {color:var(--port)}
+.os-shell .rf-socket .react-flow__handle {
+  top:0; width:14px;height:14px;min-width:0;min-height:0;border:2px solid var(--port);
+  border-radius:50%;background:var(--surface);cursor:crosshair;
+}
+.rf-socket[data-bound=true] .react-flow__handle{box-shadow:inset 0 0 0 2px var(--surface)}
+.os-shell .rf-socket:is([data-bound=true],[data-lit=true]) .react-flow__handle,.os-shell .rf-socket .react-flow__handle:hover {background:var(--port)}
+.os-shell .rf-socket[data-lit=true] .react-flow__handle,.os-shell .rf-socket .react-flow__handle:is(:hover,.valid) {outline:4px solid color-mix(in srgb,var(--port) 28%,transparent)}
+.os-shell .rf-socket .react-flow__handle.valid {outline-width:7px}
+.os-shell .flow-stage .rf-format {position:absolute;left:0;top:127px;pointer-events:none}
+.react-flow__edge:is(:hover,.selected) .react-flow__edgeupdater-target {fill:var(--surface);stroke:var(--primary);stroke-width:2;cursor:grab}
+.react-flow__edge:hover .react-flow__edge-path {filter:drop-shadow(0 0 3px var(--primary))}
+.react-flow__edge .react-flow__edge-interaction {cursor:pointer}
+.os-shell .react-flow__minimap.flow-map {margin:0;right:14px;bottom:16px;padding:0;width:auto;height:auto;overflow:hidden}
+.os-shell .react-flow__minimap.flow-map svg {width:132px;height:82px}
+.os-shell .flow-stage .react-flow__attribution {font-size:9px;bottom:0;right:5px; color:var(--muted);background:transparent}
+.os-shell .flow-stage .react-flow__attribution a{color:inherit}
+.os-shell .flow-stage .flow-library .in-library .in-option {display:grid;grid-template-columns:18px minmax(0,1fr) 16px}
+.flow-stage .react-flow__nodesselection-rect {pointer-events:none}
+.rf-menu {position:absolute;z-index:30;display:grid;padding:5px;width:156px;border:var(--hairline);border-radius:10px;background:var(--surface);box-shadow:var(--shadow)}
+.os-shell .rf-menu button {border:0;text-align:left;padding:9px 12px;border-radius:6px;color:var(--text);background:none}
+.os-shell .rf-menu button:hover {background:var(--surface-soft);color:var(--primary)}
+.wf-project-badge, .wf-review-owner {
+  display:inline-flex; align-items:center; gap:6px; color:var(--accent);
+  background:var(--surface); border:1px solid var(--border); border-radius:8px;
+  font-size:12px; min-height:32px; padding:6px 9px; cursor:pointer;
+}
+.wf-project-badge {min-width:36px;max-width:min(14cqw,180px)}
+.wf-project-badge span {white-space:nowrap; overflow:hidden; text-overflow:ellipsis}
+.wf-project-badge svg,.wf-review-owner svg {flex-shrink:0}
+.wf-project-badge:hover,.wf-review-owner:hover {border-color:currentColor}
+.wf-project-fields {display:grid;gap:10px;margin-block:4px 14px;min-width:0}
+.wf-project-fields label {display:grid;gap:6px;min-width:0}
+.wf-project-fields :is(select,input) {min-width:0;width:100%}
+.wf-project-fields small {font-weight:400;color:var(--muted)}
+.wf-project-fields [role=alert] {color:var(--danger)}
+@container (max-width:960px) {
+  .wf-project-badge span {display:none}
+  .wf-project-badge {width:36px}
+}
+@container (max-width:760px) {
+  .os-shell .test-start[data-mode="graph"] .wf-actions .wf-project-badge {grid-column:1; grid-row:1; margin-left:110px}
+  .os-shell .test-start[data-mode="graph"] .wf-actions input[aria-label] {margin-left:150px;max-width:calc(100% - 150px)}
+}
+.flow-stage[data-narrow=true] .flow-tip {display:none}
+.flow-stage[data-narrow=true] .flow-dock {right:12px;left:auto;transform:none}
+.os-shell .flow-stage[data-narrow=true] .react-flow__minimap.flow-map {bottom:66px}
+.os-shell .flow-stage[data-small=true] .flow-map {display:none}
+.flow-stage[data-small=true] .flow-zoom {bottom:64px}
+.flow-inspector .input-port-row,.flow-inspector .source-import {
+  display:grid; width:100%; min-width:0; text-align:left; gap:8px; padding:12px;
+  color:inherit; background:color-mix(in srgb,var(--primary) 5%,transparent);
+  border:1px solid var(--border); border-radius:10px; overflow-wrap:anywhere;
+}
+.flow-inspector .input-port-row {grid-template-columns:1fr auto;cursor:pointer;white-space:normal}
+.flow-inspector .input-port-row:hover {border-color:var(--primary)}
+.flow-inspector .input-port-row small {grid-column:1/-1}
+.flow-inspector .input-port-row span,.source-import summary {color:var(--primary)}
+.flow-inspector .source-import summary {cursor:pointer}
+.flow-inspector .source-import>* {min-width:0}
+.source-import .mapping-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.source-import .mapping-grid :is(pre,small,strong) {grid-column:1/-1;margin:0;white-space:pre-wrap}
+.source-import .mapping-grid :is(label,select,input) {width:100%;min-width:0}
+.flow-inspector .source-import [role=alert] {color:var(--danger)}
+.flow-inspector .source-import .import-file {position:relative;display:flex;align-items:center;justify-content:center;cursor:pointer;overflow:hidden}
+.flow-inspector .import-file:focus-within {outline:2px solid var(--primary)}
+.flow-inspector .source-import .import-file input {position:absolute;inset:0;opacity:0;margin:0;width:100%;height:100%;cursor:pointer}
+.flow-inspector .source-import .mapping-grid .button {min-width:0;white-space:normal}
+.flow-inspector .source-import button.input-port-row {display:block}

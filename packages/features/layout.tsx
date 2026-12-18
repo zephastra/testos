@@ -31,6 +31,7 @@ export function Shell({
   commands,
   overlay,
   header,
+  windowControls,
   children,
   wide,
   disabled,
@@ -47,6 +48,7 @@ export function Shell({
   commands?: ReactNode;
   overlay: ReactNode;
   header?: ReactNode;
+  windowControls?: ReactNode;
   children: ReactNode;
   wide?: boolean;
   disabled?: boolean;
@@ -109,6 +111,7 @@ export function Shell({
             <div className="os-account">{account}</div>
           </>
         )}
+        {windowControls}
       </header>
       <nav className="os-rail" aria-label={tr("应用栏")}>
         {[

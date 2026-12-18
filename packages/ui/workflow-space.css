@@ -215,9 +215,7 @@
   top: 24px;
   pointer-events: none;
 }
-.flow-stage {
-  container-type: inline-size;
-}
+/* The stage width is observed independently from the nested inspector. */
 @container (max-width: 720px) {
   .flow-map {
     bottom: 66px;
@@ -569,7 +567,7 @@
 .flow-stage .wf-body em:before {content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
 .os-shell .wf-layout > .flow-inspector {
   display:flex;flex-direction:column;overflow:hidden;gap:0;padding:0;
-  background:var(--surface);container-type:inline-size;
+  background:var(--surface);
 }
 .flow-inspector > [role=separator] {z-index:1}
 .os-shell .flow-inspector .node-header {padding:15px 14px 13px 18px;gap:8px;min-height:66px;border-bottom:var(--hairline)}
@@ -635,12 +633,10 @@
 .os-shell .flow-inspector .node-footer button {font-size:12px;min-height:34px;padding:6px 9px;white-space:nowrap}
 .node-footer .node-delete {color:var(--danger);border-radius:7px}
 .node-footer .node-delete:hover {background:var(--danger-soft)}
-@container (max-width:290px) {
-  .os-shell .flow-inspector .node-footer {padding:8px}
-  .os-shell .flow-inspector .node-footer button {padding:4px;font-size:11px}
-  .node-footer svg {display:none}
-  .node-tabs {padding-inline:4px;gap:1px}
-}
+.os-shell .flow-inspector[data-compact=true] .node-footer {padding:8px}
+.os-shell .flow-inspector[data-compact=true] .node-footer button {padding:4px;font-size:11px}
+.flow-inspector[data-compact=true] .node-footer svg {display:none}
+.flow-inspector[data-compact=true] .node-tabs {padding-inline:4px;gap:1px}
 .node-recents {display:flex;align-items:center;gap:6px;margin:10px 0}
 .node-recents button {padding:7px;background:var(--surface-soft);border:var(--hairline);border-radius:7px}
 .node-group {border-top:var(--hairline);padding:6px 0}

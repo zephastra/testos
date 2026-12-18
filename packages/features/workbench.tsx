@@ -15,7 +15,21 @@ import {
 } from "lucide-react";
 import { translate as tr, useLocale } from "@testos/i18n";
 import { EvidenceTabs } from "./workspace";
-import { ReportSummary } from "./panels";
+import { useState, useEffect } from "react";
+import {
+  ChevronLeft,
+  ChevronRight,
+  ZoomIn,
+  ZoomOut,
+  Expand,
+  PanelLeft,
+  PanelRight,
+  Terminal,
+} from "lucide-react";
+import { category, measures, type CheckLine } from "@testos/platform/report";
+import { Dossier } from "./dossier";
+const types = ["pass", "fail", "skip", "unknown"] as const;
+const labels = ["通过", "失败或受阻", "未执行", "无法判定"];
 export const defaultSizes = { tree: 210, assistant: 340, console: 180 };
 const paneLimits = {
   tree: [160, 340],
@@ -348,25 +362,247 @@ export function Evidence({
   focus,
   failure,
   children,
+  rows = [],
+  active,
+  onPick,
+  viewer,
+  tools,
 }: {
   description: string;
   focus?: boolean;
   failure?: { title: string; reason: Node; action?: Node };
-  children: Node;
+  children?: Node;
+  rows?: CheckLine[];
+  active?: number | null;
+  onPick?: (id: number) => void;
+  viewer?: Node;
+  tools?: Node;
 }) {
   useLocale();
+  const [filter, filterBy] = useState("");
+  const [zoom, scale] = useState(1);
+  const [full, expand] = useState(false);
+  const [reference, pin] = useState("");
+  const [canPin, allowPin] = useState(false);
+  const media = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = media.current;
+    if (!root) return;
+    function changed() {
+      const img = root?.querySelector("img");
+      allowPin(!!img?.complete && !!img.naturalWidth);
+    }
+    const observer = new MutationObserver(changed);
+    observer.observe(root, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["src"],
+    });
+    root.addEventListener("load", changed, true);
+    changed();
+    return () => {
+      observer.disconnect();
+      root.removeEventListener("load", changed, true);
+    };
+  }, [full]);
+  function compare() {
+    if (reference) {
+      pin("");
+      return;
+    }
+    const img = media.current?.querySelector("img");
+    if (
+      !img?.naturalWidth ||
+      (!img.src.startsWith("blob:") && !img.src.startsWith("data:image/png"))
+    )
+      return;
+    const canvas = document.createElement("canvas");
+    const ratio = Math.min(
+      1,
+      2200 / Math.max(img.naturalWidth, img.naturalHeight),
+    );
+    canvas.width = Math.ceil(img.naturalWidth * ratio);
+    canvas.height = Math.ceil(img.naturalHeight * ratio);
+    canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+    pin(canvas.toDataURL("image/png"));
+  }
+
+  const [tab, setTab] = useState("notes");
+  const [show, left] = useState(true),
+    [info, right] = useState(true);
+  const [sizes, setSizes] = useState([196, 216, 128]);
+  const first = rows.find((r) => category(r.status) === "fail") || rows[0];
+  const row = rows.find((r) => r.id === active) || first;
+  const pos = rows.findIndex((r) => r === row);
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    try {
+      const s = JSON.parse(
+        localStorage.getItem("testos.evidence.layout.1") || "null",
+      );
+      if (
+        Array.isArray(s) &&
+        s.length === 3 &&
+        s.every((v) => Number.isFinite(v) && v >= 90 && v <= 400)
+      )
+        setSizes(s);
+    } catch {}
+  }, []);
+  useEffect(() => {
+    scale(1);
+  }, [row?.id]);
+  useEffect(() => {
+    if (full) dialog.current?.showModal();
+  }, [full]);
+  function resize(i: number, next: number) {
+    const values = sizes.map((v, k) =>
+      k === i ? Math.max(i === 2 ? 90 : 150, Math.min(360, next)) : v,
+    );
+    setSizes(values);
+    try {
+      localStorage.setItem("testos.evidence.layout.1", JSON.stringify(values));
+    } catch {}
+  }
+  const divider = (i: number) => (
+    <div
+      className={"ev-grip g" + i}
+      role="separator"
+      tabIndex={0}
+      aria-label={tr(["检查列表", "检查详情", "执行日志"][i])}
+      aria-orientation={i === 2 ? "horizontal" : "vertical"}
+      onKeyDown={(e) => {
+        if (e.key.startsWith("Arrow")) {
+          e.preventDefault();
+          resize(
+            i,
+            sizes[i] +
+              (["ArrowRight", "ArrowDown"].includes(e.key) ? 1 : -1) *
+                (i ? -12 : 12),
+          );
+        }
+      }}
+      onPointerDown={(e) => {
+        e.currentTarget.setPointerCapture(e.pointerId);
+        e.currentTarget.dataset.start = String(
+          (i === 2 ? e.clientY : e.clientX) - (i ? -1 : 1) * sizes[i],
+        );
+      }}
+      onPointerMove={(e) => {
+        if (e.currentTarget.hasPointerCapture(e.pointerId))
+          resize(
+            i,
+            ((i === 2 ? e.clientY : e.clientX) -
+              Number(e.currentTarget.dataset.start)) *
+              (i ? -1 : 1),
+          );
+      }}
+    />
+  );
+  const visible = rows.filter((r) => !filter || category(r.status) === filter);
+  const screen = (
+    <div className="ev-view" style={{ "--ev-zoom": zoom } as CSSProperties}>
+      <div className="ev-nav">
+        <button
+          disabled={pos <= 0}
+          aria-label={tr("上一步")}
+          onClick={() => onPick?.(rows[pos - 1].id)}
+        >
+          <ChevronLeft size={15} />
+        </button>
+        <span>
+          {pos + 1} / {rows.length}
+        </span>
+        <button
+          disabled={pos < 0 || pos >= rows.length - 1}
+          aria-label={tr("下一步")}
+          onClick={() => onPick?.(rows[pos + 1].id)}
+        >
+          <ChevronRight size={15} />
+        </button>
+        <strong>{row?.label}</strong>
+        {(reference || canPin) && (
+          <button onClick={compare}>
+            {tr(reference ? "取消对照" : "固定对照画面")}
+          </button>
+        )}
+        <button
+          aria-label={tr("缩小")}
+          onClick={() => scale(Math.max(0.5, zoom - 0.25))}
+        >
+          <ZoomOut size={15} />
+        </button>
+        <button onClick={() => scale(1)}>{Math.round(zoom * 100)}%</button>
+        <button
+          aria-label={tr("放大")}
+          onClick={() => scale(Math.min(4, zoom + 0.25))}
+        >
+          <ZoomIn size={15} />
+        </button>
+        <button
+          aria-label={tr(full ? "关闭" : "全屏")}
+          onClick={() => expand(!full)}
+        >
+          <Expand size={15} />
+        </button>
+      </div>
+      <div className="ev-media">
+        <div style={{ zoom }} className={reference ? "ev-pair" : undefined}>
+          {reference && (
+            <figure>
+              <figcaption>{tr("对照画面")}</figcaption>
+              <img alt={tr("对照画面")} src={reference} />
+            </figure>
+          )}
+          <div ref={media}>
+            {reference && <strong>{tr("已选画面")}</strong>}
+            {viewer ??
+              (row ? (
+                <div className="ev-code">
+                  <code>{row.label}</code>
+                  <p>{row.note}</p>
+                  <pre>{JSON.stringify(row.raw, null, 2)}</pre>
+                </div>
+              ) : (
+                <p>{description}</p>
+              ))}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
   return (
     <>
       <div className="ws-section-head">
-        <div>
-          <h2>{tr("执行画面与检查证据")}</h2>
-          <p>{description}</p>
+        <h2>{tr("检查与证据")}</h2>
+        <div className="ev-nav">
+          {focus && <span>{tr("专注模式")}</span>}
+          <button
+            aria-pressed={show}
+            aria-label={tr("检查列表")}
+            onClick={() => left(!show)}
+          >
+            <PanelLeft size={15} />
+          </button>
+          <button
+            aria-pressed={info}
+            aria-label={tr("检查详情")}
+            onClick={() => right(!info)}
+          >
+            <PanelRight size={15} />
+          </button>
+          <button
+            aria-pressed={!!tab}
+            aria-label={tr("执行日志")}
+            onClick={() => setTab(tab ? "" : "notes")}
+          >
+            <Terminal size={15} />
+          </button>
         </div>
-        {focus && <span className="os-pill">{tr("专注模式")}</span>}
       </div>
       {failure && (
         <div className="ws-failure-banner">
-          <TriangleAlert size={18} />
+          <TriangleAlert size={17} />
           <div>
             <strong>{failure.title}</strong>
             <p>{failure.reason}</p>
@@ -374,42 +610,117 @@ export function Evidence({
           {failure.action}
         </div>
       )}
+      <div
+        className="ev"
+        style={
+          {
+            "--ev-left": show ? sizes[0] + "px" : "0px",
+            "--ev-right": info ? sizes[1] + "px" : "0px",
+            "--ev-height": sizes[2] + "px",
+          } as CSSProperties
+        }
+      >
+        <div className="ev-body">
+          {show && (
+            <aside className="ev-list">
+              <select
+                aria-label={tr("筛选检查")}
+                value={filter}
+                onChange={(e) => filterBy(e.target.value)}
+              >
+                <option value="">
+                  {tr("全部检查")} · {rows.length}
+                </option>
+                {types.map((t, i) => (
+                  <option key={t} value={t}>
+                    {tr(labels[i])}
+                  </option>
+                ))}
+              </select>
+              <Checks
+                rows={visible.map((r) => ({
+                  id: r.id,
+                  label: r.label,
+                  passed:
+                    category(r.status) === "pass"
+                      ? true
+                      : category(r.status) === "fail"
+                        ? false
+                        : undefined,
+                  active: r === row,
+                  select: () => onPick?.(r.id),
+                  status: r.status,
+                }))}
+                empty={<p>{tr("暂无记录")}</p>}
+              />
+            </aside>
+          )}
+          {show && divider(0)}
+          {full ? (
+            <dialog
+              className="ev-dialog"
+              ref={dialog}
+              onClose={() => expand(false)}
+            >
+              {screen}
+            </dialog>
+          ) : (
+            screen
+          )}
+          {info && divider(1)}
+          {info && (
+            <aside className="ev-info">
+              <strong>{tr("检查详情")}</strong>
+              {row ? (
+                <dl>
+                  {[
+                    [tr("状态"), row.status],
+                    [tr("预期"), row.expected],
+                    [tr("实际"), row.observed],
+                    [tr("依据"), row.source],
+                  ].map(([k, v]) => (
+                    <div key={k}>
+                      <dt>{k}</dt>
+                      <dd>{v || tr("未提供")}</dd>
+                    </div>
+                  ))}
+                </dl>
+              ) : (
+                <p>{description}</p>
+              )}
+              {tools}
+            </aside>
+          )}
+        </div>
+        {tab && (
+          <div className="ev-bottom">
+            {divider(2)}
+            <div className="ev-nav">
+              <button
+                aria-pressed={tab === "notes"}
+                onClick={() => setTab("notes")}
+              >
+                {tr("执行日志")}
+              </button>
+              <button
+                aria-pressed={tab === "raw"}
+                onClick={() => setTab("raw")}
+              >
+                {tr("原始数据")}
+              </button>
+            </div>
+            <pre key={row?.id}>
+              {tab === "raw"
+                ? JSON.stringify(row?.raw ?? null, null, 2)
+                : row?.note || tr("此项没有关联日志")}
+            </pre>
+          </div>
+        )}
+      </div>
       {children}
     </>
   );
 }
-// Keep observed values literal. No inferred units, thresholds or verdicts.
-function Measurements({ value }: { value: unknown }) {
-  const fields: [string, string][] = [];
-  function collect(node: unknown, path: string, depth: number) {
-    if (fields.length >= 12 || depth > 4) return;
-    if (node !== null && typeof node === "object") {
-      for (const [key, child] of Object.entries(node)) {
-        if (fields.length >= 12) break;
-        collect(child, path ? path + " / " + key : key, depth + 1);
-      }
-    } else if (node != null && String(node).length <= 80 && String(node).trim()) {
-      fields.push([path || tr("实际测量指标"), String(node)]);
-    }
-  }
-  collect(value, "", 0);
-  return (
-    <section className="ws-measures">
-      {fields.length > 0 && (
-        <dl>
-          {fields.map(([name, text], i) => (
-            <div key={i}><dt>{name}</dt><dd>{text}</dd></div>
-          ))}
-        </dl>
-      )}
-      <details open={!fields.length}>
-        <summary>{tr("全部原始指标")}</summary>
-        <pre>{JSON.stringify(value, null, 2)}</pre>
-      </details>
-    </section>
-  );
-}
-
 export function RunReport({
   states,
   action,
@@ -417,34 +728,55 @@ export function RunReport({
   fields,
   observations,
   children,
+  rows = [],
+  inspect,
+  title,
+  gaps = [],
+  extras,
+  analysis,
+  advice,
 }: {
   states: string[];
   action?: Node;
   id: string;
-  fields: [string, Node][];
+  fields: [string, string][];
   observations?: unknown;
-  children: Node;
+  children?: Node;
+  rows?: CheckLine[];
+  inspect?: (id: number) => void;
+  title?: string;
+  gaps?: string[];
+  extras?: Node;
+  analysis?: string[];
+  advice?: Node;
 }) {
   useLocale();
   return (
-    <>
-      <ReportSummary states={states} action={action}>
-        <dt>{tr("运行 ID")}</dt>
-        <dd>{id}</dd>
-        {fields.map(([name, value], i) => (
-          <Fragment key={i}>
-            <dt>{name}</dt>
-            <dd>{value}</dd>
-          </Fragment>
-        ))}
-      </ReportSummary>
+    <Dossier
+      key={id}
+      data={{
+        schema: "testos.report.v1",
+        id,
+        title: title || tr("运行报告"),
+        states,
+        rows,
+        scope: fields,
+        gaps,
+        measurements: measures(observations),
+        analysis,
+      }}
+      inspect={inspect}
+      action={action}
+      advice={advice}
+      extras={extras}
+    >
       {observations != null && (
-        <>
-          <h3>{tr("实际测量指标")}</h3>
-          <Measurements value={observations} />
-        </>
+        <details>
+          <summary>{tr("全部原始指标")}</summary>
+          <pre>{JSON.stringify(observations, null, 2)}</pre>
+        </details>
       )}
       {children}
-    </>
+    </Dossier>
   );
 }

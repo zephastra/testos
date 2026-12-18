@@ -1,4 +1,5 @@
 import { ProjectProvider, ProjectSurface } from "@testos/features/project-space";
+import { WindowControls } from "./WindowControls";
 import { Shell } from "@testos/features/layout";
 import { AgentCenter } from "@testos/features/centers";
 import {readProject} from "./workflow-project";
@@ -61,7 +62,7 @@ function App() {
           open:()=>h.result.root?void ui.run("report",h.result):ui.show(h.result)
         })),
         scope:"desktop:"+(root||"local"),root,manage:true,pick:()=>call("pick"),visit,page:remote||busy?"":Object.keys(local).find(k=>local[k]===tab)||""}}>
-      <Shell
+      <Shell windowControls={<WindowControls/>}
         agent={remote?undefined:{
           scope:root||"local",page:String(tab),
           ask:(payload,digest)=>call("workspace_ask",{payload,digest}),
@@ -175,10 +176,18 @@ function App() {
           ) : tab === 10 ? (
             <NewTest key={JSON.stringify([root,ui.taskGoal])} initialGoal={ui.taskGoal}
               projectName={p?.project} projectRoot={root}
-              reviewProject={async (current,path)=>{
+              measure={async(n,approved)=>{
+                const r=await call(approved?"quick_run":"quick_preview",{url:n.url,quick:n.quick,approved});
+                if(!approved)return r;
+                if(r.plan!==approved||!r.id||!r.sha)throw Error("Invalid measurement");
+                const verdict=r.validity==="VALID"&&["PASS","FAIL"].includes(r.outcome)?r.outcome:"INCONCLUSIVE";
+                return {digest:approved,version:"",proof:{state:verdict==="PASS"?"done":"review",verdict,
+                  note:verdict,id:r.id,hash:r.sha,detail:JSON.stringify({metrics:r.observations.metrics,reasons:r.reasons})}};
+              }}
+              reviewProject={async (current,path,watch)=>{
                 const selected=path||(current?root:await call("pick"));
                 if(!selected) return;
-                return readProject(selected,selected===root?p?.python_override||"":"");
+                return readProject(selected,selected===root?p?.python_override||"":"",watch);
               }}
               teamTarget={()=>team("/ai-tests")} scope={"desktop:"+(root||"local")} port={req => call("ui_tour", req.action.startsWith("job_") ? {...req,project:root} : req)} intent={() => visit("ai")}
               navigate={page=>page==="regressions"?team("/regressions"):visit(page==="projects"?"spaces":page==="reports"?"evidence":page)}

@@ -2,10 +2,10 @@ import {
   Workbench,
   RunReport,
   Evidence,
-  Checks,
   defaultSizes,
   boundPane,
 } from "@testos/features/workbench";
+import { displayValue, type CheckLine } from "@testos/platform/report";
 import { PanelRight } from "lucide-react";
 import { useState } from "react";
 import { RunHeader } from "@testos/features/panels";
@@ -35,8 +35,35 @@ export function ReportPage({ ui }: { ui: DesktopContext }) {
   } = ui;
   const [assistant, setAssistant] = useState(true);
   const [sizes, resize] = useState(defaultSizes);
-  const [selected, select] = useState<number | null>(null);
+  const [selection, choose] = useState<{ run: Row; index: number }>();
+  const [insight, remember] = useState<{
+    run: Row;
+    model: string;
+    lines: string[];
+  }>();
+  const selected = selection?.run === result ? selection?.index : undefined;
+  const select = (index: number) => choose({ run: result!, index });
   if (!result) return <p>{t("尚未选择运行记录", "No run selected")}</p>;
+  const lines: CheckLine[] = (result.cases || []).map((c: Row, id: number) => ({
+    id,
+    label: c.test || c.function || "#" + (id + 1),
+    status: c.status || "NOT_ASSESSED",
+    expected: displayValue(c.expected),
+    observed: displayValue(c.actual),
+    note:
+      c.runs
+        ?.map(
+          (r: Row, i: number) =>
+            "#" + (i + 1) + " · " + r.status + "   " + (r.reason || ""),
+        )
+        .join("\n") || c.reason,
+    raw: c,
+    source: displayValue(c.basis) || displayValue(result.pinned?.method),
+  }));
+  const active =
+    lines.find((r) => r.id === selected) ||
+    lines.find((r) => r.status === "BLOCK") ||
+    lines[0];
   const hasAdvice = !!result.cases?.some((c: Row) => c.runs?.length);
   const tabs = ["plan", "evidence", "report"];
   return (
@@ -80,6 +107,9 @@ export function ReportPage({ ui }: { ui: DesktopContext }) {
               models={models}
               t={t}
               task="diagnose"
+              onFinding={(lines) =>
+                remember({ run: result, model: models.active, lines })
+              }
               open={() => visit("settings")}
               data={{
                 language: locale,
@@ -145,12 +175,42 @@ export function ReportPage({ ui }: { ui: DesktopContext }) {
           <RunReport
             states={[result.gate]}
             id={result.report || "—"}
-            fields={[[tr("测试计划"), result.plan || "—"]]}
+            title={result.projectName || tr("本地测试报告")}
+            fields={[
+              [tr("测试计划"), result.plan || "—"],
+              [tr("项目"), result.projectName || "—"],
+              [tr("测试方式"), result.pinned?.method || "—"],
+            ]}
+            analysis={
+              insight &&
+              insight.run === result &&
+              insight.model === models.active
+                ? insight.lines
+                : undefined
+            }
+            rows={lines}
+            gaps={result.gap ? [String(result.gap)] : []}
+            inspect={(id) => {
+              select(id);
+              setView(1);
+            }}
+            advice={
+              hasAdvice && (
+                <button
+                  className={secondary}
+                  onClick={() => setAssistant(true)}
+                >
+                  {tr("打开诊断助手")}
+                </button>
+              )
+            }
             observations={result.counts}
           >
             {!!result.cases?.length && (
               <section className="ws-case-report">
-                <h3>{tr("实际检查")} · {result.cases.length}</h3>
+                <h3>
+                  {tr("实际检查")} · {result.cases.length}
+                </h3>
                 {result.cases.map((c: Row, index: number) => (
                   <details key={index}>
                     <summary>
@@ -158,18 +218,67 @@ export function ReportPage({ ui }: { ui: DesktopContext }) {
                       <StatusBadge status={c.status || "—"} />
                     </summary>
                     {c.runs?.map((round: Row, i: number) => (
-                      <p key={i}>#{i + 1} · {round.status || "—"} {round.reason}</p>
+                      <p key={i}>
+                        #{i + 1} · {round.status || "—"} {round.reason}
+                      </p>
                     ))}
                     <Raw data={c} title={tr("查看检查明细")} />
                   </details>
                 ))}
               </section>
             )}
-            <Raw data={{ ...result, replay: undefined, pinned: undefined }} title={tr("完整报告")} />
+            <Raw
+              data={{ ...result, replay: undefined, pinned: undefined }}
+              title={tr("完整报告")}
+            />
           </RunReport>
         </>
       ) : (
         <Evidence
+          key={result.report || "local"}
+          rows={lines}
+          active={active?.id}
+          onPick={select}
+          tools={
+            hasAdvice && (
+              <button className={secondary} onClick={() => setAssistant(true)}>
+                {tr("打开诊断助手")}
+              </button>
+            )
+          }
+          viewer={
+            active && (
+              <div className="ev-code">
+                <strong>{active.label}</strong>
+                {(active.raw as Row)?.runs?.map((r: Row, i: number) => (
+                  <section key={i}>
+                    <StatusBadge
+                      status={r.status === "ASSERTION" ? "FAIL" : r.status}
+                    />{" "}
+                    #{i + 1}
+                    {r.tests != null && (
+                      <span>
+                        {" "}
+                        · {tr("每轮运行用例")} {r.tests}
+                      </span>
+                    )}
+                    <p>{r.reason}</p>
+                    {r.failed?.length > 0 && (
+                      <pre>{JSON.stringify(r.failed, null, 2)}</pre>
+                    )}
+                    {r.observed?.edges?.map(([a, b, n]: any, j: number) => (
+                      <p key={j}>
+                        {a} → {b} × {n}
+                      </p>
+                    ))}
+                  </section>
+                ))}
+                {!(active.raw as Row)?.runs?.length && (
+                  <pre>{JSON.stringify(active.raw, null, 2)}</pre>
+                )}
+              </div>
+            )
+          }
           description={t(
             "查看本地检查、运行轮次和原始证据。",
             "Review local checks, rounds and recorded evidence.",
@@ -274,64 +383,7 @@ export function ReportPage({ ui }: { ui: DesktopContext }) {
               ))}
             </>
           )}
-          {!!result.cases?.length && (
-            <Checks
-              rows={result.cases.map((c: Row, i: number) => ({
-                id: i,
-                label: (
-                  <>
-                    #{i + 1} · {c.test || c.function}
-                  </>
-                ),
-                active: selected === i,
-                select: () => select(selected === i ? null : i),
-                passed:
-                  c.status === "PASS"
-                    ? true
-                    : c.status === "BLOCK"
-                      ? false
-                      : undefined,
-                status: (
-                  <>
-                    {c.runs?.map((r: Row, j: number) => (
-                      <StatusBadge
-                        key={j}
-                        status={r.status === "ASSERTION" ? "FAIL" : r.status}
-                      />
-                    )) || <StatusBadge status={c.status} />}
-                  </>
-                ),
-                details: (
-                  <div>
-                    {c.runs?.[0]?.reason && <p>{c.runs[0].reason}</p>}
-                    {c.runs?.[0]?.tests != null && (
-                      <small>
-                        {t("每轮运行用例", "Tests per run")} · {c.runs[0].tests}
-                      </small>
-                    )}
-                    {c.runs?.[0]?.observed?.edges?.length > 0 && (
-                      <div className="edges">
-                        <strong>{t("首次运行链路", "First run trace")}</strong>
-                        {c.runs[0].observed.edges.map(
-                          ([a, b, n]: any, j: number) => (
-                            <small key={j}>
-                              {a} → {b} × {n}
-                            </small>
-                          ),
-                        )}
-                      </div>
-                    )}
 
-                    {selected === i ? (
-                      <pre>{JSON.stringify(c, null, 2)}</pre>
-                    ) : (
-                      <Raw data={c} title={details} />
-                    )}
-                  </div>
-                ),
-              }))}
-            />
-          )}
           {p &&
             result.gate === "BLOCK" &&
             !!result.plan &&

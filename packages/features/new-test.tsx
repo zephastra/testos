@@ -37,9 +37,17 @@ import {
   type Proof,
 } from "@testos/platform/workflow";
 import {useProjects} from "./project-space";
-import {activeRuns as jobs,snapshot,localURL,projectOf,type RecordLog} from "@testos/platform/projects";
+import {useTaskProject} from "./task-project";
+import {activeRuns as jobs,snapshot,localURL,statusOf,type RecordLog,type Saved} from "@testos/platform/projects";
 import {ProjectMethods} from "./project-methods";
 import { NodeInspector, ScenarioDetails } from "./node-inspector";
+import {initialLoad,quickSummary,quickGap,QuickSettings} from "./quick-settings";
+import {LooseEditor,newInput,type LooseInput} from "./loose-input";
+import {disconnect,joinInput,reconcile,type Pin,type Positions} from "./graph-inputs";
+import {InputPanel} from "./input-panel";
+import {bindInput,detach,sources,editInputs,inputLabels,inputUsage,valueOfInput,type InputKind} from "@testos/platform/inputs";
+import {EditorTabs,type DocumentProps} from "./editor-tabs";
+import {readSamples,sampleKey} from "@testos/platform/sample-data";
 import { WorkflowCanvas, arrange } from "./workflow-canvas";
 import {PlanContext, useAgentPage} from "./workspace-agent";
 import { goalUrl } from "./site-intent";
@@ -68,20 +76,28 @@ const status = {
   review: "待复核",
 };
 export function NewTest(input: StudioHost) {
-  const index=useProjects(), owner=index.current;
+  const index=useProjects();
+  return <EditorTabs key={JSON.stringify([input.scope,index.id])} Editor={WorkflowDocument} host={input}/>;
+}
+function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publish}:DocumentProps){
+  const index=useProjects();
+  const [nodes, set] = useState<Step[]>([]);
+  const [taskId, identify] = useState("");
+  const [project,setProject]=useState<ProjectRead>();
+  const ownership=useTaskProject(taskId,nodes,project?.root||input.projectRoot,project?.name||input.projectName);
+  const {owner,candidate}=ownership;
   const folders=owner?.targets.filter(t=>t.kind==="folder")||[];
   const sites=owner?.targets.filter(t=>t.kind==="web")||[];
   const host=owner&&!folders.some(t=>t.value===input.projectRoot)
     ? {...input,projectRoot:undefined,projectName:undefined,suite:undefined} : input;
   const [retest,retry]=useState<string>();
-  const inProject=(row:{taskId?:string;id:string})=>projectOf(index.info.b,host.scope,row)===index.id;
   useLocale();
   const { scope, port, paired, assets } = host;
   const [goalRef, reference] = useState("");
   const [requiredSuite, pinSuite] = useState<string>();
-  const [taskId, identify] = useState("");
+
   const [, refreshMigration] = useState(0);
-  const [project,setProject]=useState<ProjectRead>();
+
   const [method,setMethod]=useState<StudioHost["suite"]>();
   const suite=project ? method : host.suite;
   const projectPath=project?.root || host.projectRoot;
@@ -99,31 +115,144 @@ export function NewTest(input: StudioHost) {
   const [calls,count]=useState(0);
   const consumed=useRef<unknown>(null);
   const [inspecting,inspectingNow]=useState(false);
+  const scanRef=useRef<AbortController|null>(null);
+  const [scan,setScan]=useState<{stage:string;count:number;skipped:number;since:number}>();
+  const [elapsed,tick]=useState(0);
+  useEffect(()=>{
+    if(!scan)return;
+    const timer=setInterval(()=>tick(Math.floor((Date.now()-scan.since)/1000)),500);
+    return ()=>clearInterval(timer);
+  },[scan?.since]);
+  useEffect(()=>()=>scanRef.current?.abort(),[scope,index.id]);
+  function stopScan(){
+    scanRef.current?.abort();scanRef.current=null;setScan(undefined);say(tr("已取消扫描，原计划未更改"));
+  }
   async function inspectProject(current:boolean,rescan=false,path?:string){
     if(!host.reviewProject || working) return;
-    busy(true); say("");
+    scanRef.current?.abort();
+    const control=new AbortController();scanRef.current=control;
+    const since=Date.now();
+    const progress=(stage:string,count:number,skipped:number)=>{
+      if(!control.signal.aborted)setScan({stage,count,skipped,since});
+    };
+    tick(0);progress("select",0,0);say("");setConfirm(false);inspect(false);
     try{
-      const data=rescan&&project?.rescan ? await project.rescan() : await host.reviewProject(current,path);
-      if(!data || !alive.current || (host.sessionActive && !host.sessionActive()))return;
-      const linked=index.projects.find(p=>p.targets.some(t=>t.kind==="folder"&&t.value.toLowerCase()===data.root.toLowerCase()));
-      if(linked&&owner&&linked.id!==owner.id)throw Error(tr("此目录已关联其他项目。")+" "+linked.name);
-      setProject(data);
-      chooseMethod(data.suite);
+      const watch={signal:control.signal,progress};
+      const data=rescan&&project?.rescan ? await project.rescan(watch) : await host.reviewProject(current,path,watch);
+      if(control.signal.aborted||!data || !alive.current || (host.sessionActive && !host.sessionActive()))return;
+      setProject(data);requestInput(undefined);
+      stageLoose(rows=>rows.map(d=>d.kind==="project"?{...d,value:data.checks?.projectKey||""}:d));
+      // Scanning a directory is not approval to replace a version's fixed suite.
+      setMethod(data.suite);
+      propose(null);
+      pinSuite(previous => (originVersion || retest || parent || path) ? previous ?? data.suite?.id : data.suite?.id);
       setConfirm(false);inspect(false);
       observe(old=>[...old,"Review · "+data.summary.checked+" · "+data.summary.total+" · "+data.summary.audit]);
       update(undefined); notify({panel:"node"});
-    }catch(e){say(String(e))}finally{busy(false)}
+    }catch(e){if(!control.signal.aborted)say(String(e))}finally{
+      if(scanRef.current===control){scanRef.current=null;setScan(undefined)}
+    }
   }
   const [mode, show] = useState<"start" | "ui" | "graph">("start");
-  const [nodes, set] = useState<Step[]>([]);
-  const [past, history] = useState<Step[][]>([]);
+
+  const [positions,placeInputs]=useState<Positions>({});
+  type Frame={steps:Step[];inputs:LooseInput[];positions:Positions};
+  const [past, history] = useState<Frame[]>([]);
   const [selected, select] = useState("");
   const [wire, link] = useState("");
-  const [redo, future] = useState<Step[][]>([]);
+  const [loose,stageLoose]=useState<LooseInput[]>([]);
+  const [looseId,focusLoose]=useState("");
+  const selectedInput=loose.find(d=>d.id===looseId);
+  const currentSource=sources(nodes).find(s=>s.ref.id===looseId);
+  function frame():Frame{return {steps:nodes,inputs:loose,positions}}
+  function restoreFrame(f:Frame){placeInputs(f.positions);stageLoose(f.inputs);focusLoose("");requestInput(undefined);edit(f.steps,false)}
+  function editDraft(next:LooseInput[]){
+    edit(nodes);stageLoose(next);focusLoose("");
+  }
+  function composeInput(kind:InputKind,id?:string,at?:{x:number;y:number}){
+    if(!id&&loose.length>=16){say(tr("请先绑定或删除已有输入草稿"));return}
+    const d=id?loose.find(d=>d.id===id):newInput(kind,active);
+    if(!d)return;
+    if(!id){
+      if(kind==="project"){
+        const prior=loose.find(v=>v.kind==="project");
+        if(prior){focusLoose(prior.id);notify({panel:"node"});return}
+        d.value=project?.checks?.projectKey||"";
+      }
+      editDraft([...loose,d]);if(at)placeInputs(p=>({...p,[d.id]:at}));
+    }
+    focusLoose(d.id);inspect(false);setConfirm(false);say("");notify({panel:"node"});
+  }
+  function attachInput(from:string,to:string,old?:Pin,apply=false){
+    if(working)return;
+    const result=joinInput(nodes,loose,from,to,old,apply);
+    edit(result.nodes,true,result.drafts);
+    focusLoose(result.drafts.some(d=>d.id===from)?from:"");select(to);requestInput(undefined);notify({panel:"node"});
+  }
+  function cut(pin:Pin){
+    if(working)return;
+    const next=disconnect(nodes,loose,pin);
+    edit(next.nodes,true,next.drafts);focusLoose("");requestInput(undefined);
+  }
+  function dropSource(id:string){
+    const source=sources(nodes).find(s=>s.ref.id===id);
+    edit(source?nodes.map(n=>source.uses.includes(n)?detach(n,source.ref.kind):n):nodes,true,loose,id);
+    focusLoose("");requestInput(undefined);
+  }
+  function duplicate(id:string){
+    const source=sources(nodes).find(s=>s.ref.id===id);
+    const input=loose.find(d=>d.id===id)??(source&&reconcile([source.node],[],[]).find(d=>d.id===id));
+    if(input){
+      if(loose.length>=16)return;
+      const copy={...input,id:crypto.randomUUID(),targets:[],version:1};
+      editDraft([...loose,copy]);focusLoose(copy.id);notify({panel:"node"});return;
+    }
+    const row=nodes.find(n=>n.id===id);
+    if(!row||catalog[row.kind].protected||nodes.length>=24)return;
+    const copy={...row,id:crypto.randomUUID(),y:Math.min(positionLimit,Math.max(...nodes.map(n=>n.y))+236)};
+    edit([...nodes.map(n=>n.kind==="report"?{...n,after:[...n.after,copy.id]}:n),copy]);
+    select(copy.id);focusLoose("");
+  }
+  async function analysisPlan(){
+    if(!project?.prepare||!project.checks||working)return;
+    busy(true);
+    try{
+      const plan=await project.prepare({method:"analysis"});
+      const draft=loose.find(d=>d.kind==="project");
+      const target=nodes.find(n=>n.kind==="suite"&&draft?.targets?.includes(n.id))||nodes.find(n=>n.id===selected&&n.kind==="suite")||nodes.find(n=>n.kind==="suite");
+      const code=target||step("suite",0);
+      const prior=code.inputs?.find(r=>r.kind==="project");
+      const ref={kind:"project" as const,code:project.checks.projectKey,id:prior?.id||draft?.id||crypto.randomUUID(),version:prior?prior.version+Number(prior.code!==project.checks.projectKey):1};
+      const existing=nodes.map(n=>n===code||draft?.targets?.includes(n.id)||n.inputs?.some(r=>r.id===ref.id)?bindInput(n,ref,code):n);
+      const next=target?existing:arrange([bindInput(code,ref,code),...existing.map(n=>n.kind==="report"?{...n,after:[...n.after,code.id]}:n)]);
+      edit(parseSteps(next));chooseMethod(plan);
+
+      focusLoose("");select(code.id);requestInput(undefined);notify({panel:"node"});
+      say(tr("源码分析已加入工作流。预览后确认执行。"));
+    }catch(e){say(String(e))}finally{busy(false)}
+  }
+  const [inputRequest,requestInput]=useState<{id:string;kind:InputKind}>();
+  const [redo, future] = useState<Frame[]>([]);
   const [code, pair] = useState("");
-  const [name, rename] = useState("");
-  const [versions, library] = useState<Version[]>([]);
-  const [logs, records] = useState<Log[]>([]);
+  const [customName, rename] = useState("");
+  const testKinds=[...new Set(nodes.filter(n=>!["report","assertion"].includes(n.kind)).map(n=>n.kind))];
+  const autoName=ownership.defaultTitle(testKinds.length ? [
+    (testKinds.includes("suite") ? projectTitle : undefined) || candidate?.targets.find(t=>t.kind==="web"&&nodes.some(n=>n.url===t.value))?.name,
+    testKinds.length===1?title(testKinds[0]):tr("综合测试")
+  ].filter(Boolean).join(" · ") : "");
+  const name=customName.trim()||autoName;
+  const [editingName,editName]=useState(false);
+  const nameProps={value:editingName?customName:name,onFocus:()=>{if(!customName)rename(autoName);editName(true)},onBlur:()=>{if(customName===autoName)rename("");editName(false)},onChange:(e:{target:{value:string}})=>rename(e.target.value)};
+  // Reuse the same validated, scoped history that powers the project pages.
+  const historyRows = index.rows.filter(row => row.scope === scope && (!index.id || row.project === index.id));
+  const versions = historyRows.flatMap(row => row.version ? [row.version] : []);
+  const logs = historyRows.flatMap(row => row.run ? [row.run] : []);
+  // Saved versions retain their original project even in the all-projects view.
+  const savedRows = index.rows.flatMap(row => {
+    if (!row.version || row.scope !== scope) return [];
+    const profile = index.projects.find(p => p.id === row.project);
+    return profile?.archived ? [] : [{row, version: row.version, profile}];
+  });
   const [prompt, describe] = useState(host.initialGoal??"");
   const [target, setTarget] = useState(goalUrl(host.initialGoal??""));
   const [answer, respond] = useState("");
@@ -141,6 +270,9 @@ export function NewTest(input: StudioHost) {
   const [log, update] = useState<Log>();
   const [parent, resumedFrom] = useState<string>();
   const [activeJob, setActiveJob] = useState("");
+  const readOnly=!!project && (suite?.method==="analysis"||suite?.method==="syntax")&&nodes.every(n=>n.kind==="suite"||n.kind==="report");
+  const lock=readOnly?JSON.stringify([scope,"read",project?.root.toLowerCase()]):scope;
+  const templateFile = useRef<HTMLInputElement>(null);
   const preview = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLElement>(null);
   const planning = useContext(PlanContext);
@@ -149,8 +281,21 @@ export function NewTest(input: StudioHost) {
   const [review, inspect] = useState(false);
   // UI consent is transient. Never persist credentials or use it in place of host authorization.
   const [consent, accept] = useState<string>();
+  const [probes,bindEngines]=useState<Record<string,{digest:string;version:string}>>({});
+  const [probeError,failProbe]=useState("");
+  const previewKey=review?JSON.stringify([taskId,debug,nodes]):"";
+  useEffect(()=>{
+    bindEngines({});failProbe("");
+    if(!previewKey||!host.measure||!audit||audit.issues.length)return;
+    let live=true;
+    for(const n of audit.plan.filter(n=>n.quick)){
+      host.measure(n).then(p=>{if(live)bindEngines(old=>({...old,[n.id]:p}))})
+        .catch(e=>{if(live)failProbe(String(e))});
+    }
+    return ()=>{live=false};
+  },[previewKey]);
   function binding() {
-    return JSON.stringify([scope, snapshot(owner,nodes,projectPath), retest,taskId, goalRef, requiredSuite, debug, nodes, build, commit,
+    return JSON.stringify([scope, probes, snapshot(candidate,nodes,projectPath), name, retest,taskId, goalRef, requiredSuite, debug, nodes, build, commit,
       nodes.some(n=>n.kind==="suite") ? suite?.id : null,
       nodes.map(n=>assets?.find(a=>a.kind===n.kind && a.id===n.ref)?.detail)]);
   }
@@ -161,7 +306,10 @@ export function NewTest(input: StudioHost) {
   const panel = useRef<HTMLDetailsElement>(null);
   const [background, setBackground] = useState<TourRow>();
   const [detail, setDetail] = useState<TourRow | "">("");
-  const receiptKey = scope + ".background"+(owner?"."+owner.id:"");
+  const lastReceipt=scope+".background-project";
+  const lastProject=mode==="start"&&!index.id ? localStorage.getItem(lastReceipt) : undefined;
+  const receiptOwner=mode==="graph" ? candidate?.id : index.id||index.projects.find(p=>p.id===lastProject&&!p.archived)?.id;
+  const receiptKey=scope+".background"+(receiptOwner?"."+receiptOwner:"");
   useEffect(() => {
     setReceipt(localStorage.getItem(receiptKey) || "");
     setBackground(undefined);
@@ -172,7 +320,7 @@ export function NewTest(input: StudioHost) {
     try {
       let steps = background?.steps;
       if (action === "job_submit") {
-        if (project || !confirm || !review || debug || nodes.some(n=>n.pages?.length || n.actions?.length)) return;
+        if (project || !confirm || !review || debug || nodes.some(n=>n.inputs?.length || n.pages?.length || n.actions?.length)) return;
         const list = check().filter((n) => n.kind !== "report");
         if (
           list.some(
@@ -182,6 +330,9 @@ export function NewTest(input: StudioHost) {
           )
         )
           return;
+        if (!originVersion || diff().length || originVersion.name!==name || (originVersion.goalRef||"")!==goalRef)
+          storeVersion();
+        else ownership.commit();
         steps = list.map((n) => {
           const after = n.after.map((id) => list.findIndex((x) => x.id === id));
           return n.kind === "suite"
@@ -244,6 +395,7 @@ export function NewTest(input: StudioHost) {
         inspect(false);
       }
       localStorage.setItem(receiptKey, r.key);
+      if(action==="job_submit"&&receiptOwner)localStorage.setItem(lastReceipt,receiptOwner);
       say("");
     } catch (e) {
       say(
@@ -255,6 +407,54 @@ export function NewTest(input: StudioHost) {
     }
   }
   const alive = useRef(true);
+  const draftPrefix="testos.editor.v1."+JSON.stringify([scope,index.id])+".";
+  const [draftKey,setDraftKey]=useState("");
+  useEffect(()=>{publish({name:mode==="graph"?name:"",busy:working||!!scan||inspecting,editing:mode!=="start",documentId:draftKey})},[mode,name,working,!!scan,inspecting,draftKey]);
+  useEffect(()=>{if(!visible){setConfirm(false);inspect(false)}},[visible]);
+  const [recoverable,setRecoverable]=useState<{id:string;name:string;time:number}[]>([]);
+  useEffect(()=>{
+    if(mode!=="start")return;
+    const list=[];
+    try{
+      for(let i=0;i<sessionStorage.length;i++){
+        const id=sessionStorage.key(i);
+        if(!id?.startsWith(draftPrefix))continue;
+        try{
+          const value=JSON.parse(sessionStorage.getItem(id)!);
+          if(typeof value.name==="string"&&typeof value.time==="number")list.push({id,name:value.name,time:value.time});
+        }catch{/* isolate corrupt drafts */}
+      }
+    }catch{return}
+    setRecoverable(list.sort((a,b)=>b.time-a.time));
+  },[mode,draftPrefix]);
+  useEffect(()=>{
+    if(mode!=="graph"||!draftKey.startsWith(draftPrefix)||!taskId||!nodes.length)return;
+    try{
+      // Never save approvals, pairing codes, model messages or runtime handles.
+      const normalized=parseSteps(nodes);
+      const safeRows=(v:string)=>{try{return sampleKey(readSamples(v))}catch{return ""}};
+      const safeLoose=loose.map(d=>({...d,description:/[@\\/:=]|secret|密码|密钥|token|bearer|password/i.test(d.description)?"":d.description,
+        value:d.kind==="samples"?safeRows(d.value):/^[\w .\/-]*$/.test(d.value)||/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?[\w./-]*$/.test(d.value)?d.value:""}));
+      sessionStorage.setItem(draftKey,JSON.stringify({projectChoice:ownership.selection,name,customName,taskId,nodes:normalized,loose:safeLoose,positions,time:Date.now(),goalRef,requiredSuite:requiredSuite||suite?.id}));
+    }catch{say(tr("草稿未保存，请核对参数或浏览器存储"))}
+  },[mode,draftKey,draftPrefix,taskId,nodes,loose,positions,name,customName,goalRef,requiredSuite,suite?.id,ownership.selection]);
+  function restoreDraft(id:string){
+    try{
+      if(!id.startsWith(draftPrefix))return;
+      const d=JSON.parse(sessionStorage.getItem(id)!);
+      const restored=parseSteps(d.nodes);
+      if(!Array.isArray(d.loose)||d.loose.length>112||!restored.some(n=>n.kind==="report")||
+        typeof d.customName!=="string"||typeof d.taskId!=="string"||!/^[a-f0-9-]{36}$/.test(d.taskId)||
+        d.loose.some((v:LooseInput)=>!v||!Object.hasOwn(inputLabels,v.kind)||typeof v.value!=="string"||
+          (v.targets!==undefined&&(!Array.isArray(v.targets)||v.targets.length>24||v.targets.some(id=>!restored.some(n=>n.id===id))))||
+          typeof v.description!=="string"||!/^[a-f0-9-]{36}$/.test(v.id)))throw Error("Invalid draft");
+      open(restored,d.customName);ownership.restore(d.projectChoice);identify(d.taskId);setDraftKey(id);stageLoose(d.loose);
+      if(d.positions)placeInputs(Object.fromEntries(Object.entries(d.positions as Positions).filter(([id,p])=>/^[a-f0-9-]{36}$/.test(id)&&p&&[p.x,p.y].every(v=>Number.isFinite(v)&&Math.abs(v)<=positionLimit)).map(([id,p])=>[id,{x:p.x,y:p.y}])));
+      reference(typeof d.goalRef==="string"?d.goalRef:"");
+      pinSuite(typeof d.requiredSuite==="string"?d.requiredSuite:undefined);
+      say(tr("已恢复草稿，请重新核对范围并确认执行"));
+    }catch(e){say(String(e))}
+  }
   const versionsKey = scope + ".flows",
     logKey = scope + ".proofs";
   const active = nodes.find((n) => n.id === selected);
@@ -272,12 +472,12 @@ export function NewTest(input: StudioHost) {
   const agentFocus=active ? [
     tr("当前节点")+" "+selectedLabel,
     active.kind==="ui" ? "target="+(active.sample?"sample":active.url?"set":"missing")+" · pages="+(active.pages?.length??0)+" · actions="+(active.actions?.length??0)+" · mobile="+active.mobile+" · dark="+active.dark
-    : active.kind==="suite" ? "method="+(suite ? suite.method||"suite":"missing")+" · "+(project ? "tests="+project.summary.tests+" · syntax="+project.summary.checked+" · savedRule="+!!project.checks?.saved+" · targets="+(project.checks?.targets.length??0) : "scanned=false")
+    : active.kind==="suite" ? "method="+(suite ? suite.method||"suite":"missing")+" · "+(project ? "tests="+project.summary.tests+" · routes="+(project.checks?.inventory?.total??0)+" · httpFiles="+(project.checks?.inventory?.http.length??0)+" · syntax="+project.summary.checked+" · savedRule="+!!project.checks?.saved+" · targets="+(project.checks?.targets.length??0) : "scanned=false")
     : active.kind==="performance"||active.kind==="regression" ? "scenario="+(active.ref?"set":"missing")+" · build="+(build.trim()?"set":"missing")+" · sha="+(/^[a-f0-9]{40}$/i.test(commit)?"set":"missing")
     : active.kind==="assertion" ? "ui.v1 · findings=0 · verified >= "+(active.minimum??0)
     : tr("汇总报告"),blocker(active)?.code,problem(active)||tr("已配置")].join(" · ") : tr("工作流属性");
   useAgentPage(mode==="graph"?{
-    id:"workflow",title:selectedLabel || tr("工作流"),
+    id:"workflow:"+draftKey.slice(-36),title:selectedLabel || tr("工作流"),
     workflow:{ready:!working && !activeJob && !review, node:active && active.kind!=="report" ? title(active.kind):undefined},
     facts:[agentFocus,...(log?.debug ? [tr("局部结果不能替代完整回归。")] : []), ...nodes.map((n,i)=>"#"+(i+1)+" · "+title(n.kind)+" · "+catalog[n.kind].driver+
       (n.kind==="ui"?" · "+[n.sample?"sample":n.url?"target set":"no target",n.dark?"dark":"",n.mobile?"mobile":""].filter(Boolean).join(" "):"")+
@@ -288,19 +488,20 @@ export function NewTest(input: StudioHost) {
   }:guided&&mode==="start"?{
     id:"guided",title:tr("测试会话"),hint:tr("只共享步骤和结果摘要，不包含需求原文、路径或源码。"),
     facts:["Plan · "+(draft?.steps.join(" → ")||"NOT_RUN"),...observations.slice(-8)]
-  }:null);
+  }:null,visible);
   const [originVersion, base] = useState<Version>();
   const lastVersion =
-    originVersion ?? versions.find((v) => v.name === name.trim());
+    originVersion ?? versions.find((v) => (v.taskId || v.id) === taskId);
   function diff() {
     if (!lastVersion) return [];
     const summary = (n: Step) =>
       JSON.stringify([
         n.kind,
         n.url,
-        n.resources,n.pages,n.actions,n.minimum,
+        n.resources,n.pages,n.actions,n.minimum,n.inputs,
         n.mobile,
         n.dark,
+        n.quick,
         n.sample,
         n.ref,
         n.after,
@@ -334,7 +535,7 @@ export function NewTest(input: StudioHost) {
         data.name.length > 80
       )
         throw Error("Invalid template");
-      const safe = parseSteps(data.nodes).map((n) => ({
+      const safe = parseSteps(data.nodes).map(({inputs,quick,...n}) => ({
         ...n,
         url: "",
         resources: "", pages:undefined, actions:undefined,
@@ -353,7 +554,7 @@ export function NewTest(input: StudioHost) {
       const data = {
         schema: 1,
         name: name.slice(0, 80),
-        nodes: parseSteps(nodes).map(({alias, ...n}) => ({
+        nodes: parseSteps(nodes).map(({alias, inputs, quick, ...n}) => ({
           ...n,
           url: "",
           resources: "", pages:undefined, actions:undefined,
@@ -374,30 +575,25 @@ export function NewTest(input: StudioHost) {
   useEffect(() => {
     alive.current = true;
     const sync = () => {
-      setActiveJob(jobs.get(scope)?.id ?? "");
-      records(readStore<Log>(logKey).filter(inProject));
+      setActiveJob(jobs.get(lock)?.id ?? "");
     };
     window.addEventListener(changed, sync);
-    try {
-      library(
-        readStore<Version>(versionsKey).filter(inProject).map((v) => ({
-          ...v,
-          nodes: parseSteps(v.nodes),
-        })),
-      );
-      sync();
-    } catch {
-      say(tr("无法读取本地工作流记录"));
-    }
+    sync();
     return () => {
       alive.current = false;
       window.removeEventListener(changed, sync);
     };
-  }, [scope,index.id]);
-  function edit(next: Step[], remember = true) {
+  }, [lock,index.id]);
+  function edit(next: Step[], remember = true, drafts=loose, removed?:string) {
     if (working) return;
+    if(scanRef.current&&!next.some(n=>n.kind==="suite"))stopScan();
+    if(suite?.examples){
+      const signatures=(list:Step[])=>JSON.stringify(list.filter(n=>n.kind==="suite").map(n=>[n.id,n.inputs?.filter(r=>r.kind==="samples"||r.kind==="requirement")]));
+      if(signatures(nodes)!==signatures(next)){setMethod(undefined);pinSuite(undefined)}
+    }
     if (remember) future([]);
-    if (remember) history((p) => [...p.slice(-29), nodes]);
+    if (remember) history((p) => [...p.slice(-29), frame()]);
+    if(remember)stageLoose(reconcile(nodes,next,drafts,removed));
     set(next);
     update(undefined);
     inspect(false);
@@ -406,7 +602,14 @@ export function NewTest(input: StudioHost) {
     say("");
     propose(null);
   }
-  function open(next: Step[], label = "", source?: Version) {
+  function restoreFolder(source?: Saved | RecordLog) {
+    const pinned = source?.owner?.targets.filter(t => t.kind === "folder");
+    if (pinned?.length === 1 && folders.some(f => f.id === pinned[0].id && f.value === pinned[0].value))
+      void inspectProject(false, false, pinned[0].value);
+  }
+  function open(next: Step[], label = "", source?: Saved) {
+    if(scanRef.current)stopScan();
+    focusLoose("");stageLoose([]);requestInput(undefined);placeInputs({});ownership.reset();
     offerScope(undefined);
     retry(undefined);
     resumedFrom(undefined);
@@ -415,15 +618,17 @@ export function NewTest(input: StudioHost) {
     pinSuite(source?.suiteId);
     reference(source?.goalRef || "");
     identify(source?.taskId || source?.id || crypto.randomUUID());
+    setDraftKey(draftPrefix+crypto.randomUUID());
     notify({panel:"node"});
     future([]);
     setBuild("");
     setCommit("");
     edit(next, false);
     history([]);
-    rename(label);
+    rename(label);editName(false);
     select(next[0]?.id || "");
     show("graph");
+    restoreFolder(source);
   }
   const [runRequest,requestReview]=useState(false);
   useEffect(()=>{
@@ -433,7 +638,7 @@ export function NewTest(input: StudioHost) {
   },[runRequest,working,mode,nodes]);
   const opened=useRef(false);
   useEffect(()=>{
-    if(opened.current)return;
+    if(opened.current||!initial)return;
     opened.current=true;
     const row=index.jump?.row,t=index.jump?.target;
     try{
@@ -450,10 +655,7 @@ export function NewTest(input: StudioHost) {
         if(index.jump?.tab==="copy"){
           identify(crypto.randomUUID());rename(row.name+" · "+tr("副本"));base(undefined)
         }
-        const pinned=(row.run||row.version)?.owner?.targets.filter(t=>t.kind==="folder");
-        if(pinned?.length===1&&folders.some(f=>f.id===pinned[0].id&&f.value===pinned[0].value)){
-          void inspectProject(false,false,pinned[0].value);
-        }
+        if(row.run?.plan && !row.run.debug) restoreFolder(row.run);
       }else if(t&&owner?.targets.some(a=>a.id===t.id)){
         if(t.kind==="web"&&localURL(t.value)){
           const steps=chain(["ui"]);steps[0].url=t.value;open(steps,t.name);
@@ -466,11 +668,12 @@ export function NewTest(input: StudioHost) {
   function startNode(kind: Kind) {
     noteUsed(kind);
     const next = chain([kind]);
+    if(kind==="performance"&&host.measure)next[0].quick={...initialLoad};
     if (kind === "ui") next[0].url = target.trim() || goalUrl(prompt);
     open(next);
   }
   function change(id: string, p: Partial<Step>) {
-    edit(nodes.map((n) => (n.id === id ? { ...n, ...p } : n)));
+    edit(editInputs(nodes,id,p));
   }
   const [offer, offerScope] = useState<{id:string; url:string; pages:string[]; actions:string[]; resources:string[]}>();
   async function discoverResources(n: Step) {
@@ -514,10 +717,11 @@ export function NewTest(input: StudioHost) {
       busy(false);
     }
   }
-  function connect(id: string, wireSource = wire) {
+  function connect(id: string, wireSource = wire, old?:Pin) {
+    const graph=old?disconnect(nodes,loose,old).nodes:nodes;
     const wire = wireSource;
     if (wire && wire !== id) {
-      const dest = nodes.find((n) => n.id === id)!;
+      const dest = graph.find((n) => n.id === id)!;
       if (dest.kind==="assertion" && !dest.after.includes(wire) &&
           (dest.after.length || nodes.find(n=>n.id===wire)?.kind!=="ui")) {
         link("");
@@ -531,7 +735,7 @@ export function NewTest(input: StudioHost) {
         if (key === id) return true;
         if (seen.has(key)) return false;
         seen.add(key);
-        return !!nodes
+        return !!graph
           .find((n) => n.id === key)
           ?.after.some((a) => ancestors(a, seen));
       };
@@ -540,7 +744,7 @@ export function NewTest(input: StudioHost) {
         link("");
         return;
       }
-      change(id, { after });
+      edit(graph.map(n=>n.id===id?{...n,after}:n));
     }
     select(id);
     link("");
@@ -551,8 +755,13 @@ export function NewTest(input: StudioHost) {
       if (v.suiteId && source.some(n=>n.kind==="suite") && v.suiteId!==suite?.id)
         throw Error(tr("项目计划已变化，请重新审查项目。"));
       const ids = new Map(source.map((n) => [n.id, crypto.randomUUID()]));
+      const refs=new Map<string,string>();
       const clone = (n: Step) => ({
         ...n,
+        inputs:n.inputs?.map(r=>{
+          if(!refs.has(r.id))refs.set(r.id,crypto.randomUUID());
+          return {...r,id:refs.get(r.id)!};
+        }),
         id: ids.get(n.id)!,
         after: n.after.map((id) => ids.get(id)!),
       });
@@ -572,27 +781,32 @@ export function NewTest(input: StudioHost) {
       say(String(e));
     }
   }
-  function add(k: Kind, point?: { x: number; y: number }, source=wire) {
+  function add(k: Kind, point?: { x: number; y: number }, source=wire,inputId?:string) {
+    focusLoose("");
     if (nodes.length >= 24 || catalog[k].protected) return;
     const end = nodes.find((n) => n.kind === "report")!;
     const n = step(k, 0);
+    if(k==="performance"&&host.measure)n.quick={...initialLoad};
+    if(nodes.length===1 && end && k!=="assertion"&&!point&&!inputId){
+      noteUsed(k);edit(arrange([n,{...end,after:[n.id]}]));select(n.id);notify({panel:"node"});return;
+    }
     const y = Math.max(
       80,
-      ...nodes.filter((a) => a.kind !== "report").map((a) => a.y + 156),
+      ...nodes.filter((a) => a.kind !== "report").map((a) => a.y + 236),
     );
     const position = point
       ? {
           x: Math.max(-positionLimit, Math.min(positionLimit, Math.round(point.x - 100))),
-          y: Math.max(-positionLimit, Math.min(positionLimit, Math.round(point.y - 66))),
+          y: Math.max(-positionLimit, Math.min(positionLimit, Math.round(point.y - 97))),
         }
       : { x: 30, y };
     while (
       nodes.some(
         (a) =>
-          Math.abs(a.x - position.x) < 222 && Math.abs(a.y - position.y) < 146,
+          Math.abs(a.x - position.x) < 222 && Math.abs(a.y - position.y) < 218,
       )
     )
-      position.y += 156;
+      position.y += 236;
     if (position.y > positionLimit) {
       position.x = 30;
       position.y = 0;
@@ -603,7 +817,7 @@ export function NewTest(input: StudioHost) {
             Math.abs(a.y - position.y) < 146,
         )
       )
-        position.y += 156;
+        position.y += 236;
     }
     if (
       source &&
@@ -622,12 +836,17 @@ export function NewTest(input: StudioHost) {
       select(n.id);
       return;
     }
-    edit([
+    const next=[
       ...nodes.map((a) =>
         a === end ? { ...a, after: [...a.after, n.id] } : a,
       ),
       { ...n, ...position },
-    ]);
+    ];
+    if(inputId){
+      try{const added=joinInput(next,loose,inputId,n.id);edit(added.nodes,true,added.drafts);
+        if(added.drafts.some(d=>d.id===inputId))focusLoose(inputId)
+      }catch(e){say(tr((e as Error).message));return}
+    }else edit(next);
     select(n.id);
   }
   function available(k: Kind) {
@@ -639,7 +858,7 @@ export function NewTest(input: StudioHost) {
       if (!project) return tr(host.projectName?"请先审查当前项目":"请先选择项目目录");
       if (project.summary.tests) return tr("已有测试未能生成执行计划。请查看扫描详情。");
       if (project.checks?.saved) return tr("未发现测试文件。已找到独立规则，可核对并生成边界检查。");
-      if (project.summary.checked || project.document) return tr("未发现测试文件。请选择下方可用的检查方式。");
+      if (project.summary.checked || project.document) return tr("项目已识别，请选择源码分析或其他可用检查。");
       return tr("未找到支持的测试或可检查的源文件，请更换项目。");
     }
     if (k === "ui" && !port) return tr("UI 巡检需要操作员或管理员权限。");
@@ -647,12 +866,12 @@ export function NewTest(input: StudioHost) {
       (k === "performance" || k === "regression") &&
       !assets?.some((a) => a.kind === k)
     )
-      return tr("需要团队空间内已批准的回归");
+      return tr("请在团队空间选择已批准的回归场景。需求编号仅用于追溯。");
     return "";
   }
   useEffect(() => {
     const request = planning?.request;
-    if (!request || consumed.current===request) return;
+    if (!visible || !request || consumed.current===request) return;
     consumed.current=request;
     planning.consume();
     if (working || activeJob || review || inspecting) {
@@ -675,11 +894,19 @@ export function NewTest(input: StudioHost) {
     if (request.action==="model") {
       propose(null);
       if (!port || (paired && !code.trim())) say(tr("请先配置执行器或填写配对码，再点击 AI 生成工作流。"));
-      else void generate(value);
+      else if(value===request.goal)void generate(value);
+      else say(tr("已合并之前的需求，请核对后起草计划"));
     }
     if (mode === "graph") notify({panel:"ai"});
-    else requestAnimationFrame(() => document.querySelector(".test-start .wf-ai")?.scrollIntoView({block:"nearest"}));
-  }, [planning?.request]);
+    else requestAnimationFrame(() => editor.current?.querySelector(".wf-ai")?.scrollIntoView({block:"nearest"}));
+  }, [planning?.request,visible]);
+  function suggestProject(){
+    if(!project)return;
+    const meta=project.checks?.inventory;
+    const counts=[meta?.fastapi?"FastAPI":"",tr("扫描文件")+" "+project.files,tr("测试文件")+" "+project.summary.tests,tr("API 路由声明")+" "+(meta?.total??0),"HTTP "+(meta?.http.length??0)].filter(Boolean);
+    const goal=counts.join(" · ")+"\n"+tr("根据项目摘要起草代码测试。没有现成测试时优先分析源码，列出仍需补充的业务依据。");
+    describe(goal);respond("");propose(null);choose(false);notify({panel:"ai"});
+  }
   async function generate(goal=prompt) {
     if (!port) return;
     busy(true);
@@ -690,15 +917,7 @@ export function NewTest(input: StudioHost) {
       const input = {prompt:goal.trim(),guided:true};
       if(input.prompt.length>3000)throw Error(tr("请缩短需求至 3000 字以内"));
       const info = await port({ ...input, action: "flow_provider" }, code);
-      if (
-        !alive.current ||
-        !window.confirm(
-          tr("仅发送以下需求和本机能力摘要，最多调用模型 3 次。请移除敏感信息。") +
-            "\n" +
-            info.name+"\n\n"+input.prompt,
-        )
-      )
-        return;
+      if(!alive.current||!info.digest||!info.name)return;
       count(c=>c+1);
       const r = await port(
         { ...input, action: "flow_plan", approved: info.digest },
@@ -731,29 +950,35 @@ export function NewTest(input: StudioHost) {
     }
   }
   function save() {
+    if(ownership.error){workflowSettings();say(ownership.error);return}
+    if(loose.some(d=>d.targets?.length)){focusLoose(loose.find(d=>d.targets?.length)!.id);notify({panel:"node"});say(tr("连线已保留，请补全并应用输入"));return}
+    if(loose.length&&!window.confirm(tr("未连接的输入仅保留在草稿中，继续保存已连接的计划？")))return;
     try {
-      const v = {
-        id: crypto.randomUUID(),
-        owner:snapshot(owner,nodes,projectPath),
-        taskId,
-        goalRef: goalRef || undefined,
-        suiteId: nodes.some(n=>n.kind==="suite") ? requiredSuite ?? suite?.id : undefined,
-        name: name.trim() || tr("未命名工作流"),
-        nodes: parseSteps(nodes),
-        date: new Date().toISOString(),
-      };
-      const list = [v, ...readStore<Version>(versionsKey)];
-      localStorage.setItem(versionsKey, JSON.stringify(list));
-      library(list.filter(inProject));
-      window.dispatchEvent(new Event(changed));
-      base(v);
-      rename(v.name);
+      storeVersion();
       say(tr("版本已保存到本机"));
     } catch (e) {
       say(String(e));
     }
   }
-  type Issue={id?:string;code:string;text:string;status:string;action:string;global?:boolean};
+  function storeVersion() {
+      const v = {
+        id: crypto.randomUUID(),
+        owner:snapshot(candidate,nodes,projectPath),
+        taskId,
+        goalRef: goalRef || undefined,
+        suiteId: nodes.some(n=>n.kind==="suite") ? requiredSuite ?? suite?.id : undefined,
+        name,
+        nodes: parseSteps(nodes),
+        date: new Date().toISOString(),
+      };
+      const list = [v, ...readStore<Version>(versionsKey)];
+      ownership.commit();
+      localStorage.setItem(versionsKey, JSON.stringify(list));
+      window.dispatchEvent(new Event(changed));
+      base(v);
+      rename(v.name);
+  }
+  type Issue={id?:string;sourceId?:string;code:string;text:string;status:string;action:string;global?:boolean};
   function blocker(n:Step):Issue|undefined{
     const issue=(code:string,text:string,status:string,action:string,global=false):Issue=>
       ({id:n.id,code,text,status:tr(status),action:tr(action),global});
@@ -762,11 +987,25 @@ export function NewTest(input: StudioHost) {
       return issue("NO_OUTPUT",tr("请将所有测试节点连接到汇总报告"),"缺少输入","查看连接");
     if(n.kind==="assertion" && (n.after.length!==1||!nodes.some(a=>a.id===n.after[0] && a.kind==="ui")))
       return issue("NO_UI_SOURCE",tr("请连接一个 UI 巡检输出"),"缺少输入","查看连接");
+    if(n.quick){
+      const gap=host.measure?quickGap(n):tr("本机快速测量需使用桌面端");
+      return gap?issue("QUICK",gap,"待配置","填写参数"):undefined;
+    }
+    if(n.kind==="suite"){
+      const source=n.inputs?.find(r=>r.kind==="project"), data=n.inputs?.find(r=>r.kind==="samples");
+      const req=n.inputs?.find(r=>r.kind==="requirement")?.description;
+      if(source&&(!project||source.code!==project.checks?.projectKey))return issue("SNAPSHOT",tr("请重新选择原工程，或在输入节点中更新工程快照。"),"快照不匹配","查看连接");
+      if(data&&project&&!project.checks?.targets.length)return issue("DATA_TYPE",tr("未找到可补充整数边界样本的函数。"),"数据不适用","查看连接");
+      if(project && (data&&(!suite?.examples||data.code!==suite.examples.samples)||suite?.examples&&req&&req!==suite.examples.requirement))
+        return issue("SAMPLES",tr("请根据当前需求和测试数据重新核对并采用样本"),"待核对","选择检查方式");
+    }
     const gap=available(n.kind);
     if(n.kind==="suite" && gap){
       if(!host.reviewProject)return issue("DESKTOP_ONLY",gap,"需要桌面端","查看说明");
       if(requiredSuite && requiredSuite!==suite?.id)return issue("PLAN_CHANGED",gap,"计划已变更","重新审查");
       if(!project)return issue("NO_PROJECT",gap,host.projectName?"待审查":"未选项目",host.projectName?"审查当前项目":"选择项目");
+      if(!project.summary.tests&&project.summary.checked&&!project.checks?.saved)
+        return issue("NO_EXECUTABLE_TESTS",tr("项目已识别，请选择源码分析或其他可用检查。"),"可分析","选择检查方式");
       if(!project.summary.checked && !project.document)return issue("NO_SUPPORTED_FILES",gap,"缺少测试","更换项目");
       return issue("NO_EXECUTABLE_TESTS",gap,"缺少测试",project.checks?.saved?"核对独立规则":"选择检查方式");
     }
@@ -784,16 +1023,36 @@ export function NewTest(input: StudioHost) {
         return issue("BUILD",tr("请在工作流属性中填写构建版本和完整提交哈希"),"缺少版本","填写构建版本",true);
     }
   }
-  function problem(n:Step){return blocker(n)?.text||""}
+  function pendingInput(n:Step){return loose.find(d=>d.targets?.includes(n.id))}
+  function problem(n:Step){return pendingInput(n)?tr("连线已保留，请补全并应用输入"):blocker(n)?.text||""}
+  function configureInput(id:string,kind:InputKind){
+    const draft=loose.find(d=>d.kind===kind&&d.targets?.includes(id));
+    const ref=nodes.find(n=>n.id===id)?.inputs?.find(r=>r.kind===kind);
+    focusLoose(draft?.id||ref?.id||"");select(id);
+    requestInput(draft||ref?undefined:{id,kind});notify({panel:"node"});
+  }
   function resolveIssue(issue:Issue){
     inspect(false);setConfirm(false);
+    focusLoose("");requestInput(undefined);
     if(issue.global) {workflowSettings();return}
+    if(issue.sourceId){focusLoose(issue.sourceId);notify({panel:"node"});return}
+    if(issue.id&&(issue.code==="DATA_TYPE"||issue.code==="SNAPSHOT")){
+      configureInput(issue.id,issue.code==="DATA_TYPE"?"samples":"project");return
+    }
     select(issue.id||"");notify({panel:"node"});
     if(issue.code==="NO_PROJECT")void inspectProject(!!host.projectName);
     if(issue.code==="NO_SUPPORTED_FILES")void inspectProject(false);
   }
   function preflight(target?: string) {
     const issues:Issue[]=[];
+    if(ownership.error)issues.push({code:"OWNER",text:ownership.error,status:tr("所属项目"),action:tr("选择项目"),global:true});
+    for(const d of loose){
+      if(!d.targets?.length)continue;
+      const uses=nodes.filter(n=>d.targets?.includes(n.id)).map(n=>
+        String(nodes.indexOf(n)+1).padStart(2,"0")+" · "+(n.alias||title(n.kind)));
+      issues.push({sourceId:d.id,code:"INPUT",status:tr(inputLabels[d.kind]),action:tr("补全输入"),
+        text:uses.join(", ")+" · "+tr("连线已保留，请补全并应用输入")});
+    }
     const invalid=(text:string)=>issues.push({code:"PLAN",text,status:tr("待修正"),action:tr("返回画布")});
     let plan: Step[] = [];
     try {
@@ -822,18 +1081,45 @@ export function NewTest(input: StudioHost) {
     if (mode!=="graph" || signal?.panel!=="node") return;
     const frame=requestAnimationFrame(()=>{
       const el=editor.current;
-      const field=el?.querySelector<HTMLElement>(".flow-inspector [data-missing=true]");
+      const field=el?.querySelector<HTMLElement>(".flow-inspector .input-editor[open] :is(input,textarea)[name=value], .flow-inspector .loose-form :is(textarea,input[name=value])")??el?.querySelector<HTMLElement>(".flow-inspector [data-missing=true]");
       field?.focus({preventScroll:true});
       field?.scrollIntoView({block:"nearest"});
     });
     return ()=>cancelAnimationFrame(frame);
   },[mode,signal]);
+  function ownershipControl(){
+    return <button type="button" className={button} onClick={workflowSettings}>
+      {tr("所属项目")} · {ownership.label}
+    </button>
+  }
+  function undoEdit(){
+    if(!past.length||working)return;
+    future([...redo,frame()]);restoreFrame(past[past.length-1]);history(past.slice(0,-1))
+  }
+  function redoEdit(){
+    if(!redo.length||working)return;
+    history([...past,frame()]);restoreFrame(redo[redo.length-1]);future(redo.slice(0,-1))
+  }
+  useEffect(()=>{
+    if(!visible||mode!=="graph"||working)return;
+    function shortcut(e:KeyboardEvent){
+      if(e.defaultPrevented||!(e.ctrlKey||e.metaKey)||e.altKey||e.isComposing)return;
+      if(e.target instanceof Element&&e.target.closest("input,textarea,select,[contenteditable]"))return;
+      const key=e.key.toLowerCase();
+      if(key!=="z"&&key!=="y")return;
+      e.preventDefault();
+      if(key==="y"||e.shiftKey)redoEdit();else undoEdit()
+    }
+    window.addEventListener("keydown",shortcut);
+    return ()=>window.removeEventListener("keydown",shortcut)
+  });
   function workflowSettings() {
-    select(""); notify({panel:"node"});
+    focusLoose(""); select(""); notify({panel:"node"});
   }
   const overview=mode==="graph" && !active ? preflight() : undefined;
   const audit = review ? preflight(debug) : undefined;
   function prepare(target?: string) {
+    if(scanRef.current){say(tr("请等待扫描完成或取消扫描"));return}
     debugNode(target);
     say("");
     setConfirm(false);
@@ -864,8 +1150,8 @@ export function NewTest(input: StudioHost) {
       const remaining = plan.filter((n) => safe.has(n.id));
       const end = step("report", remaining.length);
       end.after = remaining.map((n) => n.id);
-      open([...remaining, end]);
-      if (r.taskId) identify(r.taskId);
+      open([...remaining, end],r.taskName);
+      identify(r.taskId||r.id);
       reference(r.goalRef || "");
       pinSuite(r.suiteId);
       resumedFrom(r.id);
@@ -875,10 +1161,10 @@ export function NewTest(input: StudioHost) {
     }
   }
   async function run() {
-    if (!confirm || !review || working || jobs.has(scope)) return;
+    if (!visible || !confirm || !review || working || scanRef.current || jobs.has(lock) || audit?.plan.some(n=>n.quick&&!probes[n.id])) return;
     inspect(false);
-    const job = { id: crypto.randomUUID(), stopped: false };
-    jobs.set(scope, job);
+    const job = { id: crypto.randomUUID(), stopped: false, documentId:draftKey,taskId };
+    jobs.set(lock, job);
     window.dispatchEvent(new Event(changed));
     const authorized = () =>
       !job.stopped && (!host.sessionActive || host.sessionActive());
@@ -886,13 +1172,14 @@ export function NewTest(input: StudioHost) {
     say("");
     try {
       const sorted = check(debug);
-      const ownership=snapshot(owner,sorted,projectPath);
+      const projectSnapshot=snapshot(ownership.commit(),sorted,projectPath);
       const digest = await fingerprint({
         schema: 1,
-        ...(ownership?{owner:ownership}:{}),
+        owner:projectSnapshot,
         scope,
         debug,
         nodes: sorted,
+        ...(sorted.some(n=>n.quick)?{probes}:{}),
         suite: sorted.some((n) => n.kind === "suite") ? suite?.id : null,
         assets: sorted.map(
           (n) =>
@@ -903,7 +1190,7 @@ export function NewTest(input: StudioHost) {
       });
       const record: Log = {
         id: job.id,
-        owner:ownership,taskName:name.trim()||sorted.filter(n=>n.kind!=="report").map(n=>title(n.kind)).join(" → "),
+        owner:projectSnapshot,taskName:name,
         retestOf:retest,build,commit,
         taskId,
         goalRef: goalRef || undefined,
@@ -926,11 +1213,10 @@ export function NewTest(input: StudioHost) {
         if(Object.keys(record.items).length===sorted.length&&Object.values(record.items).every(i=>i.state!=="running"))record.finished=new Date().toISOString();
         const all = [
           record,
-          ...readStore<Log>(logKey).filter((l) => l.id !== record.id),
+          ...readStore<Log>(logKey).filter((l) => l?.id !== record.id),
         ];
         localStorage.setItem(logKey, JSON.stringify(all));
         window.dispatchEvent(new Event(changed));
-        records(all.filter(inProject));
         update({ ...record });
       };
       for (const n of sorted) {
@@ -1012,6 +1298,11 @@ export function NewTest(input: StudioHost) {
                 r.report.gaps.length,
             };
           } else if (n.kind === "suite") result = await suite!.run();
+          else if(n.quick){
+            const measured=await host.measure!(n,probes[n.id].digest);
+            if(!measured.proof)throw Error("Missing measurement");
+            result=measured.proof;
+          }
           else
             result = await host.replay!(
               assets!.find((a) => a.id === n.ref && a.kind === n.kind)!,
@@ -1049,7 +1340,7 @@ export function NewTest(input: StudioHost) {
     } catch (e) {
       say(String(e));
     } finally {
-      jobs.delete(scope);
+      jobs.delete(lock);
       window.dispatchEvent(new Event(changed));
       busy(false);
       setConfirm(false);
@@ -1057,6 +1348,7 @@ export function NewTest(input: StudioHost) {
     }
   }
   const displaySettings = (n: Step) => {
+    if(n.quick)return (n.url||tr("本机快速测量"))+"\n"+n.quick.users+" VU · "+n.quick.seconds+"s · P95 < "+n.quick.p95+"ms";
     if(n.kind==="suite" && projectTitle){
       const root=projectPath||"";
       return projectTitle+"\n"+(root.length>25 ? root.slice(0,3)+"…"+root.slice(-19):root);
@@ -1067,6 +1359,7 @@ export function NewTest(input: StudioHost) {
     return settings(n);
   };
   const settings = (n: Step) =>
+    n.quick ? quickSummary(n) :
     n.kind==="assertion" ? tr("问题数为零，至少验证交互次数")+" ≥ "+(n.minimum??0)
     : n.kind === "ui"
       ? (n.sample ? tr("离线故障样例") : n.url || tr("请填写本机网址")) +
@@ -1134,6 +1427,7 @@ export function NewTest(input: StudioHost) {
           <Sparkles size={16} />
           {tr(guided&&mode==="start"?"请 AI 起草计划":"AI 生成工作流")}
         </button>
+        <small className="ai-scope">{tr("使用默认模型 · 需求文字与能力摘要 · 最多 3 次调用")}</small>
         {!guided&&<button className={button} onClick={host.intent}>
           {tr("浏览器业务计划")}
         </button>}
@@ -1210,7 +1504,7 @@ export function NewTest(input: StudioHost) {
               />
             </label>
           )}
-          {draft.steps.includes("performance") && (
+          {draft.steps.includes("performance") && (host.measure?<p>{tr("请在性能节点选择本机测量或团队已批准的场景")}</p>:
             <p>
               {tr(
                 "要模拟多少人？允许的并发上限、时长、延迟和失败率目标是什么？请选择已审批且条件一致的回归。",
@@ -1226,7 +1520,7 @@ export function NewTest(input: StudioHost) {
             </button>
           )}
           <p>{tr("未支持的目标需要另外验证。草案不包含执行授权。")}</p>
-          {[...new Set([...draft.gaps,...draft.steps.map(available).filter(Boolean)])].map((g, i) => (
+          {[...new Set([...draft.gaps,...draft.steps.map(k=>k==="performance"&&host.measure?"":available(k)).filter(Boolean)])].map((g, i) => (
             <p key={i}>⚠ {g}</p>
           ))}
           {mode === "graph" && (
@@ -1254,6 +1548,10 @@ export function NewTest(input: StudioHost) {
                 return;
               }
               const next = chain(draft.steps, mode === "graph" ? nodes : []);
+              if(mode==="graph"&&nodes.some(n=>n.inputs?.length&&!next.some(m=>m.id===n.id))){
+                say(tr("草案会删除已绑定的节点，请先解除引用或在新标签中打开。"));return;
+              }
+              for(const n of next)if(host.measure&&n.kind==="performance"&&!n.ref&&!n.quick&&!nodes.some(v=>v.id===n.id))n.quick={...initialLoad};
               if (target.trim() && mode !== "graph") {
                 const first = next.find((n) => n.kind === "ui");
                 if (first) {
@@ -1264,6 +1562,9 @@ export function NewTest(input: StudioHost) {
                   ) {
                     say(tr("请核对本机地址和配对码"));
                     return;
+                  }
+                  if(first.inputs?.some(r=>r.kind==="target"||r.kind==="dataset")){
+                    say(tr("已绑定输入，请先解除引用再替换目标。"));return;
                   }
                   first.url = target.trim();
                   first.sample = false;
@@ -1305,14 +1606,14 @@ export function NewTest(input: StudioHost) {
     const verdicts = entries.filter(p=>p.verdict);
     const complete = entries.filter(p=>p.state!=="running").length;
     const count = r.plan?.length ?? Object.keys(r.labels).length;
-    const issue = entries.some(p=>p.state==="blocked" || p.state==="review" || p.state==="skipped");
+    const issue = statusOf(r) !== "done";
     return (
     <div className="wf-box">
       <div className="flow-summary">
         <strong>{r.debug ? tr("局部结果不能替代完整回归。") : tr("工作流")}</strong>
         <span aria-live="polite">{complete}/{count} · {complete!==count ? tr("尚未完成") : issue ? tr("待复核") : tr("已完成")}</span>
         {verdicts.length>0 && <small className="flow-verdict">
-          {tr("UI 验收断言")} · {verdicts.map((v,i)=><b key={i} data-result={v.verdict}>{v.verdict} </b>)}
+          {tr(r.plan?.some(n=>n.quick)?"指标与断言":"UI 验收断言")} · {verdicts.map((v,i)=><b key={i} data-result={v.verdict}>{v.verdict} </b>)}
         </small>}
         <progress aria-label={tr("执行进度")} value={complete} max={count||1}/>
         <small>{tr("未执行")} {Math.max(0,count-entries.length)+entries.filter(p=>p.state==="skipped").length} · {tr("证据不足")} {entries.filter(p=>p.verdict==="INCONCLUSIVE").length}</small>
@@ -1369,6 +1670,7 @@ export function NewTest(input: StudioHost) {
             className={button}
             disabled={working||inspecting}
             onClick={() => {
+              if(scanRef.current)stopScan();
               show(mode==="ui"?"graph":"start");
               say("");
               if(!guided && mode!=="ui"){propose(null);pair("");}
@@ -1378,8 +1680,17 @@ export function NewTest(input: StudioHost) {
           </button>
         )}
       </header>
-      {mode==="start"&&<div className="px-context"><Boxes size={16}/>{owner?owner.name:tr("临时测试 · 可在项目页归档")}
-        {!owner&&<button type="button" onClick={()=>index.activate("",{page:"spaces"})}>{tr("管理项目")} →</button>}</div>}
+      {scan && <div role="status" className="scan-progress">
+        <div><strong>{tr(({files:"扫描项目文件",static:"检查 Python 代码风险",dependencies:"分析依赖与历史记录",plan:"整理测试计划",syntax:"检查源文件语法",select:"选择项目目录"} as Record<string,string>)[scan.stage]||"整理测试计划")}</strong>
+        <small>{tr("扫描文件")} {scan.count} · {tr("跳过")} {scan.skipped} · {elapsed}s</small>
+        <progress aria-label={tr("扫描项目文件")}/></div>
+        <button className={button} onClick={stopScan}>{tr("取消扫描")}</button></div>}
+      {mode==="start"&&!!recoverable.length&&<details className="wf-resume">
+        <summary>{tr("会话草稿")} · {recoverable.length}</summary>
+        {recoverable.filter(d=>!otherDocuments.includes(d.id)).map(d=><div key={d.id}><button onClick={()=>restoreDraft(d.id)}>{d.name} · {new Date(d.time).toLocaleString()} ↗</button>
+        <button onClick={()=>{sessionStorage.removeItem(d.id);setRecoverable(prev=>prev.filter(v=>v.id!==d.id))}}>{tr("删除草稿")}</button></div>)}</details>}
+      {mode==="start"&&<div className="px-context"><Boxes size={16}/>{index.current?.name||tr("全部项目")}
+        {!index.current&&<button type="button" onClick={()=>index.activate("",{page:"spaces"})}>{tr("管理项目")} →</button>}</div>}
       {message && (
         <p role="status" className="notice">
           {message}
@@ -1413,6 +1724,7 @@ export function NewTest(input: StudioHost) {
                 <small>TESTOS_FLOW_BACKGROUND=1 · TESTOS_FLOW_HOME</small>
               )}
               {paired && mode === "start" && pairing}
+              {lastProject && receiptOwner && <small>{tr("所属项目")} · {index.projects.find(p=>p.id===receiptOwner)?.name}</small>}
               <div className="wf-bar">
                 <label>
                   {tr("任务凭证")}
@@ -1567,6 +1879,7 @@ export function NewTest(input: StudioHost) {
               {ai}
               {!guided && <><div className="wf-bar">
                 <h2>{tr("从模板开始")}</h2>
+                <button className={button} onClick={()=>open(chain([]))}>＋ {tr("空白工作流")}</button>
                 <button
                   className={button}
                   onClick={() => host.navigate("drivers")}
@@ -1595,7 +1908,7 @@ export function NewTest(input: StudioHost) {
                           {catalog[k].driver}
                         </span>
                         <strong>{title(k)}</strong>
-                        <small>{available(k) || tr(catalog[k].detail)}</small>
+                        <small>{k==="performance"&&host.measure?tr("本机快速测量 · 团队性能回归"):available(k) || tr(catalog[k].detail)}</small>
                       </button>
                     );
                   })}
@@ -1612,31 +1925,48 @@ export function NewTest(input: StudioHost) {
               </div>
               <div className="wf-bar">
                 <h2>{tr("我的工作流")}</h2>
-                <label>
-                  {tr("导入模板")}{" "}
-                  <input
-                    type="file"
-                    accept=".json"
-                    onChange={(e) => void importFile(e.target.files?.[0])}
-                  />
-                </label>
-                <small>{tr("仅保存在本机当前空间")}</small>
+                <input ref={templateFile} type="file" hidden style={{display:"none"}} accept=".json"
+                  onChange={e => {
+                    const file = e.currentTarget.files?.[0];
+                    e.currentTarget.value = "";
+                    void importFile(file);
+                  }}/>
+                <button type="button" className={button} onClick={() => templateFile.current?.click()}>
+                  <FileText size={14}/> {tr("导入模板")}
+                </button>
+                <button className={button} onClick={() => index.go({page:"ai"})}>
+                  {tr("查看全部任务")} <ArrowRight size={14}/>
+                </button>
               </div>
-              {!versions.length && (
+              {!savedRows.length && (
                 <p>{tr("保存工作流后，可在这里重新打开任一版本。")}</p>
               )}
-              {versions.map((v) => (
+              {savedRows.map(({row,version:v,profile}) => (
                 <button
-                  className="wf-row"
+                  className="wf-row wf-saved"
                   key={v.id}
-                  onClick={() => open(v.nodes, v.name, v)}
+                  onClick={() => row.project === index.id ? open(v.nodes, v.name, v) : index.open(row, "new")}
                 >
-                  <strong>{v.name}</strong> {v.goalRef && <small>{v.goalRef}</small>}{" "}
-                  {v.nodes.map((n) => title(n.kind)).join(" → ")} ·{" "}
-                  {new Date(v.date).toLocaleString()} · {v.id.slice(0, 8)}
+                  <Workflow size={18}/>
+                  <span>
+                    <strong>{row.name || v.name}</strong>
+                    <small>{[!index.id && profile && profile.name+" · "+profile.id.slice(0,8),
+                      v.goalRef, v.nodes.map(n => title(n.kind)).join(" → ")].filter(Boolean).join("  /  ")}</small>
+                  </span>
+                  <small>{new Date(v.date).toLocaleString(document.documentElement.lang || "zh-CN",
+                    {dateStyle:"short",timeStyle:"short",hour12:false})} · {v.id.slice(0,8)}</small>
+                  <ArrowRight size={15}/>
                 </button>
               ))}
-              <h2>{tr("工作流运行记录")}</h2>
+              {index.info.broken > 0 && <p role="status" className="notice notice-warning">
+                {tr("部分本地记录无法读取，已保留原数据。")}
+              </p>}
+              <div className="wf-bar">
+                <h2>{tr("工作流运行记录")}</h2>
+                <button className={button} onClick={() => index.go({page:"evidence"})}>
+                  {tr("查看全部报告")} <ArrowRight size={14}/>
+                </button>
+              </div>
               {activeJob && (
                 <p role="status">
                   {tr("后台执行中")} · {activeJob}
@@ -1667,27 +1997,26 @@ export function NewTest(input: StudioHost) {
           ) : (
             <>
               <div className="wf-bar wf-actions">
+                <button type="button" className="wf-project-badge" onClick={workflowSettings}
+                  title={tr("所属项目")+" · "+ownership.label} aria-label={tr("所属项目")+" · "+ownership.label}>
+                  {ownership.badge}
+                </button>
                 <input
                   maxLength={80}
                   aria-label={tr("工作流名称")}
                   placeholder={tr("工作流名称")}
-                  value={name}
-                  onChange={(e) => rename(e.target.value)}
+                  {...nameProps}
                 />
                 <button className={button} onClick={exportFile}>
                   {tr("导出模板")}
                 </button>
-                <button className={button} onClick={save}>
+                <button className={button} disabled={!!scan} onClick={save}>
                   {tr("保存新版本")}
                 </button>
                 <button
                   className={button}
                   disabled={!past.length}
-                  onClick={() => {
-                    future([...redo, nodes]);
-                    edit(past[past.length - 1], false);
-                    history(past.slice(0, -1));
-                  }}
+                  onClick={undoEdit}
                 >
                   <Undo2 size={16} />
                   {tr("撤销")}
@@ -1695,11 +2024,7 @@ export function NewTest(input: StudioHost) {
                 <button
                   className={button}
                   disabled={!redo.length}
-                  onClick={() => {
-                    history([...past, nodes]);
-                    edit(redo[redo.length - 1], false);
-                    future(redo.slice(0, -1));
-                  }}
+                  onClick={redoEdit}
                 >
                   {tr("重做")}
                 </button>
@@ -1727,16 +2052,27 @@ export function NewTest(input: StudioHost) {
                 </details>
               )}
               <WorkflowCanvas
+                sourceId={looseId} projectName={project?.name} projectHash={project?.checks?.projectKey}
+                loose={loose} compose={composeInput} attachInput={(from,to,old)=>{try{attachInput(from,to,old)}catch(e){say(tr(e instanceof Error?e.message:String(e)))}}}
+                cut={cut} positions={positions} duplicate={duplicate} measure={!!host.measure}
+                removeNode={id=>{
+                  if(!nodes.some(n=>n.id===id))dropSource(id);
+                  else if(!nodes.some(n=>n.id===id&&catalog[n.kind].protected)){
+                    edit(nodes.filter(n=>n.id!==id).map(n=>({...n,after:n.after.filter(v=>v!==id)})));select("");
+                  }
+                }}
+                moveNodes={(list,points)=>{edit(list);placeInputs(points)}}
                 nodes={nodes}
                 active={active}
+                openInput={configureInput}
                 problem={problem}
                 nodeHint={n=>n.kind==="suite"?projectPath:undefined}
-                nodeStatus={n=>blocker(n)?.status || (n.kind==="suite" && suite?.method ?
-                  tr(({syntax:"仅语法",saved:"独立规则",examples:"补充样本",document:"文档示例"})[suite.method]):tr("已配置"))}
+                nodeStatus={n=>n.kind==="suite"&&scan?tr("扫描中"):pendingInput(n)?tr("待应用输入"):blocker(n)?.status || (n.kind==="suite" && suite?.method ?
+                  tr(({analysis:"源码分析",syntax:"仅语法",saved:"独立规则",examples:"补充样本",document:"文档示例"})[suite.method]):tr("已配置"))}
                 recent={recent}
                 wire={wire}
                 working={working}
-                select={select}
+                select={id=>{focusLoose("");select(id)}}
                 link={link}
                 connect={connect}
                 add={add}
@@ -1755,8 +2091,24 @@ export function NewTest(input: StudioHost) {
                 versions={versions}
                 insert={insert}
                 error={say}
-                inspector={(close,showLog)=>active ?
-                  <NodeInspector key={active.id} node={active} nodes={nodes} signal={signal}
+                inspector={(close,showLog)=>selectedInput?<LooseEditor key={selectedInput.id} item={selectedInput} nodes={nodes} target={selected}
+                  unsupported={!!project&&!project.checks?.targets.length}
+                  projectPanel={host.reviewProject?<div className="project-path">
+                    {project&&<><strong>{project.name}</strong><code>{project.root}</code><small>{project.checks?.inventory?.fastapi?"FastAPI · ":""}{tr("API 路由声明")} · {project.checks?.inventory?.total??0}</small></>}
+                    <button type="button" disabled={!!scan} onClick={()=>inspectProject(false)}>{tr(project?"更换项目":"选择项目并审查")}</button>
+                    {ownershipControl()}
+                    {project?.summary.checked?<button type="button" onClick={analysisPlan}>{tr("生成源码分析工作流")}</button>:null}
+                    {project&&<button type="button" onClick={suggestProject}>{tr("用项目摘要起草计划")}</button>}
+                  </div>:<p>{tr("本地代码审查需使用桌面端。")}</p>}
+                  update={d=>{stageLoose(prev=>prev.map(i=>i.id===d.id?d:i));setConfirm(false);inspect(false)}}
+                  connect={id=>attachInput(selectedInput.id,id,undefined,true)} close={()=>focusLoose("")}
+                  remove={()=>editDraft(loose.filter(i=>i.id!==selectedInput.id))}/>:currentSource?
+                  <><header className="node-header"><strong>{tr(inputLabels[currentSource.ref.kind])}</strong><button aria-label={tr("关闭")} onClick={()=>focusLoose("")}><X size={16}/></button></header>
+                    <div className="node-scroll">
+                    <InputPanel key={currentSource.ref.id} fixed={currentSource.ref.kind} project={project?.checks?.projectKey} selectProject={()=>inspectProject(false)} node={currentSource.node} nodes={nodes} edit={edit} goal={goalRef}/>
+                    {currentSource.uses.map(v=><button key={v.id} className={button} onClick={()=>{focusLoose("");select(v.id);requestInput(undefined)}}>{title(v.kind)} · {nodes.indexOf(v)+1} ↗</button>)}
+                    </div><footer className="node-footer"><button className="node-delete" onClick={()=>dropSource(currentSource.ref.id)}>{tr("删除节点")}</button><button className={button} onClick={()=>focusLoose("")}>{tr("返回")}</button></footer></>:active ?
+                  <NodeInspector configureInput={kind=>configureInput(active.id,kind)} key={active.id} node={active} nodes={nodes} signal={signal}
                     icon={(()=>{const Icon=icons[active.kind];return <Icon size={19}/>})()}
                     proof={log?.items[active.id]} time={log?.time} partial={!!log?.debug}
                     issue={pendingMigration(scope,active.kind)||active.kind==="assertion"||active.kind==="suite" ? "" : problem(active)}
@@ -1770,6 +2122,7 @@ export function NewTest(input: StudioHost) {
                       select("");
                     }}
                     debug={()=>prepare(active.id)}>
+                        <InputPanel project={project?.checks?.projectKey} selectProject={()=>inspectProject(false)} key={active.kind==="suite"?project?.summary.audit:active.id} node={active} nodes={nodes} goal={goalRef} request={inputRequest} edit={edit}/>
                         {pendingMigration(scope,active.kind) ? (
                           <section role="alert">
                             <p>{tr("旧版已停用此节点，请先确认迁移")}</p>
@@ -1782,13 +2135,18 @@ export function NewTest(input: StudioHost) {
                             }}>{tr("确认迁移")}</button>
                           </section>
                         ) : active.kind==="suite" ? (
-                          <div className="wf-project-review">
+                          <div className="wf-project-review"><fieldset disabled={!!scan} className="scan-field">
                             {folders.length>0&&<label>{tr("工程目录")}<select value={folders.find(t=>t.value===projectPath)?.id||""} onChange={e=>{
                               const t=folders.find(t=>t.id===e.target.value);if(t)void inspectProject(false,false,t.value)
                             }}><option value="">{tr("选择工程目录")}</option>
                               {folders.map(t=><option key={t.id} value={t.id}>{t.name} · {t.environment}</option>)}</select></label>}
-                            {requiredSuite && requiredSuite!==suite?.id && <p role="alert">{tr("项目计划已变化，请重新审查项目。")}</p>}
-                            {project?<ProjectMethods key={project.summary.audit} project={project} plan={suite} choose={chooseMethod}
+                            {requiredSuite && requiredSuite!==suite?.id && <div className="node-issue" role="alert">
+                              {tr("项目计划已变化，请重新审查项目。")}
+                              <p>{tr("原计划")} · {requiredSuite.slice(0,10)}{suite && " → "+suite.id.slice(0,10)}</p>
+                              {project && tr("请在下方重新选择测试方式，核对后再授权。")}
+                            </div>}
+                            {ownershipControl()}
+                            {project?<ProjectMethods key={JSON.stringify([project.summary.audit,active.id,active.inputs])} suggestPlan={suggestProject} inputs={active.inputs} createPlan={analysisPlan} extract={()=>{if(project.checks)edit(nodes.map(n=>n===active?bindInput(n,{id:crypto.randomUUID(),kind:"project",code:project.checks!.projectKey,version:1},n):n))}} project={project} plan={requiredSuite && requiredSuite!==suite?.id ? undefined : suite} choose={chooseMethod}
                               busy={busy} refresh={()=>inspectProject(false,true)} replace={()=>inspectProject(false)} prepare={()=>prepare()}/>:
                               host.reviewProject ? <>
                                 {host.projectName && <><strong>{host.projectName}</strong><code>{host.projectRoot}</code>
@@ -1797,14 +2155,21 @@ export function NewTest(input: StudioHost) {
                                 <small>{tr("项目审查将读取所选目录、检查 Python 和 JSON 语法、识别测试缺口。不会自动运行项目代码。")}</small>
                               </>:<p>{tr("本地代码审查需使用桌面端。")}</p>}
                             {nodes.filter(n=>n.kind==="suite").length>1&&<small>{tr("本工作流的代码节点共用同一项目和检查方式。")}</small>}
-                          </div>
+                          </fieldset></div>
                         ) : null}
-                        {((paired && active.kind==="ui") || active.kind==="performance" || active.kind==="regression") &&
+                        {active.kind==="performance"&&(host.measure||active.quick)&&<>
+                          <label>{tr("测试模式")}<select value={active.quick?"quick":"team"}
+                          onChange={e=>change(active.id,{quick:e.target.value==="quick"?{...initialLoad}:undefined,url:"",ref:"",inputs:active.inputs?.filter(r=>r.kind!=="target")})}>
+                          <option value="quick">{tr("本机快速测量")}</option><option value="team">{tr("团队性能回归")}</option></select></label>
+                          {active.quick&&<QuickSettings node={active} patch={patch=>change(active.id,patch)}/>}</>}
+                        {((paired && active.kind==="ui") || (active.kind==="performance"&&!active.quick) || active.kind==="regression") &&
                           <button className="node-settings-link" onClick={workflowSettings}><Settings2 size={14}/>
                             {tr(active.kind==="ui"?"执行器配对":"构建版本")} · {tr("工作流属性")}
                           </button>}
                         {active.kind === "ui" && (
                           <>
+                            {active.inputs?.some(r=>r.kind==="target")?
+                              <button type="button" className={button} onClick={()=>requestInput({id:active.id,kind:"target"})}>{tr("编辑共享目标")}</button>:<>
                             {!!sites.length&&!active.sample&&<label>{tr("测试对象")}<select value={sites.find(t=>t.value===active.url)?.id||""} onChange={e=>{
                               const target=sites.find(t=>t.id===e.target.value);
                               if(target&&localURL(target.value))change(active.id,{url:target.value,actions:[],pages:[],resources:""});
@@ -1828,6 +2193,7 @@ export function NewTest(input: StudioHost) {
                                 }
                               />
                             </label>
+                            </>}
                             {!active.sample && port && (
                               <button
                                 className={button}
@@ -1895,12 +2261,14 @@ export function NewTest(input: StudioHost) {
                           </>
                         )}
                         {active.kind==="assertion" && <>
+                          {active.inputs?.some(r=>r.kind==="criterion")?
+                            <button type="button" className={button} onClick={()=>requestInput({id:active.id,kind:"criterion"})}>{tr("编辑验收依据")}</button>:
                           <label>{tr(catalog.assertion.minimum.label)}
                             <input type="number" min={catalog.assertion.minimum.min} max={catalog.assertion.minimum.max} value={active.minimum??0}
                               onChange={e=>{const minimum=e.target.valueAsNumber;
                                 if(Number.isInteger(minimum)&&minimum>=catalog.assertion.minimum.min&&minimum<=catalog.assertion.minimum.max) change(active.id,{minimum});
                               }}/>
-                          </label>
+                          </label>}
                           <small>{problem(active)||tr("缺少证据不通过，局部结果不批准发布。")}</small>
                         </>}
                         {active.kind === "suite" && !project && (
@@ -1911,7 +2279,7 @@ export function NewTest(input: StudioHost) {
                             )}
                           </p>
                         )}
-                        {(active.kind === "performance" ||
+                        {!active.quick && (active.kind === "performance" ||
                           active.kind === "regression") && (
                           <>
                             <select
@@ -1939,7 +2307,8 @@ export function NewTest(input: StudioHost) {
                       <button aria-label={tr("收起属性")} onClick={close}><X size={16}/></button>
                     </header>
                     <div className="node-scroll">
-                      <label>{tr("工作流名称")}<input value={name} maxLength={80} onChange={e=>rename(e.target.value)}/></label>
+                      {ownership.fields(()=>{inspect(false);setConfirm(false)})}
+                      <label>{tr("工作流名称")}<input maxLength={80} {...nameProps}/></label>
                         <details>
                           <summary>{tr("任务目标")} · {goalRef || tr("需求编号")}</summary>
                           <label>{tr("需求编号")}
@@ -1956,7 +2325,7 @@ export function NewTest(input: StudioHost) {
                     {paired && nodes.some((n) => n.kind === "ui") && pairing}
                     {nodes.some(
                       (n) =>
-                        n.kind === "performance" || n.kind === "regression",
+                        (n.kind === "performance" && !n.quick) || n.kind === "regression",
                     ) && (
                       <div className="node-version">
                         <label>
@@ -2027,13 +2396,20 @@ export function NewTest(input: StudioHost) {
                       <span><strong>{issue.status}</strong>{issue.text}</span><b>{issue.action} →</b>
                     </button>)}
                   </div>
-                  {!audit.issues.length && <>
-                  <small>{tr("所属项目")} · {owner?.name||tr("未归档")} {owner?.id.slice(0,8)}</small>
-                  {snapshot(owner,audit.plan,projectPath)?.targets.map(t=><p key={t.id}>{t.name} · {t.environment} · {t.value}</p>)}
+                  {!audit.issues.length && audit.plan.some(n=>n.quick&&!probes[n.id]) && <p role="status">{probeError||tr("正在核对 k6 版本")}</p>}
+                  {!audit.issues.length && !audit.plan.some(n=>n.quick&&!probes[n.id]) && <>
+                  <strong>{name}</strong>
+                  <button type="button" className="wf-review-owner" onClick={()=>{inspect(false);setConfirm(false);workflowSettings()}}>
+                    <Boxes size={15}/>{tr(ownership.create?"确认后创建项目":"所属项目")} · {candidate?.name} <Settings2 size={14}/>
+                  </button>
+                  {loose.length>0&&<p>{tr("未连接的输入不参与执行")} · {loose.length}</p>}
+                  {snapshot(candidate,audit.plan,projectPath)?.targets.map(t=><p key={t.id}>{t.name} · {t.environment} · {t.value}</p>)}
                   {audit.plan.map((n) => (
                     <p key={n.id}>
                       <strong>{title(n.kind)} · {catalog[n.kind].driver}</strong>
-                      {settings(n) && <> · {settings(n)}</>}{" "}
+                      {settings(n) && <> · {settings(n)}</>}
+                      {n.quick&&<small>{probes[n.id]?.version} · {probes[n.id]?.digest.slice(0,12)}</small>}{" "}
+                      {n.inputs?.map(r=><small key={r.id} className="in-review">{tr(inputLabels[r.kind])} · v{r.version} · {tr(inputUsage[r.kind])} · {valueOfInput(n,r)}</small>)}
                       {n.kind==="ui" && !n.sample && !!n.actions?.length &&
                         <small>{tr("入口交互")} · {n.actions.map(v=>{const t=JSON.parse(v);return t.test_id+(t.dialog_id?" → "+t.dialog_id:"")}).join(", ")}</small>}
                       {n.kind === "suite" ? (
@@ -2061,7 +2437,7 @@ export function NewTest(input: StudioHost) {
                   >
                     {tr("运行工作流")}
                   </button>
-                  {!project && !debug && !nodes.some(n=>n.pages?.length || n.actions?.length) && port &&
+                  {!project && !debug && !nodes.some(n=>n.inputs?.length || n.pages?.length || n.actions?.length) && port &&
                     nodes.every(
                       (n) =>
                         n.kind === "report" ||
@@ -2085,12 +2461,13 @@ export function NewTest(input: StudioHost) {
           )}
         </fieldset>
       )}
-      {activeJob && (
+      {activeJob && jobs.get(lock)?.documentId===draftKey && (
         <button
           className={button}
           onClick={() => {
-            const job = jobs.get(scope);
-            if (job) job.stopped = true;
+            const job = jobs.get(lock);
+            if (!job || job.id!==activeJob)return;
+            job.stopped = true;
             say(tr("已停止派发后续步骤，已提交的任务仍可能运行。"));
           }}
         >

@@ -13,12 +13,14 @@ export function Advice({
   t,
   task,
   data,
+  onFinding,
   open,
 }: {
   models: Row;
   t: Lang;
   task: string;
   data: Row;
+  onFinding?: (lines:string[])=>void;
   open: () => void;
 }) {
   const [draft, set] = useState<Row>({}),
@@ -33,14 +35,11 @@ export function Advice({
     wait(true);
     fail("");
     try {
-      set(
-        await call("assistant", {
-          id: model.id,
-          task,
-          payload: data,
-          digest: draft.digest,
-        }),
-      );
+      const reply=await call("assistant", {
+        id:model.id,task,payload:data,digest:draft.digest,
+      });
+      set(reply);
+      if(reply.evidence)onFinding?.([reply.observation,reply.evidence,reply.next].filter(v=>typeof v==="string"));
     } catch (e) {
       fail(String(e));
       set({});

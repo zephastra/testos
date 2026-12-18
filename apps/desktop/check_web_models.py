@@ -198,6 +198,9 @@ def paired_inspection(client: Any) -> None:
             ticket = panel.locator("[data-run]").get_attribute("data-run")
             assert ticket
             client.goto(origin + "/runs")
+            # The local pairing archive spans projects. Explicitly switch to all.
+            client.locator(".px-switch").click()
+            client.locator(".px-menu").get_by_text("全部项目",exact=True).click()
             client.locator(".tour-archive summary").first.click()
             panel.locator("input[type=password]").fill(code)
             panel.get_by_text("读取巡检记录", exact=True).click()
@@ -430,6 +433,24 @@ with sync_playwright() as pw:
             assert fixed_footer(), (platform, width, panel.inner_text())
         panel.get_by_text("输入输出",exact=True).click()
         assert "输出" in panel.inner_text() and fixed_footer()
+        panel.locator(".input-port-row").filter(has_text="测试需求").click()
+        source = panel.locator(".input-editor[open]")
+        source.get_by_text("粘贴需求原文", exact=True).click()
+        source.get_by_label("粘贴需求原文", exact=True).fill("订单只能创建一次。\n不可采用的 token")
+        source.get_by_role("button", name="提取候选验收条款").click()
+        assert source.locator(".input-port-row").count() == 1
+        source.locator(".input-port-row").click()
+        assert source.locator("textarea[name=description]").input_value()=="订单只能创建一次。"
+        panel.get_by_text("输入输出",exact=True).click()
+        panel.locator(".input-port-row").filter(has_text="页面数据集").click()
+        source.get_by_text("粘贴表格或 JSON", exact=True).click()
+        source.get_by_label("粘贴表格或 JSON", exact=True).fill("path\tname\n/cart\tCart")
+        source.get_by_role("button", name="预览数据").click()
+        source.get_by_role("button", name="应用映射").click()
+        assert source.locator("textarea[name=value]").input_value()=="/cart"
+        assert fixed_footer()
+        assert not client.locator(".in-source").count()
+        print(platform,"input ports and local requirement / table previews OK")
         panel.get_by_text("执行记录",exact=True).click()
         assert "尚无" in panel.inner_text() and fixed_footer()
         panel.get_by_text("配置",exact=True).click()
@@ -440,7 +461,8 @@ with sync_playwright() as pw:
         assert mobile.is_checked()
         client.get_by_text("节点库",exact=True).click()
         library = client.locator(".flow-library")
-        assert library.locator(".node-group").count()==3
+        assert library.locator(".node-group").count()==4
+        assert library.locator(".node-group.in-library .wf-row").count()==6
         client.screenshot(path=f"work/node-library-{platform}.png",animations="disabled")
         library.get_by_text("汇总报告",exact=True).click()
         assert not panel.locator(".node-delete").count() and fixed_footer()
@@ -564,10 +586,22 @@ with sync_playwright() as pw:
             desktop.get_by_text("项目补测",exact=True).click()
             home.get_by_text("浏览器业务计划",exact=True).click()
         if area == "assets":
-            home.locator(".pc-library .pc-branch").last.click()
+            desktop.get_by_text("从当前目录创建项目",exact=False).first.click()
             home.locator(".pc-library nav").get_by_text("测试需求",exact=True).click()
+            home.locator(".pc-unowned summary").filter(has_text="关联历史资产").click()
+            home.once("dialog",lambda d:d.accept())
+            home.locator(".pc-unowned").get_by_text("关联项目",exact=True).first.click()
+            home.locator(".shared-records td").first.wait_for()
             desktop.locator(".pc-library nav").get_by_text("候选需求",exact=True).click()
+        if area=="history":
+            for client in (home,desktop):
+                client.locator(".pc-unowned > summary").click()
         compare(area, selectors)
+        if area == "assets":
+            home.locator(".pc-library .shared-records td:first-child .pc-link").first.click()
+            home.locator(".lib-detail").wait_for()
+            home.keyboard.press("Escape")
+            home.locator(".lib-detail").wait_for(state="detached")
         if area == "tasks":
             for client in (home,desktop):
                 client.keyboard.press("Escape")
@@ -653,9 +687,10 @@ with sync_playwright() as pw:
             assert card.bounding_box() == before
         start.get_by_label("output 1", exact=True).click()
         start.get_by_label("input 2", exact=True).click()
-        assert start.locator(".wf-board > svg > path").count() == 0
+        assert start.locator(".react-flow__edge").count() == 0
         start.get_by_text("撤销", exact=True).click()
-        assert start.locator(".wf-board > svg > path").count() == 1
+        start.locator(".react-flow__edge").wait_for()
+        assert start.locator(".react-flow__edge").count() == 1
         start.get_by_text("节点库", exact=True).click()
         start.locator(".flow-library").get_by_text("代码测试", exact=True).click()
         assert start.locator(".wf-node").count() == 3
@@ -731,6 +766,20 @@ with sync_playwright() as pw:
     form.locator(".wf-result").filter(has_text="BLOCK").wait_for(timeout=20000)
     assert form.locator(".wf-result").count() == 2
     assert sum(p.endswith("/regressions/perf/execute") for p in requested) == 1
+    if os.getenv("TESTOS_PREVIOUS_UI"):
+        from check_previous import verify_previous
+
+        current_build = build
+        try:
+            build = Path(os.environ["TESTOS_PREVIOUS_UI"]).resolve() / "apps/web/.next"
+            verify_previous(home, desktop=False)
+        finally:
+            build = current_build
+        home.reload()
+        home.locator(".px-switch").wait_for()
+        form.locator("details:has(.wf-result)").first.locator(":scope > summary").click()
+        form.locator(".wf-result").filter(has_text="BLOCK").first.wait_for()
+        assert sum(p.endswith("/regressions/perf/execute") for p in requested) == 1
     print("Approved team regression adapter with fixture API OK", flush=True)
     workflow_fixture = False
     for path, title in (
@@ -742,20 +791,22 @@ with sync_playwright() as pw:
         panel.locator(".pc-head h1").filter(has_text=title).wait_for()
         assert panel.locator("h1").count()==1
         assert not panel.locator(".px-tabs").count()
-        for width,theme in ((960,"light"),(1366,"dark")):
+        for width,theme in ((w,t) for w in (768,960,1366,1920) for t in ("light","dark")):
             home.set_viewport_size(dict(width=width,height=720))
             home.locator(".os-theme select").select_option(theme,force=True)
             home.locator(f'html[data-theme="{theme}"]').wait_for()
             assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
             assert home.locator(".os-main").evaluate("e=>e.scrollWidth<=e.clientWidth+1")
-            home.screenshot(path=f"work/center-web-{path}-{theme}.png",animations="disabled")
+            if (width,theme) in ((960,"light"),(1366,"dark")):
+                home.screenshot(path=f"work/center-web-{path}-{theme}.png",animations="disabled")
     home.set_viewport_size(dict(width=1280,height=800))
     home.goto("https://testos.invalid/workspaces")
     board=home.locator(".px-board")
-    board.locator("details").first.locator("summary").click()
-    orphan=board.locator(".pc-unowned select").first
-    home.once("dialog",lambda d:d.accept())
-    orphan.select_option("project")
+    assert home.evaluate("""() => {
+        const key=Object.keys(localStorage).find(k=>k.endsWith(".proofs"))
+        const rows=JSON.parse(localStorage.getItem(key))
+        return rows.length>0 && rows.every(r=>r.owner.id==="project" && r.taskName)
+    }""")
     home.locator(".px-switch").click()
     home.locator(".px-menu button").filter(has_text="Trial").first.click()
     home.wait_for_url("**/workspaces")
@@ -779,6 +830,8 @@ with sync_playwright() as pw:
     print("Web project assignment, overview, run, issue and consented metadata-only share OK")
     home.goto("https://testos.invalid/regressions")
     desktop.locator(".os-rail").get_by_text("测试报告", exact=True).click()
+    desktop.locator(".px-switch").click()
+    desktop.locator(".px-menu").get_by_text("全部项目",exact=True).click()
     for client in (desktop, home):
         client.get_by_text("多轮性能对比", exact=True).click()
         client.get_by_label("导入性能对比").set_input_files(
@@ -799,8 +852,10 @@ with sync_playwright() as pw:
                 path=f"work/w42-{'web' if client == home else 'desktop'}-{theme}.png"
             )
     home.goto("https://testos.invalid/workspace?run=trial")
+    desktop.locator(".pc-unowned > summary").click()
     desktop.locator(".pc-external .pc-ident").first.click()
     compare("checks", [".ws-check-list button", ".ws-failure-banner", ".ws-toolbar", ".ws-tabs"])
+    home.locator(".ev-media .ws-empty").get_by_text("尚未采集到截图").wait_for()
     for client in (home, desktop):
         client.set_viewport_size(dict(width=1100, height=760))
         panel = client.locator(".ws-assistant")
@@ -837,11 +892,22 @@ with sync_playwright() as pw:
     compare("diagnosis", ['.ws-assistant-card[aria-live="polite"]', ".ws-assistant-content"])
     for client in (home, desktop):
         client.locator(".ws-tabs button").nth(2).click()
-    compare("report", [".ws-report-fields", ".ws-verdict", ".ws-section-head"])
+    compare("report", [
+        ".ws-report-fields", ".ws-verdict", ".ws-section-head", ".ds-intro", ".ds-bar"
+    ])
+    for client in (home, desktop):
+        assert client.locator("article.ds > section").count()==8
+        for width in (960,1366,1920):
+            client.set_viewport_size(dict(width=width,height=800))
+            assert client.locator(".ds").evaluate(
+                "e=>e.clientWidth>280 && e.scrollWidth<=e.clientWidth+1"
+            )
+        client.set_viewport_size(dict(width=1280,height=800))
     home.locator(".agent-toggle").click()
     agent = home.locator(".agent-panel")
     agent.locator(".agent-local").click()
     agent.locator("textarea").fill("Explain this report")
+    agent.get_by_label("附上页面摘要").check()
     agent.get_by_text("预览问题").click()
     agent.get_by_text("确认发送", exact=True).click()
     agent.get_by_text("Test response").wait_for()

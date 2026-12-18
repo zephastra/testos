@@ -42,6 +42,7 @@ for folder in ("Lib", "DLLs"):
     )
 # Include the local pytest runtime and distribution license files for offline replay.
 for dependency in (
+    "psutil",
     "playwright",
     "greenlet",
     "typing_extensions",
@@ -99,6 +100,11 @@ for origin, package, tool in [
     ("apps/cli", "testos_cli", "static_review"),
     ("apps/cli", "testos_cli", "model_lab"),
     ("apps/cli", "testos_cli", "project_scan"),
+    ("apps/cli", "testos_cli", "scan_session"),
+    ("apps/cli", "testos_cli", "static_hints"),
+    ("apps/cli", "testos_cli", "quick_performance"),
+    ("packages/kernel", "testos_kernel", "validity"),
+    ("packages/kernel", "testos_kernel", "verdict"),
     ("apps/cli", "testos_cli", "project_center"),
     ("apps/cli", "testos_cli", "project_suite"),
     ("apps/cli", "testos_cli", "native_project"),
@@ -109,6 +115,7 @@ for origin, package, tool in [
     ("apps/cli", "testos_cli", "project_impact"),
     ("apps/cli", "testos_cli", "runtime_review"),
     ("apps/cli", "testos_cli", "project_checks"),
+    ("apps/cli", "testos_cli", "api_inventory"),
     ("apps/cli", "testos_cli", "project_engine"),
     ("apps/cli", "testos_cli", "project_history"),
     ("apps/cli", "testos_cli", "example_runner"),
@@ -119,7 +126,9 @@ for origin, package, tool in [
     dest.mkdir(parents=True, exist_ok=True)
     (dest / "__init__.py").touch()
     shutil.copy2(root / origin / "src" / package / (tool + ".py"), dest)
-for package in ("contracts", "policy"):
+shutil.copytree(root/"drivers/k6/src/testos_k6",out/"modules/testos_k6",
+                ignore=shutil.ignore_patterns("__pycache__"))
+for package in ("contracts", "policy", "driver_sdk"):
     shutil.copytree(root / "packages" / package / "src" / ("testos_" + package),
         out / "modules" / ("testos_" + package), ignore=shutil.ignore_patterns("__pycache__"))
 desktop = root / "apps/desktop"

@@ -4,10 +4,10 @@ import {
   useRef,
   useLayoutEffect,
   type ReactNode,
-  type PointerEvent,
+  type CSSProperties,
 } from "react";
 import {
-  Plus,
+  Plus, FolderOpen, Database, Target, FileText, ShieldCheck, ListChecks,
   Maximize,
   ZoomIn,
   ZoomOut,
@@ -32,21 +32,47 @@ import {
   type Version,
 } from "@testos/platform/workflow";
 
-type Point = { x: number; y: number };
-type View = Point & { z: number };
-const clamp = (v: number, min: number, max: number) =>
-  Math.min(max, Math.max(min, v));
-const title = (n: Step) => tr(catalog[n.kind].title);
-const btn = "button button-secondary";
-function bounds(nodes: Step[]) {
-  const x = Math.min(...nodes.map((n) => n.x)),
-    y = Math.min(...nodes.map((n) => n.y));
-  return {
-    x,
-    y,
-    w: Math.max(...nodes.map((n) => n.x + 200)) - x,
-    h: Math.max(...nodes.map((n) => n.y + 132)) - y,
-  };
+
+import { ReactFlow, Handle, Position, Background, MiniMap, useUpdateNodeInternals, SelectionMode,
+ type Node, type NodeProps, type Edge, type Connection, type ReactFlowInstance } from "@xyflow/react";
+import type {Pin,Positions} from "./graph-inputs";
+import {draftSource,type LooseInput} from "./loose-input";
+import {readSamples} from "@testos/platform/sample-data";
+import {accepts,sources,valueOfInput,inputLabels,inputKindsFor as ports,type InputKind} from "@testos/platform/inputs";
+const inputIcons={project:FolderOpen,samples:Database,target:Target,requirement:FileText,criterion:ShieldCheck,dataset:ListChecks};
+
+function sampleSummary(value:string){
+  if(!value)return "CSV / TSV / JSON / XLSX";
+  try{
+    const rows=readSamples(value);
+    return tr("边界样本")+" · "+rows.length+"\n"+rows[0].input+" → "+String(rows[0].expected)+(rows.length>1?"  …":"");
+  }catch{return tr("测试数据无效")}
+}
+
+type Point={x:number;y:number};
+const W=214,H=196;
+const tint:Record<InputKind,string>={project:"var(--primary)",requirement:"var(--info)",samples:"var(--success)",dataset:"var(--success)",criterion:"var(--warning)",target:"var(--info)"};
+const title=(n:Step)=>tr(catalog[n.kind].title);
+const btn="button button-secondary";
+const clamp=(n:number,min:number,max:number)=>Math.min(max,Math.max(min,n));
+type GraphNode=Node<{content:ReactNode; ports:string; focus:()=>void; active:boolean; state:string; kind:string; group?:string; loose?:boolean},"card">;
+type GraphEdge=Edge<{pin:Pin}>;
+function Card({id,data,selected}:NodeProps<GraphNode>){
+ const refresh=useUpdateNodeInternals();
+ useLayoutEffect(()=>{refresh(id)},[data.ports,refresh,id]);
+ const input=data.loose!==undefined;
+ return <div className={"wf-node"+(input?" in-source":"")} data-active={selected||data.active} data-id={id}
+    data-state={data.state} data-kind={input?undefined:data.kind} data-type={input?data.kind:undefined}
+    data-group={data.group} data-loose={data.loose} onClick={e=>{if(!(e.target as Element).closest(".react-flow__handle"))data.focus()}}>
+    {data.content}
+ </div>
+}
+const nodeTypes={card:Card};
+function face(icon:ReactNode,label:string,ordinal:string,summary:string,driver:string,state:string,focus:()=>void,help?:string){
+ return <>
+ <button type="button" className="wf-head" onClick={e=>{e.stopPropagation();focus()}}>{icon}<span title={label}>{label}</span><small>{ordinal}</small></button>
+ <button type="button" className="wf-body" title={help||summary} onClick={e=>{e.stopPropagation();focus()}}><span>{summary}</span><small><b>{driver}</b><em>{state}</em></small></button>
+ </>
 }
 // Derive columns from dependencies without changing execution order or node IDs.
 export function arrange(nodes: Step[]) {
@@ -58,15 +84,26 @@ export function arrange(nodes: Step[]) {
     const row = rows.get(depth) ?? 0;
     levels.set(n.id, depth);
     rows.set(depth, row + 1);
-    positions.set(n.id, { x: 48 + depth * 272, y: 64 + row * 176 });
+    positions.set(n.id, { x: 48 + depth * 302, y: 64 + row * 236 });
   }
   const max = Math.max(...rows.values());
   return nodes.map((n) => {
     const { x, y } = positions.get(n.id)!;
-    return { ...n, x, y: y + (max - rows.get(levels.get(n.id)!)!) * 88 };
+    return { ...n, x, y: y + (max - rows.get(levels.get(n.id)!)!) * 118 };
   });
 }
 type Props = {
+  loose:LooseInput[];
+  sourceId:string;projectName?:string;projectHash?:string;
+  compose:(k:InputKind,id?:string,at?:Point)=>void;
+  attachInput:(from:string,to:string,old?:Pin)=>void;
+  cut:(pin:Pin)=>void;
+  positions:Positions;
+  moveNodes:(nodes:Step[],positions:Positions)=>void;
+  removeNode:(id:string)=>void;
+  duplicate:(id:string)=>void;
+  measure:boolean;
+  openInput:(id:string,k:InputKind)=>void;
   nodes: Step[];
   active?: Step;
   recent: Kind[];
@@ -77,8 +114,8 @@ type Props = {
   working: boolean;
   select: (id: string) => void;
   link: (id: string) => void;
-  connect: (id: string, source?: string) => void;
-  add: (k: Kind, point?: Point) => void;
+  connect: (id: string, source?: string,old?:Pin) => void;
+  add: (k: Kind, point?: Point,source?:string,inputId?:string) => void;
   edit: (next: Step[]) => void;
   icon: (k: Kind) => ReactNode;
   settings: (n: Step) => string | undefined;
@@ -94,6 +131,7 @@ type Props = {
   error: (s: string) => void;
 };
 export function WorkflowCanvas({
+  openInput,loose,cut,positions,moveNodes,removeNode,duplicate,measure,compose,attachInput, sourceId,projectName,projectHash,
   nodes,
   active,
   recent,
@@ -121,8 +159,6 @@ export function WorkflowCanvas({
   error,
 }: Props) {
   const surface = useRef<HTMLDivElement>(null);
-  const [view, move] = useState<View>({ x: 0, y: 0, z: 1 });
-  const [size, resize] = useState({ w: 0, h: 0 });
   const [side, setSide] = useState(360),
     [visible, toggle] = useState(true);
   const [drawer, show] = useState<"library" | "ai" | "log" | "">("");
@@ -130,249 +166,177 @@ export function WorkflowCanvas({
     [where, place] = useState<Point>();
   const [folded, fold] = useState<string[]>([]);
   const [list, steps] = useState(false);
-  const [group, mark] = useState<string[]>([]);
-  const [draft, stage] = useState<Step[]>();
-  const [box, frame] = useState<{
-    x: number;
-    y: number;
-    w: number;
-    h: number;
-  }>();
-  const drag = useRef<{
-    pointer: number;
-    target?: string;
-    start: Point;
-    type: "pan" | "box" | "nodes";
-    ids: string[];
-    view: View;
-    before: Step[];
-  } | null>(null);
-  const display = draft ?? nodes;
-  const area = bounds(display);
-  const fitted = useRef(true);
-  const autoFit = (data: Step[] = nodes) => {
-    const el = surface.current;
-    if (!el) return;
-    const b = bounds(data),
-      w = el.clientWidth,
-      h = el.clientHeight;
-    if (!w || !h) return;
-    const z = clamp(Math.min((w - 76) / b.w, (h - 168) / b.h), 0.035, 1);
-    move({
-      z,
-      x: (w - b.w * z) / 2 - b.x * z,
-      y: (h - b.h * z) / 2 - b.y * z - 6,
-    });
-    fitted.current = true;
-  };
-  const current = useRef(nodes);
-  current.current = nodes;
-  useLayoutEffect(() => {
-    const el = surface.current;
-    if (!el) return;
-    const observer = new ResizeObserver(() => {
-      resize({ w: el.clientWidth, h: el.clientHeight });
-      if (fitted.current) autoFit(current.current);
-    });
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [list]);
-  useLayoutEffect(() => {
-    mark([]);
-    stage(undefined);
-    autoFit();
-  }, [nodes.map((n) => n.id).join("/"), list]);
-  useLayoutEffect(() => {
-    show(states ? "log" : "");
-  }, [!!states]);
-  useLayoutEffect(() => {
-    if (!signal) return;
-    show(signal.panel==="ai" ? "ai" : "");
-    if (signal.panel==="node") {
-      mark([]);
-      toggle(true);
-      const el = surface.current?.closest(".flow-space")?.querySelector(".flow-inspector");
-      el?.querySelector(".node-scroll")?.scrollTo(0,0);
-    }
-  }, [signal]);
-  const point = (x: number, y: number) => {
-    const r = surface.current!.getBoundingClientRect();
-    return { x: x - r.left, y: y - r.top };
-  };
-  const world = (p: Point) => ({
-    x: (p.x - view.x) / view.z,
-    y: (p.y - view.y) / view.z,
+  const [flow,setFlow]=useState<ReactFlowInstance<GraphNode,GraphEdge>>();
+  const [zoomLevel,setZoom]=useState(1);
+  const [dragged,drag]=useState<Positions>({});
+  const [group,mark]=useState<string[]>([]);
+  const [selectedEdge,selectEdge]=useState("");
+  const [menu,popup]=useState<{x:number;y:number;pin?:Pin;id?:string}>();
+  const [pulling,pull]=useState<string>();
+  const [fromInput,from]=useState("");
+  const cancelled=useRef(false);
+  const [width,resize]=useState(800);
+  const fitNext=useRef(true);
+  const valid=useRef(false);
+  const clickSource=useRef("");
+  const [epoch,restart]=useState(0);
+  const left=Math.min(...nodes.map(n=>n.x))-302;
+  const all=[...sources(nodes),...loose.map(d=>({...draftSource(d),uses:nodes.filter(n=>d.targets?.includes(n.id))}))];
+  const middle=(Math.min(...nodes.map(n=>n.y))+Math.max(...nodes.map(n=>n.y)))/2;
+  const taken=all.flatMap(s=>positions[s.ref.id]?[positions[s.ref.id]]:[]);
+  const cards=all.map((s,i)=>{
+    if(positions[s.ref.id])return {...s,point:positions[s.ref.id]};
+    const point={x:Math.max(-positionLimit,left),y:middle+(i-(all.length-1)/2)*232};
+    while(taken.some(p=>Math.abs(p.x-point.x)<W+8&&Math.abs(p.y-point.y)<H+8))point.y+=232;
+    taken.push(point);
+    return {...s,point}
   });
-  function zoom(factor: number, p = { x: size.w / 2, y: size.h / 2 }) {
-    fitted.current = false;
-    move((v) => {
-      const z = clamp(v.z * factor, 0.035, 2);
-      return {
-        x: p.x - ((p.x - v.x) * z) / v.z,
-        y: p.y - ((p.y - v.y) * z) / v.z,
-        z,
-      };
+  const coords:Positions=Object.fromEntries(cards.map(c=>[c.ref.id,c.point]));
+  const pending=cards.find(c=>c.ref.id===fromInput);
+  const edges:GraphEdge[]=[];
+  function edge(pin:Pin,draft=false){
+    const {source,target,kind}=pin;
+    const id=source+":"+target+":"+(kind||"step");
+    const evidence=!kind&&nodes.find(n=>n.id===target)?.kind==="assertion";
+    edges.push({id,source,target,sourceHandle:"out",targetHandle:kind||"in",data:{pin},
+      selected:id===selectedEdge,zIndex:id===selectedEdge?1200:0,interactionWidth:22,reconnectable:"target",
+      className:evidence?"evidence-edge":kind?"input-edge":"order-edge",
+      animated: !draft && working && states?.[target]?.state==="running",
+      ariaLabel:kind?tr(inputLabels[kind]):tr("上游依赖"),
+      style:{stroke:id===selectedEdge?"var(--warning)":kind?tint[kind]:"var(--primary)",strokeWidth:id===selectedEdge?3:2,strokeDasharray:draft?"4 5":undefined}});
+  }
+  for(const n of nodes)for(const source of n.after)edge({source,target:n.id});
+  for(const c of cards)for(const n of c.uses)edge({source:c.ref.id,target:n.id,kind:c.ref.kind},loose.some(d=>d.id===c.ref.id));
+  function clear(){mark([]);popup(undefined);selectEdge("");link("");pull(undefined);from("")}
+  function focus(id:string){clear();select(id);toggle(true);show("")}
+  function autoFit(){
+    fitNext.current=true;
+    if(!flow||!surface.current?.clientWidth)return;
+    const w=surface.current.clientWidth,h=surface.current.clientHeight;
+    const pts=[...nodes,...cards.map(c=>c.point)];
+    const lowX=Math.min(...pts.map(p=>p.x)),lowY=Math.min(...pts.map(p=>p.y));
+    const dx=Math.max(...pts.map(p=>p.x))+W-lowX,dy=Math.max(...pts.map(p=>p.y))+H-lowY;
+    const zoom=clamp(Math.min((w-62)/dx,(h-136)/dy),0.035,1);
+    void flow.setViewport({zoom,x:(w-dx*zoom)/2-lowX*zoom,y:(h-dy*zoom)/2-lowY*zoom});
+  }
+  const fitting=useRef(autoFit);
+  fitting.current=autoFit;
+  const identity=[...nodes.map(n=>n.id),...cards.map(s=>s.ref.id)].sort().join("/");
+  useLayoutEffect(()=>{
+    if(!flow||!surface.current||list)return;
+    const observer=new ResizeObserver(()=>{if(surface.current)resize(surface.current.clientWidth);if(fitNext.current)fitting.current()});
+    observer.observe(surface.current);fitting.current();
+    return ()=>observer.disconnect()
+  },[flow,list,identity]);
+  useLayoutEffect(()=>{show(states?"log":"")},[!!states]);
+  useLayoutEffect(()=>{
+    if(!signal)return;
+    show(signal.panel==="ai"?"ai":"");
+    if(signal.panel==="node"){
+      toggle(true);surface.current?.closest(".flow-space")?.querySelector(".flow-inspector .node-scroll")?.scrollTo(0,0)
+    }
+  },[signal]);
+  function library(p?:Point,src="",kind?:string){
+    clear();place(p);search("");show("library");
+    if(kind)from(src);else link(src)
+  }
+  function resetDrag(){drag({});}
+  function finish(rows:GraphNode[]){
+    resetDrag();
+    if(cancelled.current||working||rows.every(r=>{const p=nodes.find(n=>n.id===r.id)??coords[r.id];return p&&p.x===r.position.x&&p.y===r.position.y}))return;
+    const points:Positions={...coords};
+    const updated=nodes.map(n=>{
+      const row=rows.find(r=>r.id===n.id);
+      return row?{...n,...row.position}:n;
     });
+    for(const n of rows)if(n.id in coords)points[n.id]=n.position;
+    moveNodes(updated,points);
   }
-  useLayoutEffect(() => {
-    const el = surface.current;
-    if (!el) return;
-    const wheel = (e: WheelEvent) => {
-      e.preventDefault();
-      if (drag.current) return;
-      zoom(
-        Math.exp(-clamp(e.deltaY, -180, 180) * 0.002),
-        point(e.clientX, e.clientY),
-      );
-    };
-    el.addEventListener("wheel", wheel, { passive: false });
-    return () => el.removeEventListener("wheel", wheel);
-  }, [list]);
-  function library(p?: Point) {
-    place(p);
-    search("");
-    show("library");
+  function connected(c:Connection,old?:Pin){
+    valid.current=true;
+    if(working||cancelled.current)return;
+    clear();show("");
+    if(old&&old.target===c.target&&old.source===c.source)return;
+    if(c.targetHandle==="in")connect(c.target,c.source,old);
+    else attachInput(c.source,c.target,old);
   }
-  function focus(id: string) {
-    if (!group.includes(id)) mark([]);
-    select(id);
-    toggle(true);
+  function canConnect(c:Connection|Edge){
+    if(working||c.target===c.source)return false;
+    const node=nodes.find(n=>n.id===c.target);
+    const source=cards.find(s=>s.ref.id===c.source);
+    if(!node)return false;
+    if(source)return source.ref.kind===c.targetHandle&&accepts(node,source.ref.kind)&&
+      !edges.some(e=>e.target===node.id&&e.targetHandle===c.targetHandle);
+    return c.targetHandle==="in"&&(node.kind!=="assertion"||nodes.some(n=>n.id===c.source&&n.kind==="ui"));
   }
-  function begin(e: PointerEvent<HTMLDivElement>) {
-    if (e.button !== 0 || working || drag.current || !e.isPrimary) return;
-    const t = e.target as Element;
-    if (t.closest(".wf-pin")) return;
-    const id = t.closest<HTMLElement>(".wf-node")?.dataset.id;
-    if (!id && t.closest("button")) return;
-    let ids = group;
-    if (id) {
-      if (e.shiftKey) {
-        mark(
-          group.includes(id) ? group.filter((k) => k !== id) : [...group, id],
-        );
-        select(id);
-        return;
-      }
-      if (!ids.includes(id)) ids = [id];
-      mark(ids);
-      select(id);
-    } else {
-      mark([]);
-      link("");
-      show("");
-    }
-    const start = point(e.clientX, e.clientY);
-    drag.current = {
-      pointer: e.pointerId,
-      target: id,
-      start,
-      type: id ? "nodes" : e.shiftKey ? "box" : "pan",
-      ids,
-      view,
-      before: nodes,
-    };
-    e.currentTarget.setPointerCapture(e.pointerId);
+  function editSource(id:string){
+    const c=cards.find(s=>s.ref.id===id);
+    if(!c)return;
+    clear();toggle(true);show("");
+    if(loose.some(d=>d.id===id))compose(c.ref.kind,id);
+    else openInput(c.node.id,c.ref.kind)
   }
-  function moving(e: PointerEvent<HTMLDivElement>) {
-    const d = drag.current;
-    if (!d || d.pointer !== e.pointerId || working) return;
-    const p = point(e.clientX, e.clientY),
-      dx = p.x - d.start.x,
-      dy = p.y - d.start.y;
-    if (d.type === "pan") {
-      fitted.current = false;
-      move({ ...d.view, x: d.view.x + dx, y: d.view.y + dy });
-      return;
-    }
-    if (d.type === "box") {
-      const b = {
-        x: Math.min(p.x, d.start.x),
-        y: Math.min(p.y, d.start.y),
-        w: Math.abs(dx),
-        h: Math.abs(dy),
-      };
-      frame(b);
-      const a = world(b);
-      mark(
-        nodes
-          .filter(
-            (n) =>
-              n.x + 200 >= a.x &&
-              n.x <= a.x + b.w / view.z &&
-              n.y + 132 >= a.y &&
-              n.y <= a.y + b.h / view.z,
-          )
-          .map((n) => n.id),
-      );
-      return;
-    }
-    stage(displaced(d, dx, dy));
+  function pin(type:"target"|"source",top:number,label:string,handle:string,k?:InputKind,attached=false,aria?:string,open?:()=>void){
+    const right=type==="source";
+    const color=k?tint[k]:"var(--primary)";
+    const ready=!right&&pulling===handle&&(!k||!attached);
+    return <span key={handle} className={"rf-socket "+(right?"rf-out":"rf-in")} style={{top,"--port":color} as CSSProperties}
+      data-lit={ready} data-bound={attached||right}>
+      <Handle id={handle} position={right?Position.Right:Position.Left} type={type} aria-label={aria||label}
+        className={(right?"out ":"")+(k?"type-pin":"order-pin")} data-socket={!right&&k?k:undefined}
+        title={label} isConnectableStart={right} isConnectableEnd={!right} style={{pointerEvents:"all"}}
+        onClickCapture={e=>{if(!right&&!pulling&&!wire&&!clickSource.current)open?.()}}/>
+      <span>{label}</span>
+    </span>
   }
-  function displaced(d: NonNullable<typeof drag.current>, dx: number, dy: number) {
-    if (Math.hypot(dx, dy) < 3) return undefined;
-    // The origin can be anywhere in the visible canvas. Limit the group as a unit.
-    const b = bounds(d.before.filter((n) => d.ids.includes(n.id)));
-    const x = clamp(Math.round(dx / d.view.z), -positionLimit - b.x, positionLimit - b.x - (b.w - 200));
-    const y = clamp(Math.round(dy / d.view.z), -positionLimit - b.y, positionLimit - b.y - (b.h - 132));
-    if (!x && !y) return undefined;
-    return d.before.map((n) =>
-      d.ids.includes(n.id) ? { ...n, x: n.x + x, y: n.y + y } : n,
-    );
+  const graphical:GraphNode[]=nodes.map((n,i)=>{
+    const result=states?.[n.id],issue=problem(n);
+    const summary=result?((n.kind==="suite"?result.note:result.detail)||result.note||status(result)):settings(n)||issue||tr(catalog[n.kind].output);
+    const label=n.alias?.trim()||title(n);
+    const inputs=ports(n);
+    const need=cards.some(s=>s.uses.includes(n)&&loose.some(d=>d.id===s.ref.id));
+    const open=()=>focus(n.id);
+    return {id:n.id,position:dragged[n.id]||{x:n.x,y:n.y},type:"card",width:W,height:H,selected:group.includes(n.id),
+    data:{kind:n.kind,group:catalog[n.kind].group,state:result?.verdict??result?.state??(issue||need?"missing":"configured"),
+      ports:inputs.join(),active:!sourceId&&active?.id===n.id,focus:open,content:<>
+      {face(icon(n.kind),label,String(i+1).padStart(2,"0"),summary,catalog[n.kind].driver,result?status(result):need?tr("待配置"):nodeStatus(n),open,[nodeHint(n),summary,issue].filter(Boolean).join("\n"))}
+      {pin("target",99,n.kind==="assertion"?"UI · ui.v1":tr("上游依赖"),"in",undefined,n.after.length>0,"input "+(i+1))}
+      {inputs.map((k,j)=>{
+        const ref=cards.find(c=>c.uses.includes(n)&&c.ref.kind===k);
+        return pin("target",119+j*20,tr(inputLabels[k]),k,k,!!ref,undefined,()=>{if(ref)editSource(ref.ref.id);else{focus(n.id);openInput(n.id,k)}})
+      })}
+      {n.kind!=="report"&&pin("source",99,n.kind==="ui"?"UI · ui.v1":tr("执行顺序"),"out",undefined,false,"output "+(i+1))}
+      </>}}
+  });
+  for(const c of cards){
+    const {ref:{id,kind:k,version},node,ref}=c;
+    const draft=loose.find(d=>d.id===id);
+    const Icon=inputIcons[k];
+    const raw=valueOfInput(node,ref)||"";
+    const detail=k==="project"?(raw&&projectHash===raw?projectName+"\n"+raw.slice(0,12):tr("请选择工程目录")):
+      k==="samples"?sampleSummary(raw):k==="requirement"?(ref.description||tr("请填写需求简述")):raw;
+    const open=()=>editSource(id);
+    graphical.push({id,type:"card",width:W,height:H,position:dragged[id]||c.point,selected:group.includes(id),
+      data:{kind:k,state:draft?"missing":"configured",ports:k,focus:open,active:sourceId===id,loose:!!draft,
+        content:<>
+        {face(<Icon size={16}/>,tr(inputLabels[k]),"v"+version,detail||tr("待配置"),tr("输入节点"),
+          draft?(c.uses.length?tr("待配置"):tr("未连接")):tr("已连接")+" · "+c.uses.length,open)}
+        {pin("source",99,tr(inputLabels[k]),"out",k)}
+        {k==="samples"&&<small className="rf-format">{tr("整数输入 → 布尔预期")}</small>}
+        </>}})
   }
-  function finish(e?: PointerEvent<HTMLDivElement>) {
-    const d = drag.current;
-    if (!d || (e && d.pointer !== e.pointerId)) return;
-    drag.current = null;
-    frame(undefined);
-    stage(undefined);
-    if (e?.type !== 'pointerup' || nodes !== d.before || working) return;
-    if (!d.target) {
-      if (d.type==="pan" && Math.hypot(e.clientX-d.start.x,e.clientY-d.start.y)<3 && e.detail<2)
-        select("");
-      return;
-    }
-    // Pointer-up may arrive before React renders the last move.
-    const p = point(e.clientX, e.clientY);
-    const next = displaced(d, p.x - d.start.x, p.y - d.start.y);
-    if (next) {
-      fitted.current = false;
-      edit(next);
-    } else {
-      focus(d.target);
-    }
+
+  function context(e:{clientX:number;clientY:number},info:{pin?:Pin;id?:string}){
+    const r=surface.current!.getBoundingClientRect();
+    popup({...info,x:clamp(e.clientX-r.left,0,r.width-161),y:clamp(e.clientY-r.top,0,r.height-106)})
+    surface.current?.focus();
   }
-  const cable = useRef<{ n: Step; start: Point; moved: boolean } | null>(null);
-  const [tip, setTip] = useState<Point>();
-  const ignoreClick = useRef(false);
-  function startCable(e: PointerEvent<HTMLButtonElement>, n: Step) {
-    if (working || e.button !== 0) return;
-    ignoreClick.current = false;
-    e.currentTarget.setPointerCapture(e.pointerId);
-    cable.current = { n, start: point(e.clientX, e.clientY), moved: false };
-  }
-  function pull(e: PointerEvent<HTMLButtonElement>) {
-    const d = cable.current;
-    if (!d) return;
-    const p = point(e.clientX, e.clientY);
-    if (!d.moved && Math.hypot(p.x - d.start.x, p.y - d.start.y) < 5) return;
-    d.moved = true;
-    setTip(world(p));
-  }
-  function drop(e: PointerEvent<HTMLButtonElement>) {
-    const d = cable.current;
-    cable.current = null;
-    setTip(undefined);
-    if (!d?.moved || working) return;
-    ignoreClick.current = true;
-    const target = document.elementFromPoint(e.clientX, e.clientY);
-    const id = target
-      ?.closest(".wf-pin:not(.out)")
-      ?.closest<HTMLElement>(".wf-node")?.dataset.id;
-    if (id) connect(id, d.n.id);
-    else if (target?.closest(".wf-scroll") && !target.closest(".wf-node")) {
-      link(d.n.id);
-      library(world(point(e.clientX, e.clientY)));
-    }
+  function protectedId(id:string){return nodes.some(n=>n.id===id&&catalog[n.kind].protected)}
+  function zoom(f:number){fitNext.current=false;void flow?.zoomTo(zoomLevel*f)}
+  const matchingInputs=(Object.keys(inputLabels) as InputKind[]).filter(k=>!wire&&!pending&&tr(inputLabels[k]).toLowerCase().includes(query.trim().toLowerCase()));
+  function chooseInput(k:InputKind){
+    show("");steps(false);toggle(true);clear();
+    compose(k,undefined,where?{x:where.x-W/2,y:where.y-H/2}:undefined)
   }
   let ordered = nodes;
   if (list) {
@@ -383,7 +347,7 @@ export function WorkflowCanvas({
     }
   }
   const options = (Object.keys(catalog) as Kind[]).filter(
-    (k) =>
+    (k) => (!pending||accepts({kind:k,quick:k==="performance"&&measure?{}:undefined} as Step,pending.ref.kind))&&(!wire||(!catalog[k].protected&&(k!=="assertion"||nodes.some(n=>n.id===wire&&n.kind==="ui"))))&&
       [tr(catalog[k].title), catalog[k].driver, k, tr(catalog[k].detail),tr(nodeGroups[catalog[k].group])]
         .join(" ")
         .toLowerCase()
@@ -396,19 +360,11 @@ export function WorkflowCanvas({
       link("");
     } else {
       if(nodes.length>=24) return;
-      add(k, where);
+      add(k,where,wire,pending?.ref.id);from("");
       toggle(true);
     }
     show("");
   }
-  const worldRect = {
-    x: Math.min(area.x - 40, -view.x / view.z),
-    y: Math.min(area.y - 40, -view.y / view.z),
-  };
-  const mapWidth =
-    Math.max(area.x + area.w + 40, (size.w - view.x) / view.z) - worldRect.x;
-  const mapHeight =
-    Math.max(area.y + area.h + 40, (size.h - view.y) / view.z) - worldRect.y;
   const actions = (
     <div className="wf-tools">
       <button
@@ -428,9 +384,7 @@ export function WorkflowCanvas({
           title={tr("自动排列")}
           onClick={() => {
             try {
-              const data = arrange(nodes);
-              edit(data);
-              autoFit(data);
+              clear();const data=arrange(nodes);moveNodes(data,{});requestAnimationFrame(()=>fitting.current());
             } catch (e) {
               error(tr((e as Error).message));
             }
@@ -459,154 +413,73 @@ export function WorkflowCanvas({
     <div
       className="wf-layout flow-space"
       onKeyDown={(e) => {
-        if (e.key === "Escape") {
+        if(e.target instanceof Element&&e.target.closest("input,textarea,select,[contenteditable]"))return;
+        if(e.key==="Delete"||e.key==="Backspace"){
+          const pin=edges.find(edge=>edge.id===selectedEdge)?.data?.pin;
+          if(pin&&!working){e.preventDefault();cut(pin);clear()}
+        }
+        if(e.key==="Escape"){
           show("");
           link("");
-          cable.current = null;
-          setTip(undefined);
-          finish();
+
+          cancelled.current=true;clear();resetDrag();
+          if(clickSource.current){clickSource.current="";restart(v=>v+1)}
         }
       }}
     >
-      <div className="flow-stage">
-        {actions}
-        {!list ? (
-          <div
-            ref={surface}
-            tabIndex={0}
-            className="wf-scroll"
-            data-canvas=""
-            style={{
-              backgroundPosition: view.x + "px " + view.y + "px",
-              backgroundSize:
-                clamp(view.z * 22, 10, 44) +
-                "px " +
-                clamp(view.z * 22, 10, 44) +
-                "px",
-            }}
-            onPointerDown={begin}
-            onPointerMove={moving}
-            onPointerUp={finish}
-            onPointerCancel={finish}
-            onLostPointerCapture={finish}
-            onDoubleClick={(e) => {
-              if (!working && !(e.target as Element).closest(".wf-node"))
-                library(world(point(e.clientX, e.clientY)));
-            }}
-          >
-            <div className="flow-viewport">
-              <div
-                className="wf-board"
-                style={{
-                  transform:
-                    "translate(" +
-                    view.x +
-                    "px," +
-                    view.y +
-                    "px) scale(" +
-                    view.z +
-                    ")",
-                }}
-              >
-                <svg width="1" height="1" aria-hidden="true">
-                  {display.map((n) =>
-                    n.after.map((id) => {
-                      const a = display.find((v) => v.id === id);
-                      if (!a) return null;
-                      const x = a.x + 200,
-                        y = a.y + 66,
-                        u = n.x,
-                        v = n.y + 66,
-                        offset = Math.max(60, Math.abs(x - u) * 0.45);
-                      return (
-                        <path
-                          key={id + n.id}
-                          data-port={n.kind==="assertion"?"ui.v1":"dependency"}
-                          strokeDasharray={n.kind==="assertion"?"6 4":undefined}
-                          d={`M ${x} ${y} C ${x + offset} ${y} ${u - offset} ${v} ${u} ${v}`}
-                          fill="none"
-                          strokeWidth="2"
-                        />
-                      );
-                    }),
-                  )}
-                </svg>
-                {tip && cable.current && (
-                  <svg width="1" height="1" aria-hidden="true">
-                    <path
-                      strokeDasharray="6 4"
-                      strokeWidth="2"
-                      fill="none"
-                      d={`M ${cable.current.n.x + 200} ${cable.current.n.y + 66} Q ${tip.x} ${cable.current.n.y + 66} ${tip.x} ${tip.y}`}
-                    />
-                  </svg>
-                )}
-                {display.map((n, i) => {
-                  const result = states?.[n.id];
-                  const issue = problem(n);
-                  const state = result?.verdict ?? result?.state ?? (issue ? "missing" : "configured");
-                  const summary = result ? ((n.kind==="suite" ? result.note : result.detail) || result.note || status(result))
-                    : settings(n) || issue || tr(catalog[n.kind].output);
-                  const label = n.alias?.trim() || title(n);
-                  return (
-                    <div
-                      className="wf-node"
-                      key={n.id}
-                      data-id={n.id}
-                      data-kind={n.kind}
-                      data-active={active?.id === n.id || group.includes(n.id)}
-                      data-state={state}
-                      data-group={catalog[n.kind].group}
-                      style={{ left: n.x, top: n.y }}
-                    >
-                      <button className="wf-head" onClick={() => focus(n.id)}>
-                        {icon(n.kind)}
-                        <span title={label}>{label}</span><small>{String(i+1).padStart(2,"0")}</small>
-                      </button>
-                      <button className="wf-body" onClick={() => focus(n.id)} title={[nodeHint(n),summary,issue].filter(Boolean).join("\n")}>
-                        <span>{summary}</span>
-                        <small><b>{catalog[n.kind].driver}</b><em>{result ? status(result) : nodeStatus(n)}</em></small>
-                      </button>
-                      <button
-                        className="wf-pin"
-                        aria-label={"input " + (i + 1)}
-                        title={n.kind==="assertion"?"UI · ui.v1":tr("上游依赖")}
-                        onClick={() => connect(n.id)}
-                      />
-                      {n.kind !== "report" && (
-                        <button
-                          className="wf-pin out"
-                          aria-label={"output " + (i + 1)}
-                          title={n.kind==="ui"?"UI · ui.v1":tr("执行依赖")}
-                          aria-pressed={wire === n.id}
-                          onPointerDown={(e) => startCable(e, n)}
-                          onPointerMove={pull}
-                          onPointerUp={drop}
-                          onLostPointerCapture={() => {
-                            cable.current = null;
-                            setTip(undefined);
-                          }}
-                          onClick={(e) => {
-                            if (e.detail && ignoreClick.current) {
-                              ignoreClick.current = false;
-                              return;
-                            }
-                            link(wire === n.id ? "" : n.id);
-                          }}
-                        />
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-            {box && (
-              <div
-                className="flow-selection"
-                style={{ left: box.x, top: box.y, width: box.w, height: box.h }}
-              />
-            )}
-          </div>
+    <div className="flow-stage" data-narrow={width<=720} data-small={width<=460}>
+      {actions}
+      {!list ? (
+<div className="wf-scroll" data-canvas="" ref={surface} tabIndex={0}
+  onDoubleClick={e=>{if((e.target as Element).classList.contains("react-flow__pane"))library(flow?.screenToFlowPosition({x:e.clientX,y:e.clientY}))}}>
+  <ReactFlow<GraphNode,GraphEdge> key={epoch} nodes={graphical} edges={edges} nodeTypes={nodeTypes}
+    minZoom={0.035} maxZoom={2.5} onInit={setFlow} nodeExtent={[[-positionLimit,-positionLimit],[positionLimit+W,positionLimit+H]]}
+    nodeDragThreshold={0} connectionDragThreshold={2} zoomOnDoubleClick={false} selectionMode={SelectionMode.Partial}
+    nodesDraggable={!working} nodesConnectable={!working} edgesReconnectable={!working}
+    autoPanOnNodeDrag={false} autoPanOnConnect={false} deleteKeyCode={null}
+    onMove={(event,v)=>{if(event)fitNext.current=false;setZoom(v.zoom)}}
+    onNodesChange={changes=>{
+      const edits=changes.filter(c=>c.type==="select");
+      if(edits.length)mark(old=>{const ids=new Set(old);for(const c of edits)c.selected?ids.add(c.id):ids.delete(c.id);return [...ids]});
+      const moves=changes.filter(c=>c.type==="position");
+      if(moves.length&&!cancelled.current)drag(prev=>{const next={...prev};for(const c of moves)if(c.position&&c.dragging)next[c.id]=c.position;return next});
+    }}
+    onSelectionStart={()=>popup(undefined)}
+    onNodeDragStart={()=>{cancelled.current=false;selectEdge("");popup(undefined)}}
+    onNodeDragStop={(_,__,rows)=>finish(rows)}
+    onSelectionDragStart={()=>{cancelled.current=false;popup(undefined)}}
+    onSelectionDragStop={(_,rows)=>finish(rows)}
+    onConnectStart={(_,p)=>{valid.current=false;cancelled.current=false;popup(undefined);const c=cards.find(s=>s.ref.id===p.nodeId);pull(c?.ref.kind||"in")}}
+    onConnectEnd={(e,state)=>{
+      pull(undefined);
+      if(valid.current||cancelled.current||!state.fromNode||state.fromHandle?.type!=="source")return;
+      const p="changedTouches" in e?e.changedTouches[0]:e;
+      if(!p)return;
+      const end=document.elementFromPoint(p.clientX,p.clientY);
+      if(end?.classList.contains("react-flow__pane")){
+        const src=state.fromNode.id;
+        library(flow?.screenToFlowPosition({x:p.clientX,y:p.clientY}),src,cards.find(c=>c.ref.id===src)?.ref.kind)
+      }else if(end?.closest(".react-flow__node")&&!end?.closest(".react-flow__handle.source"))error(tr("输入类型不匹配或端口已连接"))
+    }}
+    onPaneClick={()=>{clear();show("")}}
+    onClickConnectStart={(_,p)=>{clickSource.current=p.nodeId||"";cancelled.current=false;pull(cards.find(c=>c.ref.id===p.nodeId)?.ref.kind||"in")}}
+    onClickConnectEnd={()=>{clickSource.current="";pull(undefined)}}
+    onConnect={c=>connected(c)}
+    isValidConnection={canConnect}
+    onReconnectStart={(_,e)=>{valid.current=false;cancelled.current=false;pull(e.targetHandle||"in")}} onReconnectEnd={()=>pull(undefined)}
+    onReconnect={(edge,c)=>connected(c,edge.data?.pin)}
+    onEdgeClick={(_,e)=>{mark([]);selectEdge(e.id);popup(undefined);surface.current?.focus()}}
+    onEdgeContextMenu={(e,edge)=>{e.preventDefault();selectEdge(edge.id);context(e,{pin:edge.data!.pin})}}
+    onNodeContextMenu={(e,n)=>{e.preventDefault();selectEdge("");context(e,{id:n.id})}}>
+    <Background gap={20} size={1.15} color="var(--border-strong)"/>
+    <MiniMap className="flow-map" pannable zoomable nodeColor={n=>n.selected?"var(--primary)":"var(--muted)"} maskColor="transparent" maskStrokeColor="var(--success)" maskStrokeWidth={2} />
+  </ReactFlow>
+  {menu&&<div className="rf-menu" role="menu" style={{top:menu.y,left:menu.x}}>
+    {menu.pin?<button disabled={working} onClick={()=>{cut(menu.pin!);clear()}}>{tr("删除连线")}</button>:<>
+    <button disabled={working||protectedId(menu.id!)} onClick={()=>{duplicate(menu.id!);clear()}}>{tr("复制节点")}</button>
+    <button disabled={working||protectedId(menu.id!)} onClick={()=>{removeNode(menu.id!);clear()}}>{tr("删除节点")}</button></>}
+  </div>}
+</div>
         ) : (
           <div className="flow-list">
             {ordered.map((n, i) => (
@@ -639,8 +512,8 @@ export function WorkflowCanvas({
               <button aria-label="Zoom out" onClick={() => zoom(0.8)}>
                 <ZoomOut size={16} />
               </button>
-              <button onClick={() => zoom(1 / view.z)}>
-                {Math.round(view.z * 100)}%
+              <button onClick={() => zoom(1 / zoomLevel)}>
+                {Math.round(zoomLevel * 100)}%
               </button>
               <button aria-label="Zoom in" onClick={() => zoom(1.25)}>
                 <ZoomIn size={16} />
@@ -653,51 +526,10 @@ export function WorkflowCanvas({
                 <Maximize size={16} />
               </button>
             </div>
-            <svg
-              className="flow-map"
-              viewBox={[worldRect.x, worldRect.y, mapWidth, mapHeight].join(
-                " ",
-              )}
-              onClick={(e) => {
-                const m = e.currentTarget.getScreenCTM();
-                if (!m) return;
-                const p = new DOMPoint(e.clientX, e.clientY).matrixTransform(
-                  m.inverse(),
-                );
-                fitted.current = false;
-                move({
-                  ...view,
-                  x: size.w / 2 - p.x * view.z,
-                  y: size.h / 2 - p.y * view.z,
-                });
-              }}
-            >
-              {display.map((n) => (
-                <rect
-                  key={n.id}
-                  x={n.x}
-                  y={n.y}
-                  rx="14"
-                  width="200"
-                  height="132"
-                  fill={n.id === active?.id ? "var(--primary)" : "var(--muted)"}
-                />
-              ))}
-              <rect
-                x={-view.x / view.z}
-                y={-view.y / view.z}
-                width={size.w / view.z}
-                height={size.h / view.z}
-                stroke="var(--signal)"
-                fill="var(--signal)"
-                fillOpacity=".06"
-                vectorEffect="non-scaling-stroke"
-              />
-            </svg>
             <small className="flow-tip">
               {wire
                 ? tr("点击输入端连接或断开执行依赖")
-                : tr("双击添加 · 拖动平移 · Shift 框选")}
+                : tr("双击添加 · 右键管理连线 · Shift 框选")}
             </small>
           </>
         )}
@@ -744,7 +576,7 @@ export function WorkflowCanvas({
                 {wire && (
                   <small>
                     {tr("上游依赖")} ·{" "}
-                    {title(nodes.find((n) => n.id === wire)!)}
+                    {nodes.find(n=>n.id===wire)?.kind}
                   </small>
                 )}
                 <label>
@@ -757,20 +589,32 @@ export function WorkflowCanvas({
                     onKeyDown={(e) => {
                       if (
                         e.key === "Enter" &&
-                        options.length &&
+                        (options.length || matchingInputs.length) &&
                         !e.nativeEvent.isComposing
                       ) {
                         e.preventDefault();
-                        pick(options[0]);
+                        if(matchingInputs.length&&query.trim())chooseInput(matchingInputs[0]);else if(options.length)pick(options[0]);
                       }
                     }}
                   />
                 </label>
-                {!query.trim() && !!recent.length && <div className="node-recents">
+                {!query.trim() && !wire&&!pending&&!!recent.length && <div className="node-recents">
                   <small>{tr("最近使用")}</small>
                   {recent.map(k=><button key={k} disabled={nodes.length>=24} onClick={()=>pick(k)}
                     title={tr(catalog[k].title)} aria-label={tr("最近使用")+" · "+tr(catalog[k].title)}>{icon(k)}</button>)}
                 </div>}
+
+                {!!matchingInputs.length&&<section className="node-group in-library">
+                <button className="node-group-title" aria-expanded={!!query.trim()||!folded.includes("inputs")} onClick={()=>fold(folded.includes("inputs")?folded.filter(k=>k!=="inputs"):[...folded,"inputs"])}>
+                  <ChevronRight size={14}/>{tr("输入节点")}<small>{matchingInputs.length}</small>
+                </button>
+                {(!!query.trim()||!folded.includes("inputs"))&&matchingInputs.map(k=>{
+                  const Icon=inputIcons[k];
+                  return <button key={k} className="wf-row in-option" disabled={working} onClick={()=>chooseInput(k)}>
+                  <Icon size={16}/><span><strong>{tr(inputLabels[k])}</strong>
+                  <small>{tr(({project:"选择本机源码目录",requirement:"记录需求和业务规则",samples:"整数输入 → 布尔预期",target:"网站地址",dataset:"页面路径",criterion:"引用 UI 验收规则"})[k])}</small></span><Plus size={14}/></button>
+                })}
+                </section>}
                 {Object.entries(nodeGroups).map(([group, caption])=>{
                   const matches=options.filter(k=>catalog[k].group===group);
                   if (!matches.length) return null;
@@ -788,11 +632,11 @@ export function WorkflowCanvas({
                     </button>)}
                   </section>
                 })}
-                {!options.length && <p>{tr("未找到匹配节点")}</p>}
+                {!options.length && !matchingInputs.length && <p>{tr("未找到匹配节点")}</p>}
                 <small>
                   {nodes.length} / 24 · {tr("新节点自动连接汇总报告")}
                 </small>
-                {!wire && !!versions.length && (
+                {!wire&&!pending && !!versions.length && (
                   <details>
                     <summary>{tr("插入已保存工作流")}</summary>
                     {versions
@@ -824,7 +668,7 @@ export function WorkflowCanvas({
         )}
       </div>
       {visible && (
-        <aside className="wf-box flow-inspector" style={{ width: side }}>
+        <aside className="wf-box flow-inspector" data-compact={side<=290} style={{ width: side }}>
           <div
             role="separator"
             tabIndex={0}

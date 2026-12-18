@@ -1,5 +1,6 @@
 "use client";
-import { type ReactNode as Node, type ComponentProps } from "react";
+import { AssetDetail, useAssetSelection } from "./library-frame";
+import { useEffect, type ReactNode as Node, type ComponentProps } from "react";
 import { Loading, EmptyState } from "@testos/ui";
 import { translate as tr, useLocale } from "@testos/i18n";
 import { Network } from "lucide-react";
@@ -11,6 +12,7 @@ type Entry = {
   id: string;
   name: Node;
   description?: Node;
+  preview?: Node;
   state: Node;
   action?: Node;
 };
@@ -70,6 +72,7 @@ export function Projects({
   );
 }
 export function Assets<K extends string>({
+  totals,
   tabs,
   active,
   onChange,
@@ -82,6 +85,7 @@ export function Assets<K extends string>({
   children,
   ...header
 }: Base & {
+  totals?: Partial<Record<K,number>>;
   tabs: Record<K, string>;
   active: K;
   onChange: (key: K) => void;
@@ -91,8 +95,17 @@ export function Assets<K extends string>({
   empty: string;
 }) {
   useLocale();
+  const ctx=useAssetSelection(), selected=rows.find(r=>r.id===ctx?.id);
+  const counts=JSON.stringify(totals);
+  useEffect(()=>{if(counts)ctx?.counts(JSON.parse(counts))},[counts]);
   return (
     <div data-page="assets">
+      {selected&&<AssetDetail title={tabs[active]}>
+        <strong>{selected.name}</strong>
+        <code>{selected.id} · {selected.description}</code>
+        <div>{selected.state}</div>{selected.preview}
+        <div className="lib-actions">{selected.action}</div>
+      </AssetDetail>}
       <div className="pc-asset-actions">{header.actions}</div>
       <div className="toolbar">
         {tools}
@@ -105,12 +118,12 @@ export function Assets<K extends string>({
           {rows.length ? (
             <Records columns={[...columns, tr("操作")]}>
               {rows.map((r) => (
-                <tr key={r.id}>
+                <tr key={r.id} data-selected={r.id===ctx?.id}>
                   <td>
-                    {r.id}
+                    {ctx?<button className="pc-link" aria-label={tr("资产详情")+" "+r.id} onClick={()=>ctx.pick(r.id)}>{r.id} ↗</button>:r.id}
                     <div className="cell-sub">{r.description}</div>
                   </td>
-                  <td>{r.name}</td>
+                  <td>{ctx&&typeof r.name==="string"?<button className="pc-link" onClick={()=>ctx.pick(r.id)}>{r.name}</button>:r.name}</td>
                   <td>{r.state}</td>
                   <td>{r.action}</td>
                 </tr>

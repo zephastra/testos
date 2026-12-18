@@ -1,4 +1,5 @@
 import {
+  capabilities,
   readStore,
   parseSteps,
   type Version,
@@ -107,6 +108,33 @@ export function projectOf(
 ) {
   return row.owner?.id || b.assigned[ref(scope, row)] || "";
 }
+function checkRecord(r: RecordLog | Saved, store: string) {
+  const saved = "nodes" in r;
+  const time = saved ? r.date : r.time;
+  if (saved !== (store === "flows") || typeof time !== "string" || !Number.isFinite(Date.parse(time)))
+    throw Error("Invalid record date or type");
+  if (r.owner !== undefined && (!r.owner?.id || !Array.isArray(r.owner.targets) ||
+      r.owner.targets.some(t => typeof t?.value !== "string" || typeof t.name !== "string")))
+    throw Error("Invalid project snapshot");
+  if (saved) {
+    if (typeof r.name !== "string") throw Error("Invalid version name");
+    return;
+  }
+  if (!r.items || !r.labels || typeof r.items !== "object" || typeof r.labels !== "object" ||
+      Array.isArray(r.items) || Array.isArray(r.labels) ||
+      Object.values(r.labels).some(kind => typeof kind !== "string" || !Object.hasOwn(capabilities, kind)))
+    throw Error("Invalid run index");
+  for (const [node, item] of Object.entries(r.items)) {
+    if (!Object.hasOwn(r.labels, node) || !item ||
+        !["running","done","blocked","review","skipped"].includes(item.state) ||
+        [item.note,item.id,item.detail,item.hash].some(value=>value != null && typeof value !== "string"))
+      throw Error("Invalid step");
+    const output = item.output;
+    if (output != null && (output.type !== "ui.v1" || !Array.isArray(output.images) ||
+        output.images.some(image=>typeof image?.key !== "string" || typeof image.sha256 !== "string")))
+      throw Error("Invalid screenshot index");
+  }
+}
 export function collect(scope: string, b: ProjectBook) {
   const scopes = new Set([scope]);
   if (scope.startsWith("desktop:"))
@@ -123,6 +151,7 @@ export function collect(scope: string, b: ProjectBook) {
         for (const r of readStore<RecordLog | Saved>(s + "." + store)) {
           try {
             if (!r?.id || typeof r.id !== "string") throw Error();
+            checkRecord(r, store);
             const common = {
               scope: s,
               project: projectOf(b, s, r),
@@ -138,8 +167,11 @@ export function collect(scope: string, b: ProjectBook) {
                 name: r.name,
               });
             } else {
-              if (!r.items || !r.labels || typeof r.time !== "string")
-                throw Error();
+              if (r.plan !== undefined) {
+                // Keep a readable failure even when the old graph cannot be replayed.
+                try { r.plan = parseSteps(r.plan); }
+                catch { broken++; delete r.plan; }
+              }
               rows.push({
                 ...common,
                 run: r,
@@ -156,7 +188,7 @@ export function collect(scope: string, b: ProjectBook) {
       }
     }
   rows.sort((a, b) => b.time.localeCompare(a.time));
-  return { rows, broken };
+  return { rows: resolveHistory(rows), broken };
 }
 function failed(item:Proof){
   return item.state==="blocked" || item.verdict==="FAIL" || item.business==="BLOCK" || (item.state==="review" && item.note==="BLOCK");
@@ -167,9 +199,10 @@ export function statusOf(r: RecordLog) {
   if (items.some(failed))
     return "blocked";
   if (
-    items.length < Object.keys(r.labels).length ||
+    items.length !== Object.keys(r.labels).length ||
+    Object.keys(r.labels).some(id => !Object.hasOwn(r.items, id)) ||
     !items.length ||
-    items.some((i) => i.state !== "done")
+    items.some((i) => i.state !== "done" || i.verdict === "INCONCLUSIVE")
   )
     return "review";
   return "done";
@@ -213,8 +246,7 @@ export function canVerify(last: Trace, v: Trace, node: string) {
     r &&
     !r.debug &&
     r.retestOf === last.id &&
-    last.task === v.task &&
-    v.project === last.project &&
+    sameTask(last, v) &&
     v.time > last.time &&
     r.labels[node] === last.run?.labels[node] &&
     r.summary && r.summary===last.run?.summary &&
@@ -251,6 +283,45 @@ export const localURL = (v: string) =>
   /^http:\/\/(localhost|127\.0\.0\.1)(:\d{1,5})?(\/[a-zA-Z0-9._\/-]*)?$/.test(
     v,
   );
+// Only exact, public target identities are eligible for project suggestions.
+export function targetIdentity(kind: Target["kind"], raw: string) {
+  const value = targetValue(kind, raw);
+  if (!value) return "";
+  const key = kind === "folder" && /^(?:[a-z]:[\\/]|\\\\)/i.test(value)
+    ? value.replaceAll("/", "\\").replace(/\\+$/, "").toLowerCase() : value;
+  return JSON.stringify([kind, key]);
+}
+export function matchingProjects(projects: Profile[], targets: Pick<Target,"kind"|"value">[]) {
+  const keys = new Set(targets.map(t=>targetIdentity(t.kind,t.value)).filter(Boolean));
+  return projects.filter(p=>!p.archived && p.targets.some(t=>keys.has(targetIdentity(t.kind,t.value))));
+}
+export function uniqueTitle(base: string, names: string[]) {
+  const used = new Set(names.map(n=>n.trim().toLowerCase()));
+  const stem = base.trim().slice(0,80);
+  let title = stem;
+  for (let i=2; used.has(title.toLowerCase()); i++) {
+    const suffix = " ("+i+")";
+    title = stem.slice(0,80-suffix.length)+suffix;
+  }
+  return title;
+}
+
+// An existing owner is authoritative. Old unowned rows can follow exactly
+// one verified task identity in the same storage scope, never a similar name.
+export function resolveHistory(rows:Trace[]) {
+  const owners = new Map<string, Set<string>>();
+  const key = (r:Trace)=>JSON.stringify([r.scope,r.task]);
+  for (const r of rows) {
+    if (!r.project) continue;
+    const k=key(r);
+    if (!owners.has(k)) owners.set(k,new Set());
+    owners.get(k)!.add(r.project);
+  }
+  return rows.map(r=>{
+    const ids=owners.get(key(r));
+    return !r.project && ids?.size===1 ? {...r,project:Array.from(ids)[0]} : r;
+  });
+}
 export function snapshot(
   p: Profile | undefined,
   steps: Step[],
@@ -263,8 +334,8 @@ export function snapshot(
         (n.kind === "ui" &&
           !n.sample &&
           t.kind === "web" &&
-          n.url === t.value) ||
-        (n.kind === "suite" && t.kind === "folder" && folder === t.value),
+          targetIdentity(t.kind,n.url) === targetIdentity(t.kind,t.value) && !!targetValue(t.kind,n.url)) ||
+        (n.kind === "suite" && t.kind === "folder" && !!folder && targetIdentity(t.kind,folder) === targetIdentity(t.kind,t.value)),
     ),
   );
   return { id: p.id, name: p.name, workspace: p.workspace, targets };
@@ -301,7 +372,7 @@ export type SourceRecord = {
  status:string; result?:string; validity?:string; decision?:string; reason?:string;
  source:"desktop"|"run"|"ai"; related?:string[]; counts?:Record<string,number>;
 };
-export const activeRuns = new Map<string,{id:string;stopped:boolean}>();
+export const activeRuns = new Map<string,{id:string;stopped:boolean;documentId?:string;taskId?:string}>();
 export const liveJob=(id:string)=>Array.from(activeRuns.values()).find(j=>j.id===id);
 export function directRows(rows:Trace[], external:SourceRecord[]){
  const references=new Set(rows.flatMap(row=>Object.values(row.run?.items||{}).map(i=>i.id).filter(Boolean)));
@@ -314,12 +385,12 @@ export function inspectResults(trace: Trace){
   if(label==="report")continue;
   const item=r.items[key];
   if(item&&failed(item))fail++;
-  else if(item?.state==="done"&&(item.verdict==="PASS"||item.business==="PASS"))pass++;
+  else if(item?.state==="done"&&item.verdict!=="INCONCLUSIVE"&&(item.verdict==="PASS"||item.business==="PASS"))pass++;
   else unknown++;
  }
  return {pass,fail,unknown,total:pass+fail+unknown}
 }
-export const sameTask=(a:Trace,b:Trace)=>a.task===b.task&&a.project===b.project;
+export const sameTask=(a:Trace,b:Trace)=>a.scope===b.scope&&a.task===b.task&&a.project===b.project;
 export function compareRuns(left:Trace,right:Trace){
  const a=left.run,b=right.run;
  return !!(a&&b&&sameTask(left,right)&&!a.debug&&!b.debug&&a.summary&&a.summary===b.summary&&

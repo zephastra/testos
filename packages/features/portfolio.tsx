@@ -38,7 +38,7 @@ import {
   MoreHorizontal,
   Play,
   Plus,
-  Printer,
+
   Search,
   Settings2,
   Sparkles,
@@ -63,6 +63,10 @@ import {
   Assets,
 } from "./project-space";
 import { PlanContext, useAgentPage } from "./workspace-agent";
+import {inputLabels,inputUsage,valueOfInput} from "@testos/platform/inputs";
+import {RunReport,Evidence} from "./workbench";
+import { AssetDetail, LibraryFrame, ResizeHandle, useAssetSelection } from "./library-frame";
+import { readSamples } from "@testos/platform/sample-data";
 import { IntentComposer } from "./workspace";
 
 type Scope = ReturnType<typeof useProjects>;
@@ -215,7 +219,7 @@ function Groups({
       >
         {collapsed === "1" ? <ChevronRight /> : <ChevronDown />}
         <Box />
-        {p?.name || tr("未归档")}
+        {p?.name || tr("项目不可用")}
         {p?.archived && " · " + tr("已归档")}
         {p && c.projects.filter((k) => k.name === p.name).length > 1 && (
           <small>{slug(id)}</small>
@@ -238,6 +242,8 @@ function Drawer({
   wide?: boolean;
 }) {
   const panel = useRef<HTMLElement>(null);
+  const [width,setWidth]=usePref("testos.inspector."+(wide?"wide":"standard"),wide?"1040":"550");
+  const pixels=Math.max(380,Math.min(1320,Number(width)||550));
   useEffect(() => {
     const back = document.activeElement as HTMLElement | null;
     const el = panel.current;
@@ -285,12 +291,14 @@ function Drawer({
     >
       <aside
         className={"pc-drawer" + (wide ? " pc-wide" : "")}
+        style={{width:"min("+pixels+"px,96vw)"}}
         role="dialog"
         aria-modal="true"
         aria-label={label}
         tabIndex={-1}
         ref={panel}
       >
+        <ResizeHandle value={pixels} change={w=>setWidth(String(w))} min={380} max={1320} reset={wide?1040:550} reverse label="调整详情宽度"/>
         <header>
           <h2>{label}</h2>
           <IconButton title="关闭" click={close}>
@@ -395,7 +403,7 @@ function sourceRows(c: Scope) {
     .filter((e) =>
       c.id
         ? e.project === c.id
-        : !e.project || c.projects.some((a) => a.id === e.project),
+        : c.projects.some((a) => a.id === e.project),
     );
 }
 function Trend({ runs, related = [] }: { runs: Trace[]; related?: Linked[] }) {
@@ -850,7 +858,9 @@ function RunCard({ t }: { t: Trace }) {
     s = phase(t),
     job = liveJob(t.id),
     live = s === "running",
-    items = Object.values(r.items);
+    items = Object.values(r.items),
+    total=Object.keys(r.labels).length,
+    finished=Object.keys(r.labels).filter(id=>r.items[id]&&r.items[id].state!=="running").length;
   return (
     <article className={"pc-run" + (live ? " live" : "")}>
       <header>
@@ -863,6 +873,7 @@ function RunCard({ t }: { t: Trace }) {
           <Clock start={r.time} end={r.finished} live={live} />
         </div>
       </header>
+      {live&&total>0&&<progress className="pc-progress" max={total} value={finished} aria-label={tr("执行进度")}/>}
       <FlowSteps t={t} />
       <footer>
         <small>
@@ -988,6 +999,59 @@ function Distribution({ t }: { t: Trace }) {
       ))}
     </div>
   );
+}
+function WorkflowReport({t}:{t:Trace}){
+  const project=useProjects().projects.find(p=>p.id===t.project);
+  const r=t.run!;
+  const keys=Object.keys(r.labels).filter(k=>r.labels[k]!=="report");
+  const [selected,pick]=useState<number>();
+  const anchor=useRef<HTMLDivElement>(null);
+  const lines=keys.map((k,id)=>{
+    const item=r.items[k], n=r.plan?.find(s=>s.id===k);
+    const status=!item||item.state==="skipped"?"NOT_RUN":item.state==="running"?"RUNNING":
+      item.state==="blocked"||item.verdict==="FAIL"||item.business==="BLOCK"||item.note==="BLOCK"?"BLOCK":
+      item.state!=="done"||item.verdict==="INCONCLUSIVE"?"INCONCLUSIVE":item.verdict||item.business||"NOT_ASSESSED";
+    return {id,label:tr(capabilities[r.labels[k] as Kind]?.title||r.labels[k]),status,
+      expected:n?.kind==="assertion"?tr("发现问题")+" = 0 · "+tr("已验证控件")+" ≥ "+(n.minimum??0):undefined,
+      observed:item?.output?item.detail:item?.note,source:[r.goalRef,...(n?.inputs||[]).map(i=>(i.code||tr(inputLabels[i.kind]))+" v"+i.version)].filter(Boolean).join(" · "),note:item?.detail||item?.note,raw:item};
+  });
+  const metrics:Record<string,unknown>={};
+  const gaps:string[]=[];
+  keys.forEach((k,i)=>{
+    const out=r.items[k]?.output;
+    if(out){
+      const {registered,loaded,verified,failed,gaps:missing,findings,expected}=out;
+      metrics[(i+1)+" · "+lines[i].label]={registered,loaded,verified,failed,gaps:missing,findings,expected};
+      if(missing)gaps.push(lines[i].label+" · "+tr("采集缺口")+" "+missing);
+    }
+  });
+  for(const ref of new Set((r.plan||[]).flatMap(n=>n.inputs?.filter(i=>i.kind==="requirement").map(i=>i.id)??[]))){
+    const covered=(r.plan||[]).filter(n=>n.inputs?.some(i=>i.id===ref));
+    const req=covered[0].inputs!.find(i=>i.id===ref)!;
+    const basis=req.code+" v"+req.version;
+    metrics[basis]={linked:covered.length,assessed:covered.filter(n=>["PASS","FAIL","BLOCK"].includes(lines[keys.indexOf(n.id)]?.status)&&r.items[n.id]?.state!=="blocked").length};
+    if(covered.some(n=>!["PASS","FAIL","BLOCK"].includes(lines[keys.indexOf(n.id)]?.status)||r.items[n.id]?.state==="blocked"))
+      gaps.push(basis+" · "+tr("存在未判定步骤，请核对原始报告。"));
+  }
+  if(r.debug)gaps.push(tr("局部结果不能替代完整回归。"));
+  const proof=selected===undefined?undefined:r.items[keys[selected]];
+  return <>
+   <RunReport title={nameOf(t)} id={r.id} states={[tr(text[phase(t)]||phase(t))]}
+    fields={[[tr("项目"),r.owner?.name||project?.name||tr("历史记录")],[tr("版本"),r.versionId||tr("运行快照")],
+      [tr("执行时间"),when(t.time)],[tr("需求编号"),r.goalRef||"—"],[tr("计划指纹"),r.digest||"—"],
+      ...(r.plan||[]).flatMap((n,index)=>(n.inputs||[]).map(i=>[
+       "#"+(index+1)+" · "+tr(inputLabels[i.kind])+" v"+i.version+" · "+tr(inputUsage[i.kind]),valueOfInput(n,i)] as [string,string]))]}
+    rows={lines} gaps={gaps} observations={Object.keys(metrics).length?metrics:undefined}
+    inspect={id=>{pick(id);requestAnimationFrame(()=>anchor.current?.scrollIntoView({block:"start"}))}}>
+    <p>{tr("按步骤统计，发布结论请核对原始报告。")}</p>
+   </RunReport>
+   <div ref={anchor}>{selected!==undefined&&<Evidence description={tr("按步骤统计，发布结论请核对原始报告。")} rows={lines}
+     active={selected} onPick={pick} viewer={<div className="ev-code">
+      <strong>{lines[selected]?.label}</strong><p>{proof?.detail||proof?.note||tr("未执行")}</p>
+      {proof?.output&&proof.id&&<ProofImages key={proof.id} ticket={proof.id} images={proof.output.images}/>}
+      <code>{proof?.hash}</code>
+     </div>}/>}</div>
+  </>
 }
 function ReportCard({ t, compare }: { t: Trace; compare: () => void }) {
   const c = useProjects(),
@@ -1156,10 +1220,7 @@ function Details({
                 <GitBranch />
                 {tr("对比报告")}
               </button>
-              <button className={secondary} onClick={() => window.print()}>
-                <Printer />
-                {tr("打印 / PDF")}
-              </button>
+
             </>
           )}
         </div>
@@ -1219,10 +1280,7 @@ function Details({
           </section>
         </section>
       ) : (
-        <section className="px-card">
-          <Distribution t={t} />
-          <small>{tr("按步骤统计，发布结论请核对原始报告。")}</small>
-        </section>
+        <WorkflowReport key={r.id} t={t}/>
       )}
       {records.length > 0 && (
         <div className="px-actions">
@@ -1427,6 +1485,94 @@ function initialBranch(c: Scope, ids: string[]) {
     )?.id || ids[0]
   );
 }
+function snapshotIndex(rows: Trace[]){
+  const snapshots=new Map<string,{key:string;title:string;kind:string;label:string;value:string;version:number;rows:Trace[]}>();
+  for(const row of rows){
+    for(const node of steps(row))for(const input of node.inputs||[]){
+      const value=valueOfInput(node,input)||"";
+      const key=JSON.stringify([row.scope,input.id,input.version,input.kind,value]);
+      let item=snapshots.get(key);
+      if(!item){
+        const label=tr(inputLabels[input.kind]);
+        item={key,title:input.kind==="requirement"?input.code||label:label+" · "+slug(input.id),kind:input.kind,label,value,version:input.version,rows:[]};
+        snapshots.set(key,item);
+      }
+      if(item.rows.at(-1)!==row)item.rows.push(row);
+    }
+  }
+  return [...snapshots.values()];
+}
+
+function LibraryRows({p,rows,category,query,show}:{
+  p:Profile;rows:Trace[];category:string;query:string;show:Show;
+}){
+  const ctx=useAssetSelection()!;
+  const c=useProjects();
+  const [mode,filter]=useState("");
+  const refs=(list:Trace[])=>new Set(list.map(row=>JSON.stringify([row.scope,row.task]))).size;
+  type Item={id:string;name:string;caption:string;info:string;usage:Trace[];content:ReactNode;icon:typeof Box;action?:ReactNode;mini?:Step[]};
+  let data:Item[];
+  const manage=<button className={secondary} onClick={()=>show({kind:"manage",id:p.id})}><Settings2/>{tr("管理测试对象")}</button>;
+  if(category==="targets"){
+    data=p.targets.map(t=>{
+      const type=tr(({web:"网站",folder:"工程目录",device:"设备",api:"API"})[t.kind]);
+      return {id:t.id,name:t.name,caption:t.value,info:t.environment,icon:t.kind==="folder"?FolderOpen:Globe,
+        usage:rows.filter(row=>(row.version?.owner||row.run?.owner)?.targets.some(v=>v.id===t.id&&v.kind===t.kind&&v.value===t.value)),
+        content:<><small>{type} · {t.environment}</small><code>{t.value}</code></>,action:manage};
+    });
+  }else if(category==="templates"){
+    data=rows.filter(row=>row.version).map(row=>({
+      id:JSON.stringify([row.scope,row.id]),name:nameOf(row),caption:when(row.time)+" · "+slug(row.id),info:tr("已保存"),icon:Workflow,mini:steps(row),
+      usage:rows.filter(v=>v.run?.versionId===row.id&&sameTask(row,v)),
+      content:<><small>{when(row.time)}</small><code>{row.id}</code><Mini nodes={steps(row)}/>
+        <ol>{steps(row).map(n=><li key={n.id}>{n.alias||tr(capabilities[n.kind].title)}</li>)}</ol></>,
+      action:<button className={primary} onClick={()=>c.open(row,"ai")}>{tr("查看版本")}<ArrowUpRight/></button>
+    }));
+  }else{
+    data=snapshotIndex(rows).map(item=>{
+      const samples=item.kind==="samples"?readSamples(item.value):[];
+      const pages=item.kind==="dataset"?item.value.split(", "):[];
+      return {id:item.key,name:item.title,info:"v"+item.version,icon:Layers,
+        caption:item.kind==="samples"?tr("边界样本")+" · "+samples.length:item.value,usage:item.rows,
+        content:<><small>{item.label} · v{item.version}</small>
+          {samples.length||pages.length?<table className="lib-table"><thead><tr>
+            {samples.length?<><th>input</th><th>expected</th></>:<th>{tr("页面路径")}</th>}
+          </tr></thead><tbody>
+            {samples.map(r=><tr key={r.input}><td>{r.input}</td><td>{String(r.expected)}</td></tr>)}
+            {pages.map(path=><tr key={path}><td>{path}</td></tr>)}
+          </tbody></table>:<p>{item.value}</p>}</>};
+    });
+  }
+  const list=data.filter(r=>includes(query,r.name,r.caption,r.info)&&(!mode||(mode==="linked")===(r.usage.length>0)));
+  const selected=list.find(item=>item.id===ctx.id);
+  const versions=category==="templates";
+  return <>
+    <div className="lib-actions">
+      <div className="pc-seg">{[["","全部"],["linked",versions?"有运行记录":"有引用"],["none",versions?"无运行记录":"未找到引用"]].map(([key,label])=>
+        <button key={key} aria-pressed={mode===key} onClick={()=>{filter(key);ctx.pick("")}}>{tr(label)}</button>)}</div>
+      {category==="targets"&&manage}
+    </div>
+    <div className="lib-items">
+      {list.map(item=><div key={item.id} className="lib-entry" data-selected={ctx.id===item.id}>
+        <button className="pc-note" aria-pressed={ctx.id===item.id} onClick={()=>ctx.pick(item.id)}>
+          <span className="lib-icon"><item.icon/></span>
+          <span><strong>{item.name}</strong><small>{item.caption}</small></span>
+          <small>{item.info}</small>
+          <small className="lib-count">{tr(versions?"执行":"关联任务")} · {versions?item.usage.length:refs(item.usage)}</small>
+          <ChevronRight/>
+        </button>
+        {item.mini&&<Mini nodes={item.mini}/>}
+      </div>)}
+      {!list.length&&<div className="lib-empty"><Layers/><p>{tr(query||mode?"没有匹配的记录":category==="targets"?"尚未登记对象":versions?"暂无工作流记录":"保存含输入的工作流后，可在这里查看输入快照")}</p></div>}
+    </div>
+    {selected&&<AssetDetail title={selected.name}>
+      {selected.content}
+      {selected.action}
+      <h3>{tr(versions?"执行记录":"引用记录")} · {selected.usage.length}</h3>
+      {!selected.usage.length?<small>{tr("当前项目中没有匹配记录")}</small>:<TaskList rows={selected.usage}/>}
+    </AssetDetail>}
+  </>
+}
 function Library({
   children,
   query,
@@ -1438,15 +1584,27 @@ function Library({
 }) {
   const c = useProjects(),
     key = c.key + ".tree." + c.id;
-  const ids = c.id ? [c.id] : [...c.projects.map((p) => p.id), ""];
+  const ids = c.id ? [c.id] : c.projects.map((p) => p.id);
   const [picked, pick] = usePref(key, c.id || initialBranch(c, ids)),
     [type, choose] = usePref(key + ".type", "targets");
   const selected = ids.includes(picked) ? picked : ids[0],
     p = c.projects.find((x) => x.id === selected);
-  const targets =
-    p?.targets.filter((t) => includes(query, t.name, t.value, t.environment)) ||
-    [];
-  const category = p ? type : "templates",
+
+  const root=c.port.root;
+  const folder=root?.split(/[\\/]/).filter(Boolean).pop();
+  const unmatched=!!root&&!c.web&&!c.id&&!c.projects.some(a=>a.targets.some(t=>t.kind==="folder"&&t.value===root));
+  const linkFolder=unmatched&&folder&&<button className={secondary} onClick={()=>{
+    const id=crypto.randomUUID();
+    if(c.save({id,name:folder,workspace:"local",targets:[{id:crypto.randomUUID(),kind:"folder",name:folder,value:root,environment:"local"}]})){
+      pick(id);choose("rules");
+    }
+  }}><Plus/>{tr("从当前目录创建项目")} · {folder}</button>;
+  if(!p)return <div className="pc-empty">
+    <h3>{tr("请选择所属项目")}</h3>
+    {linkFolder}
+    <button className={secondary} onClick={()=>c.go({page:"spaces"})}>{tr("管理项目")}</button>
+  </div>;
+  const category = type,
     rows = c.rows.filter((t) => t.project === selected);
   const sources: Record<string, string> = c.web
     ? {
@@ -1459,6 +1617,7 @@ function Library({
     targets: "测试对象",
     ...sources,
     templates: "工作流版本",
+    inputs: "输入快照",
     goals: "需求与任务",
     notes: "项目笔记",
   };
@@ -1475,109 +1634,23 @@ function Library({
       : Object.hasOwn(sources, type)
         ? type
         : "templates";
-  return (
-    <div className="pc-library">
-      <nav aria-label={tr("资源目录")}>
-        {ids.map((id) => {
-          const item = c.projects.find((x) => x.id === id);
-          return (
-            <section key={id}>
-              <button
-                className="pc-branch"
-                aria-expanded={selected === id}
-                onClick={() => {
-                  pick(id);
-                  choose(id ? "targets" : "templates");
-                }}
-              >
-                {id === selected ? <ChevronDown /> : <ChevronRight />}
-                <Box />
-                {item?.name || tr("未归档")}
-              </button>
-              {selected === id &&
-                Object.entries(options)
-                  .filter(([k]) => id || k === "templates" || k in sources)
-                  .map(([k, n]) => (
-                    <button
-                      key={k}
-                      aria-pressed={localType === k}
-                      onClick={() => choose(k)}
-                    >
-                      {k === "templates" ? (
-                        <Workflow />
-                      ) : k === "targets" ? (
-                        <Globe />
-                      ) : (
-                        <FileText />
-                      )}
-                      {tr(n)}
-                    </button>
-                  ))}
-            </section>
-          );
-        })}
-      </nav>
-      <section className="pc-resources" key={selected + localType}>
-        <h2>{tr(options[localType])}</h2>
-        <Scoped id={selected} category={localType} query={query}>
-          {localType === "targets" && p ? (
-            targets.length ? (
-              targets.map((t) => (
-                <button
-                  key={t.id}
-                  className="pc-note"
-                  onClick={() => show({ kind: "manage", id: p.id })}
-                >
-                  <Globe />
-                  <span>
-                    {t.name}
-                    <small>{t.value}</small>
-                  </span>
-                  <small>{t.environment}</small>
-                  <ChevronRight />
-                </button>
-              ))
-            ) : (
-              <p>{tr(p.targets.length ? "没有匹配的记录" : "尚未登记对象")}</p>
-            )
-          ) : null}
-          {localType === "targets" && p && (
-            <button
-              className={secondary}
-              onClick={() => show({ kind: "manage", id: p.id })}
-            >
-              <Settings2 />
-              {tr("管理测试对象")}
-            </button>
-          )}
-          {localType === "templates" && (
-            <TaskList
-              rows={rows.filter((x) => x.version && includes(query, nameOf(x)))}
-            />
-          )}
-          {localType === "goals" && p && <Assets />}
-          {localType === "notes" && p && <Assets />}
-          {localType in sources &&
-            (active && !p?.archived ? (
-              children
-            ) : (
-              <>
-                <p>
-                  {tr(
-                    p?.archived ? "已归档" : "请先打开与项目关联的工程目录。",
-                  )}
-                </p>
-                {!p?.archived && c.port.openFolder && (
-                  <button className={secondary} onClick={c.port.openFolder}>
-                    {tr("打开项目")}
-                  </button>
-                )}
-              </>
-            ))}
-        </Scoped>
-      </section>
-    </div>
-  );
+  const counts=(entry:Profile)=>{
+    const items=c.rows.filter(r=>r.project===entry.id);
+    return {targets:entry.targets.length,templates:items.filter(t=>t.version).length,
+      goals:new Set(items.map(t=>t.goal).filter(Boolean)).size,notes:entry.notes?.trim()?1:0,
+      inputs:snapshotIndex(items).length};
+  };
+  return <LibraryFrame storage={key} projects={c.projects.filter(item=>ids.includes(item.id))}
+    project={p} options={options} type={localType} choose={choose} open={pick} counts={counts} extra={linkFolder} query={query}>
+    <Scoped id={selected} category={localType} query={query} key={JSON.stringify([selected,localType])}>
+      {["targets","templates","inputs"].includes(localType)&&
+        <LibraryRows p={p} rows={rows} category={localType} query={query} show={show}/>}
+      {(localType==="goals"||localType==="notes")&&<Assets/>}
+      {localType in sources && (active && !p.archived?children:
+        <div className="lib-empty"><FolderOpen/><p>{tr(p.archived?"已归档":"请先打开与项目关联的工程目录。")}</p>
+          {!p.archived&&c.port.openFolder&&<button className={secondary} onClick={c.port.openFolder}>{tr("打开项目")}</button>}</div>)}
+    </Scoped>
+  </LibraryFrame>;
 }
 function menu(
   value: string,
@@ -1631,7 +1704,7 @@ function Empty({
               : page === "issues"
                 ? "未发现问题不代表测试已覆盖全部需求。"
                 : page === "spaces"
-                  ? "创建一个项目，把网站、工程目录和多次测试归在一起。也可先运行临时测试。"
+                  ? "创建项目以管理多个测试目标，或在画布中开始设计测试。"
                   : "从新建测试开始，保存工作流或确认执行。",
         )}
       </p>
@@ -1678,7 +1751,7 @@ export function Portfolio({
   const [sheet, set] = useState<Sheet | null>(() =>
     page === "spaces" && !c.id && c.port.inspectPanel ? { kind: "tool" } : null,
   );
-  const row = c.rows.find((x) => x.id === jump?.id),
+  const row = c.rows.find((x) => x.id === jump?.id && (!jump.row || x.project === jump.row.project && x.scope === jump.row.scope && x.task === jump.row.task)),
     detail =
       row && (page === "execution" || page === "evidence" || page === "ai");
   const opt: Sheet | null =
@@ -1705,6 +1778,9 @@ export function Portfolio({
       scroll.removeEventListener("scroll", save);
     };
   }, [jump?.id]);
+  const legacySources=!c.id && (page==="spaces"||page==="evidence")
+    ? directRows(c.info.rows,c.port.records||[]).filter(e=>!c.ownerOf(e.source,e.id) &&
+        (page==="spaces"||e.source!=="ai"&&!unfinished(nativeStatus(e)))) : [];
   const external = sourceRows(c);
   const native = external.filter((e) => e.source !== "ai");
   const projects = c.projects.filter(
@@ -1722,7 +1798,7 @@ export function Portfolio({
       ? a.name.localeCompare(b.name)
       : latest(b.id) - latest(a.id),
   );
-  const ids = c.id ? [c.id] : [...c.projects.map((q) => q.id), ""];
+  const ids = c.id ? [c.id] : c.projects.map((q) => q.id);
   const project = (id: string) => c.projects.find((a) => a.id === id);
   const taskMeta = (r: Trace) => index.tasks?.[idFor(r)] || {};
   const match = (t: Trace) =>
@@ -1996,6 +2072,20 @@ export function Portfolio({
           {c.message || extra || tr("部分本地记录无法读取，已保留原数据。")}
         </p>
       )}
+      {!c.id && !detail && (page==="spaces" && c.legacy.length>0 || legacySources.length>0) && (
+        <details className="pc-unowned">
+          <summary>{tr(page==="spaces"?"关联历史记录":"查看独立报告")} · {legacySources.length+(page==="spaces"?c.legacy.length:0)}</summary>
+          {page==="spaces"&&<>
+            <p>{tr("选择所属项目后，历史记录会显示在对应列表中。原始证据保持不变。")}</p>
+            {c.legacy.length>0&&<TaskList rows={c.legacy}/>}
+            {c.legacy.filter(t=>t.run).map(t=><details key={t.id}>
+              <summary>{tr("查看原始记录")} · {nameOf(t)} · {when(t.time)}</summary>
+              <TracePanel row={t}/>
+            </details>)}
+          </>}
+          {legacySources.map((e,i)=><External key={e.id||i} e={e} show={show} page={page}/>)}
+        </details>
+      )}
       {detail && row ? (
         row.run ? (
           <Details
@@ -2165,14 +2255,7 @@ export function Portfolio({
                   }}
                 />
               )}
-              {!p && c.rows.some((r) => !r.project) && (
-                <details className="pc-unowned">
-                  <summary>
-                    {tr("未归档")} · {c.rows.filter((r) => !r.project).length}
-                  </summary>
-                  <TaskList rows={c.rows.filter((r) => !r.project)} />
-                </details>
-              )}
+
             </>
           ) : groups.length ? (
             groups

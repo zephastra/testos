@@ -49,13 +49,14 @@ export const AgentContext = createContext<(value: AgentPage | null) => void>(
   () => {},
 );
 // Register only deliberately selected fields. Never scrape DOM, inputs or page markup.
-export function useAgentPage(value: AgentPage | null) {
+export function useAgentPage(value: AgentPage | null, enabled=true) {
   const register = useContext(AgentContext);
   const snapshot = JSON.stringify(value);
   useEffect(() => {
+    if(!enabled)return;
     register(JSON.parse(snapshot));
     return () => register(null);
-  }, [register, snapshot]);
+  }, [register, snapshot, enabled]);
 }
 export function planFacts(plan: {
   requirements: unknown[];
@@ -121,7 +122,7 @@ export function AgentPanel({
   const [pending, stage] = useState<Preview & { payload: Payload }>();
   const [busy, wait] = useState(false),
     [error, warn] = useState("");
-  const [include, attach] = useState(true),
+  const [include, attach] = useState(false),
     [follow, remember] = useState(false);
   const [local, explain] = useState(false);
   const transcript = useRef<HTMLDivElement>(null);
@@ -133,6 +134,7 @@ export function AgentPanel({
     stage(undefined);
     warn("");
     remember(false);
+    attach(false);
     save([]);
     write("");
     explain(false);
@@ -177,14 +179,20 @@ export function AgentPanel({
         : [],
     };
     try {
-      const response = await host.ask(payload, pending?.digest);
+      let response = await host.ask(payload, pending?.digest);
+      let model=pending?.model;
       if (id !== seq.current) return;
       if (!pending && "digest" in response) {
-        stage({ ...response, payload });
-        return;
+        if (include || follow){
+          stage({ ...response, payload });
+          return;
+        }
+        model=response.model;
+        response=await host.ask(payload,response.digest);
+        if(id!==seq.current)return;
       }
       if (
-        !pending ||
+        !model ||
         !("answer" in response) ||
         !Array.isArray(response.sources) ||
         response.sources.some((k) => !Object.hasOwn(payload.facts, k))
@@ -192,7 +200,7 @@ export function AgentPanel({
         throw Error(tr("无效的助手回复"));
       save((prev) => [
         ...prev.slice(-9),
-        { ...response, payload, model: pending.model },
+        { ...response, payload, model: model! },
       ]);
       write("");
       stage(undefined);
@@ -222,6 +230,7 @@ export function AgentPanel({
     <aside
       hidden={hidden}
       className="agent-panel"
+      aria-busy={busy}
       aria-label={tr("测试助手")}
       style={{ width }}
     >
@@ -413,7 +422,7 @@ export function AgentPanel({
             onClick={() => planning.start(query.trim())}>
             <Bot size={16}/>{tr("继续测试会话")}
           </button>
-          <button type="button" className="agent-model" disabled={busy || !query.trim() || page.workflow?.ready === false}
+          <button type="button" aria-description={tr("使用默认模型 · 需求文字与能力摘要 · 最多 3 次调用")} title={tr("使用默认模型 · 需求文字与能力摘要 · 最多 3 次调用")} className="agent-model" disabled={busy || !query.trim() || page.workflow?.ready === false}
             onClick={()=>planning.start(query.trim(),"model")}>{tr("AI 规划")}</button>
           </div>
         )}
@@ -430,14 +439,14 @@ export function AgentPanel({
           ) : (
             <small>
               <ShieldCheck size={14} />
-              {tr("先预览，再发送")}
+              {tr(include||follow?"先预览，再发送":"只发送本次提问")}
             </small>
           )}
           <button
             className="button button-primary"
             disabled={busy || !query.trim()}
           >
-            {busy ? tr("处理中") : pending ? tr("确认发送") : tr("预览问题")}
+            {busy ? tr("处理中") : pending ? tr("确认发送") : tr(include||follow?"预览问题":"发送")}
             <ArrowUp size={15} />
           </button>
         </footer>

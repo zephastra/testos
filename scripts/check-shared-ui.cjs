@@ -58,7 +58,11 @@ const usesDrawer = center.statements.some(s => ts.isImportDeclaration(s) &&
 const web = scan("apps/web/src"),
   desktop = scan("apps/desktop/src");
 const surface = fs.readFileSync("packages/features/project-space.tsx","utf8");
+const workbench = fs.readFileSync("packages/features/workbench.tsx","utf8");
 for (const app of [web, desktop]) {
+  // Checks now lives inside Evidence so both adapters get identical selection behavior.
+  if (app.imports.has("Evidence") && /export function Evidence\([\s\S]*?<Checks\s/.test(workbench)) app.imports.add("Checks");
+  if (app.imports.has("RunReport") && /export function RunReport\([\s\S]*?<Dossier\s/.test(workbench)) app.imports.add("Dossier");
   if (app.imports.has("ProjectSurface") && surface.includes('from "./portfolio"') && /<Portfolio\s/.test(surface)) app.imports.add("Portfolio");
   if (app.imports.has("DriverCenter") && usesDrawer) app.imports.add("DriverDialog");
 }
@@ -75,7 +79,7 @@ console.log("Identical JSX blocks >=120 characters", duplicates.length);
 for (const key of duplicates)
   console.log(web.trees.get(key), desktop.trees.get(key), key.slice(0, 80));
 const expected =
-  "Shell Launcher Home IntentComposer AppTile FirstTask HomeItem Resources Tasks Workbench Checks Diagnosis RunReport Evidence Projects Assets ProjectSurface Portfolio DriverCenter DriverDialog ModelConsole".split(
+  "Shell Launcher Home IntentComposer AppTile FirstTask HomeItem Resources Tasks Workbench Checks Diagnosis RunReport Dossier Evidence Projects Assets ProjectSurface Portfolio DriverCenter DriverDialog ModelConsole".split(
     " ",
   );
 for (const name of expected)

@@ -4,7 +4,10 @@ import {X, Trash2, Play, Bot, LockKeyhole, Settings2, FileText, ArrowDownToLine,
 import {translate as tr} from "@testos/i18n";
 import {capabilities, nodeGroups, type Step, type Proof, type Asset} from "@testos/platform/workflow";
 
+import {inputKindsFor, inputLabels, inputUsage, type InputKind} from "@testos/platform/inputs";
+
 type Props = {
+  configureInput: (kind:InputKind)=>void;
   node: Step;
   nodes: Step[];
   icon: ReactNode;
@@ -25,7 +28,7 @@ type Props = {
   children: ReactNode;
 };
 const tabs = ["配置","输入输出","执行记录"];
-export function NodeInspector({node,nodes,icon,proof,time,partial,issue,signal,close,settings,remove,disconnect,debug,ask,log,rename,status,children}:Props){
+export function NodeInspector({configureInput,node,nodes,icon,proof,time,partial,issue,signal,close,settings,remove,disconnect,debug,ask,log,rename,status,children}:Props){
   const [tab,select]=useState(0);
   useLayoutEffect(()=>select(0),[signal]);
   const spec=capabilities[node.kind];
@@ -53,6 +56,15 @@ export function NodeInspector({node,nodes,icon,proof,time,partial,issue,signal,c
           <Bot size={16}/>{tr("请 Agent 解读此节点")}</button>}
       </>}
       {tab===1 && <>
+        {inputKindsFor(node).length>0 && <h3>{tr("输入节点")}</h3>}
+        {inputKindsFor(node).map(kind=>{
+          const ref=node.inputs?.find(r=>r.kind===kind);
+          return <button type="button" className="input-port-row" key={kind} onClick={()=>configureInput(kind)}>
+            <strong>{tr(inputLabels[kind])}</strong>
+            <span>{ref ? tr("已绑定")+" · v"+ref.version : tr("未引用")} ↗</span>
+            <small>{tr(inputUsage[kind])}</small>
+          </button>;
+        })}
         <h3><ArrowDownToLine size={15}/>{tr("上游依赖")}</h3>
         <small>{node.kind==="assertion"?tr("读取本轮 UI 巡检证据 · ui.v1"):tr("连线仅指定执行顺序，不传递凭据。")}</small>
         {!node.after.length && <p>{tr("暂无上游节点")}</p>}

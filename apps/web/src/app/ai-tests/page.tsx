@@ -53,6 +53,8 @@ export default function AITests() {
     "operator",
   ]);
   const project=useProjects();
+  const available=project.projects.filter(p=>!p.archived);
+  const selectedProject=project.id?available.find(p=>p.id===project.id):available.length===1?available[0]:undefined;
   const tasks = useData<AITask[]>("/ai/tasks", [], 3000, true);
   const targets = useData<AITarget[]>("/ai/targets", []);
   const capabilities = useData<{
@@ -121,6 +123,7 @@ export default function AITests() {
     setMessage("");
     const f = new FormData(e.currentTarget);
     try {
+      if(!selectedProject)throw Error(tr("请选择所属项目"));
       const result = await request<AITask>("/ai/tasks", token, {
         method: "POST",
         body: (() => {
@@ -134,7 +137,7 @@ export default function AITests() {
             data_mode: mode,
             timeout_seconds: Number(f.get("timeout") || 60),
           };
-          const signature = JSON.stringify(body);
+          const signature = JSON.stringify([selectedProject.id,body]);
           if (planningKey.current?.signature !== signature)
             planningKey.current = { signature, key: crypto.randomUUID() };
           return JSON.stringify({
@@ -143,7 +146,7 @@ export default function AITests() {
           });
         })(),
       });
-      project.bind("ai",result.id);
+      project.bind("ai",result.id,selectedProject.id);
       choose(result);
       planningKey.current = null;
       tasks.reload();
@@ -159,6 +162,8 @@ export default function AITests() {
     setMessage("");
     executionKey.current ??= crypto.randomUUID();
     try {
+      const id=project.ownerOf("ai",active.id);
+      if(!available.some(p=>p.id===id)||project.id&&project.id!==id)throw Error(tr("请先核对历史记录的项目归属"));
       const result = await request<Run>(
         `/ai/tasks/${active.id}/execute`,
         token,
@@ -172,7 +177,7 @@ export default function AITests() {
           }),
         },
       );
-      project.bind("run",result.id,project.ownerOf("ai",active.id)||project.id);
+      project.bind("run",result.id,id);
       executionKey.current = null;
       tasks.reload();
       runs.reload();
@@ -227,6 +232,7 @@ export default function AITests() {
       }
       notice={
         <>
+          <p>{selectedProject ? tr("所属项目")+" · "+selectedProject.name : tr("请选择所属项目")}</p>
           {message ? (
             <p className="notice" role="status">
               {message}

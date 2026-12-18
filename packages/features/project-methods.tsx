@@ -1,5 +1,7 @@
 "use client";
 import { useState } from "react";
+import { readSamples } from "@testos/platform/sample-data";
+import type { InputRef } from "@testos/platform/inputs";
 import {
   FolderOpen,
   RefreshCw,
@@ -20,6 +22,10 @@ type Plan = NonNullable<StudioHost["suite"]>;
 const btn = "button button-secondary";
 type Props = {
   project: ProjectRead;
+  suggestPlan: () => void;
+  inputs?: InputRef[];
+  extract: () => void;
+  createPlan: () => void;
   plan?: Plan;
   choose: (plan: Plan) => void;
   refresh: () => void;
@@ -29,6 +35,10 @@ type Props = {
 };
 export function ProjectMethods({
   project: p,
+  inputs,
+  extract,
+  createPlan,
+  suggestPlan,
   plan,
   choose,
   refresh,
@@ -38,11 +48,17 @@ export function ProjectMethods({
 }: Props) {
   const [error, fail] = useState("");
   const [target, setTarget] = useState(0);
-  const [requirement, write] = useState("");
+  const requirementRef = inputs?.find(
+    (r) => r.kind === "requirement",
+  )?.description;
+  const dataRef = inputs?.find((r) => r.kind === "samples")?.code;
+  const imported = dataRef ? readSamples(dataRef) : undefined;
+  const [requirement, write] = useState(requirementRef || "");
+  const inventory = p.checks?.inventory;
   const [preview, stage] = useState<CasePreview>();
   const [examples, setExamples] = useState<CheckExample[]>([]);
   const [values, setValues] = useState<Record<string, string>>({});
-  const [extra, setExtra] = useState(false);
+  const [extra, setExtra] = useState(!!dataRef);
   const selected = p.checks?.targets[target],
     saved = p.checks?.saved;
   function reset() {
@@ -101,12 +117,94 @@ export function ProjectMethods({
               {tr("重新扫描")}
             </button>
           )}
+          {!inputs?.some((i) => i.kind === "project") && p.checks && (
+            <button onClick={extract}>{tr("提取工程节点")}</button>
+          )}
         </div>
       </div>
-      <small>
-        {tr("扫描文件")} {p.files} · {tr("语法检查")} {p.summary.checked} ·{" "}
-        {tr("测试文件")} {p.summary.tests}
-      </small>
+      <div className="wf-discovery">
+        <strong>
+          {inventory?.fastapi ? "Python · FastAPI" : tr("项目分析")}
+        </strong>
+        <small>
+          {tr("扫描文件")} {p.files} · {tr("语法检查")} {p.summary.checked} ·{" "}
+          {tr("测试文件")} {p.summary.tests}
+        </small>
+        {inventory && (
+          <details>
+            <summary>
+              {tr("API 路由声明")} · {inventory.total}　HTTP ·{" "}
+              {Math.min(100, inventory.http.length)}
+              {inventory.http.length > 100 ? "+" : ""}
+            </summary>
+            <small>
+              {tr(
+                "仅统计可识别的静态声明，路径不含挂载前缀。未请求接口，HTTP 文件不参与回放。",
+              )}
+            </small>
+            {inventory.routes.map((r, i) => (
+              <div key={i}>
+                <b>{r.method}</b> {r.path || "…"}{" "}
+                <small>
+                  {r.file}:{r.line}
+                </small>
+              </div>
+            ))}
+            {inventory.total > 100 && <small>{tr("仅列出前 100 条")}</small>}
+            {inventory.http.slice(0, 100).map((r) => (
+              <div key={r.file}>{r.file}</div>
+            ))}
+          </details>
+        )}
+        {!p.suite && (
+          <small>
+            {p.summary.tests
+              ? tr("已有测试未能生成执行计划。请查看扫描详情。")
+              : tr("没有可回放的自动化测试。源码分析无需测试文件。")}
+          </small>
+        )}
+        {p.prepare && !!p.summary.checked && !plan && !imported && (
+          <button className="button button-primary" onClick={createPlan}>
+            {tr("生成源码分析工作流")}
+          </button>
+        )}
+        <button className={btn} onClick={suggestPlan}>
+          <Sparkles size={14} />
+          {tr("用项目摘要起草计划")}
+        </button>
+      </div>
+      {p.checks?.staticHints === null && (
+        <small>{tr("静态提示不可用，语法检查仍可使用")}</small>
+      )}
+      {!!p.checks?.staticHints?.checked && (
+        <details
+          className="source-hints"
+          open={!!p.checks.staticHints.issues.length}
+        >
+          <summary>
+            {tr("Python 静态提示")} · {p.checks.staticHints.issues.length}
+            {p.checks.staticHints.issues.length === 50 ? "+" : ""}
+          </summary>
+          <small>
+            {tr("已分析")} {p.checks.staticHints.checked} · {tr("复用缓存")}{" "}
+            {p.checks.staticHints.reused} · {tr("仅供复核")}
+          </small>
+          {p.checks.staticHints.issues.map((r, i) => (
+            <p key={i}>
+              {r.file}:{r.line} ·{" "}
+              {tr(
+                (
+                  {
+                    mutable_default: "可变默认参数",
+                    duplicate_key: "重复的字典键",
+                    unreachable: "不可达语句",
+                  } as Record<string, string>
+                )[r.kind] || r.kind,
+              )}
+            </p>
+          ))}
+        </details>
+      )}
       {p.incomplete && (
         <p className="node-issue">
           {tr("扫描不完整")} · {p.limits.join(" · ")}
@@ -117,15 +215,55 @@ export function ProjectMethods({
           {tr("发现问题")} · {p.summary.total}
         </p>
       )}
-      {!p.suite && !plan && (
-        <p className="node-issue">
-          {p.summary.tests
-            ? tr("已有测试未能生成执行计划。请查看扫描详情。")
-            : tr("未发现测试文件。请选择下方可用的检查方式。")}
-        </p>
+      {!p.suite && !plan && !!p.summary.checked && !saved && !imported ? (
+        <div className="source-recommend">
+          <strong>{tr("仅做语法检查")}</strong>
+          <small>
+            {tr("无需测试文件。语法检查不执行代码，也不能验证业务正确性。")}
+          </small>
+          <button className={btn} onClick={() => usePlan({ method: "syntax" })}>
+            {tr("仅检查语法")}
+          </button>
+          {!!p.checks?.targets.length && (
+            <button
+              className={btn}
+              onClick={() => {
+                setExtra(true);
+                requestAnimationFrame(() =>
+                  document
+                    .querySelector(
+                      ".wf-document:not([hidden]) .project-methods .wf-boundaries",
+                    )
+                    ?.scrollIntoView({ block: "nearest" }),
+                );
+              }}
+            >
+              {tr("根据需求补充边界样本")}
+            </button>
+          )}
+        </div>
+      ) : (
+        !p.suite &&
+        !plan &&
+        !p.summary.checked && (
+          <p className="node-issue">
+            {p.summary.tests
+              ? tr("已有测试未能生成执行计划。请查看扫描详情。")
+              : tr("没有可回放的自动化测试。源码分析无需测试文件。")}
+          </p>
+        )
       )}
       <strong>{tr("测试方式")}</strong>
-      {p.suite && (
+      {!imported && p.prepare && !!p.summary.checked && !!plan && (
+        <button
+          className={btn}
+          aria-pressed={method === "analysis"}
+          onClick={() => usePlan({ method: "analysis" })}
+        >
+          {tr("源码分析")}
+        </button>
+      )}
+      {p.suite && !imported && (
         <button
           className={btn}
           aria-pressed={method === "suite"}
@@ -135,7 +273,7 @@ export function ProjectMethods({
           {tr("运行已有测试")}
         </button>
       )}
-      {saved && (
+      {saved && !imported && (
         <div className="project-rule">
           <strong>{tr("本地独立规则")}</strong>
           <small>
@@ -158,18 +296,21 @@ export function ProjectMethods({
           </button>
         </div>
       )}
-      {p.prepare && !!p.summary.checked && (
-        <button
-          className={btn}
-          aria-pressed={method === "syntax"}
-          data-missing={!plan && !saved}
-          onClick={() => usePlan({ method: "syntax" })}
-        >
-          <FileCode2 size={15} />
-          {tr("仅检查语法")}
-        </button>
-      )}
-      {p.document && (
+      {!imported &&
+        p.prepare &&
+        !!p.summary.checked &&
+        !!(p.suite || plan || saved) && (
+          <button
+            className={btn}
+            aria-pressed={method === "syntax"}
+            data-missing={!plan && !saved}
+            onClick={() => usePlan({ method: "syntax" })}
+          >
+            <FileCode2 size={15} />
+            {tr("仅检查语法")}
+          </button>
+        )}
+      {p.document && !imported && (
         <button
           className={btn}
           aria-pressed={method === "document"}
@@ -178,7 +319,7 @@ export function ProjectMethods({
           {tr("回放文档示例")}
         </button>
       )}
-      {plan && (
+      {plan && (!imported || method === "examples") && (
         <div className="project-selection">
           <strong>
             <Check size={15} /> {tr("已选择")} · {plan.title}
@@ -189,8 +330,15 @@ export function ProjectMethods({
           </button>
         </div>
       )}
+      {imported && !selected && (
+        <p role="alert">{tr("未找到可补充整数边界样本的函数。")}</p>
+      )}
       {!!p.checks && !!selected && (
-        <details open={extra} onToggle={(e) => setExtra(e.currentTarget.open)}>
+        <details
+          className="wf-boundaries"
+          open={extra}
+          onToggle={(e) => setExtra(e.currentTarget.open)}
+        >
           <summary>{tr("根据需求补充边界样本")}</summary>
           <small>
             {tr("适用于单参数 Python 整数比较。补充样本仅用于寻找反例。")}
@@ -211,7 +359,7 @@ export function ProjectMethods({
               ))}
             </select>
           </label>
-          {!!p.checks.rules.length && (
+          {!requirementRef && !!p.checks.rules.length && (
             <label>
               {tr("候选需求")}
               <select
@@ -238,6 +386,7 @@ export function ProjectMethods({
               rows={3}
               maxLength={1000}
               value={requirement}
+              readOnly={!!requirementRef}
               onChange={(e) => {
                 write(e.target.value);
                 reset();
@@ -246,7 +395,7 @@ export function ProjectMethods({
           </label>
           {!!requirement.trim() && (
             <>
-              {p.suggest && (
+              {p.suggest && !imported && (
                 <>
                   {preview && (
                     <div className="project-rule">
@@ -264,7 +413,18 @@ export function ProjectMethods({
                   </button>
                 </>
               )}
-              {examples.length > 0 ? (
+              {imported ? (
+                <div className="project-rule bound-samples">
+                  <strong>
+                    {tr("已绑定")} · {tr("测试数据")}
+                  </strong>
+                  {imported.map((v) => (
+                    <code key={v.input}>
+                      {v.input} → {String(v.expected)}
+                    </code>
+                  ))}
+                </div>
+              ) : examples.length > 0 ? (
                 <>
                   {examples.map((c) => (
                     <p key={c.input}>
@@ -298,14 +458,20 @@ export function ProjectMethods({
               <button
                 className={btn}
                 disabled={
-                  !examples.length && samples.length !== selected.probes.length
+                  !imported &&
+                  !examples.length &&
+                  samples.length !== selected.probes.length
                 }
                 onClick={() =>
                   usePlan({
                     method: "examples",
                     target: selected,
                     requirement,
-                    cases: examples.length ? examples : samples,
+                    cases: imported
+                      ? imported.map((v) => ({ ...v, basis: requirement }))
+                      : examples.length
+                        ? examples
+                        : samples,
                   })
                 }
               >

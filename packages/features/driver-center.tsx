@@ -116,9 +116,10 @@ export function DriverCenter({
   }>();
   const [detail, select] = useState<LocalEngine>(),
     [tab, choose] = useState("overview"),
-    [busy, pending] = useState(false);
+    [pendingEngines, pending] = useState<LocalEngine[]>([]);
+  const busy = pendingEngines.length > 0;
   const [loaded, complete] = useState(false);
-  const running = useRef(false);
+  const running = useRef(new Set<LocalEngine>());
   const paired = !!team;
   const allowed = !!port && (!paired || !!code.trim());
   function reset() {
@@ -190,7 +191,10 @@ export function DriverCenter({
     }
   }
   async function run(id?: LocalEngine, action?: string, v?: EnginePackage) {
-    if (!allowed || running.current) return;
+    // Self-check can proceed once its own engine was probed. Mutations stay exclusive.
+    if (!allowed || (id && action === "driver_check"
+      ? running.current.has(id)
+      : running.current.size > 0)) return;
     filterStatus("");
     if (
       id &&
@@ -206,19 +210,24 @@ export function DriverCenter({
       )
     )
       return;
-    running.current = true;
-    pending(true);
-    try {
-      for (const k of id ? [id] : keys)
+    const probe = async (engine: LocalEngine) => {
+      running.current.add(engine);
+      pending([...running.current]);
+      try {
         await request(
-          k,
-          action ?? (k === "playwright" ? "browser_info" : "engine_list"),
+          engine,
+          action ?? (engine === "playwright" ? "browser_info" : "engine_list"),
           v,
         );
-      if (!id) complete(true);
-    } finally {
-      pending(false);
-      running.current = false;
+      } finally {
+        running.current.delete(engine);
+        pending([...running.current]);
+      }
+    };
+    if (id) await probe(id);
+    else {
+      await Promise.all(keys.map(probe));
+      complete(true);
     }
   }
   useEffect(() => {
@@ -509,7 +518,7 @@ export function DriverCenter({
                   (id === "playwright" || !!catalog[id]?.active) && (
                     <button
                       className={secondary}
-                      disabled={busy || !allowed}
+                      disabled={!allowed || (id === "playwright" ? pendingEngines.includes(id) : busy)}
                       onClick={() => check(id)}
                     >
                       {tr(id === "playwright" ? "自检" : "校验文件")}
