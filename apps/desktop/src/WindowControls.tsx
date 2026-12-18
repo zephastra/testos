@@ -1,12 +1,12 @@
 import { useState, useRef, useEffect } from "react";
-import { Minus, Square, Copy, X, PanelTop } from "lucide-react";
+import { Minus, Square, Copy, X } from "lucide-react";
 import { translate as tr, useLocale } from "@testos/i18n";
 import { invoke } from "./desktopRuntime";
 
-type Frame = { integrated: boolean; maximized: boolean };
+type Frame = { maximized: boolean };
 const command = (action: string): Promise<Frame> =>
   invoke("window_chrome", { action });
-const pref = "testos.window.frame";
+const native = !!(window as any).__TAURI_INTERNALS__;
 
 export function WindowControls() {
   useLocale();
@@ -16,27 +16,15 @@ export function WindowControls() {
   async function run(action: string) {
     try {
       const state = await command(action);
-      if (!state || typeof state.integrated !== "boolean") return;
+      if (!state || typeof state.maximized !== "boolean") return;
       update(state);
       warn(false);
-      if (action === "integrate" || action === "system") {
-        try {
-          localStorage.setItem(pref, state.integrated ? "integrate" : "system");
-        } catch {
-          /* session only */
-        }
-      }
     } catch {
       warn(true);
-      try {
-        update(await command("system"));
-      } catch {
-        /* keep existing controls */
-      }
     }
   }
   useEffect(() => {
-    if (!(window as any).__TAURI_INTERNALS__) return;
+    if (!native) return;
     const theme = () =>
       command(
         document.documentElement.dataset.themePreference === "system"
@@ -45,13 +33,8 @@ export function WindowControls() {
             ? "dark"
             : "light",
       ).catch(() => undefined);
-    let mode = "integrate";
-    try {
-      if (localStorage.getItem(pref) === "system") mode = "system";
-    } catch {
-      /* defaults */
-    }
-    void theme().then(() => run(mode));
+    void theme();
+    void run("state");
     let raf = 0;
     const resize = () => {
       cancelAnimationFrame(raf);
@@ -67,7 +50,7 @@ export function WindowControls() {
   }, []);
   useEffect(() => {
     const bar = root.current?.parentElement;
-    if (!bar || !frame?.integrated) return;
+    if (!bar) return;
     let start: { x: number; y: number } | null = null;
     const release = () => {
       start = null;
@@ -101,9 +84,9 @@ export function WindowControls() {
       window.removeEventListener("mouseup", release);
       window.removeEventListener("blur", release);
     };
-  }, [frame?.integrated]);
-  if (!frame) return null;
-  const full = frame.maximized;
+  }, []);
+  if (!native) return null;
+  const full = frame?.maximized;
   const control = (name: string, action: string, Icon: typeof X) => (
     <button
       type="button"
@@ -116,30 +99,12 @@ export function WindowControls() {
     </button>
   );
   return (
-    <div className="os-frame" data-integrated={frame.integrated} ref={root}>
-      {frame.integrated && (
-        <span
-          className="os-drag-region"
-          title={tr("拖动窗口，双击切换最大化")}
-        />
-      )}
+    <div className="os-frame" ref={root}>
+      <span className="os-drag-region" title={tr("拖动窗口，双击切换最大化")} />
       {fault && <span role="status">{tr("窗口操作失败")}</span>}
-      {control(
-        frame.integrated ? "使用系统标题栏" : "合并标题栏",
-        frame.integrated ? "system" : "integrate",
-        PanelTop,
-      )}
-      {frame.integrated && (
-        <>
-          {control("最小化", "minimize", Minus)}
-          {control(
-            full ? "还原窗口" : "最大化",
-            "maximize",
-            full ? Copy : Square,
-          )}
-          {control("关闭窗口", "close", X)}
-        </>
-      )}
+      {control("最小化", "minimize", Minus)}
+      {control(full ? "还原窗口" : "最大化", "maximize", full ? Copy : Square)}
+      {control("关闭窗口", "close", X)}
     </div>
   );
 }

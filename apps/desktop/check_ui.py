@@ -81,12 +81,12 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
     if "--portfolio-only" in sys.argv:
         page.add_init_script("""window.__TAURI_INTERNALS__={}
         window.frameActions=[]
-        const native={integrated:false,maximized:false}
+        localStorage.setItem("testos.window.frame","system")
+        const native={integrated:true,maximized:false}
         window.__TAURI__={core:{invoke:async(cmd,args)=>{
             if(cmd!=="window_chrome")return window.send(args.request)
             const action=args.action
             frameActions.push(action)
-            if(action==="system"||action==="integrate")native.integrated=action==="integrate"
             if(action==="maximize")native.maximized=!native.maximized
             return {...native}
         }}}""")
@@ -441,8 +441,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         rail=page.locator(".os-rail")
         board=page.locator(".pc.px-board")
         frame=page.locator(".os-frame")
-        frame.locator("[data-action=system]").click()
-        frame.locator("[data-action=integrate]").click()
+        frame.wait_for()
+        assert frame.locator("button").count()==3
         page.locator(".os-theme select").select_option("system",force=True)
         page.wait_for_function("frameActions.includes('follow')")
         region=frame.locator(".os-drag-region")
@@ -456,7 +456,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         frame.get_by_role("button",name="最小化").click()
         frame.get_by_role("button",name="关闭窗口").click()
         actions=set(page.evaluate("frameActions"))
-        assert {"maximize","minimize","close","integrate","system"}<=actions
+        assert {"maximize","minimize","close","state"}<=actions
+        assert not {"system","integrate"} & actions
         page.emulate_media(reduced_motion="reduce")
         def navigate(name: str) -> None:
             rail.get_by_text(name,exact=True).click()

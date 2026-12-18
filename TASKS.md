@@ -22,7 +22,7 @@
 
 ### W4.UI 本轮产品验收（2026-12-16）
 
-- [x] [工作区布局、资产目录与桌面标题栏](docs/implementation-status.md#w4-work-surfaces) · [ADR 0040](docs/adr/0040-work-surfaces.md)。2026-12-19 完成本机隔离回归。Windows 跨屏、贴靠和干净设备独立试用待验。
+- [x] [工作区布局、资产目录与桌面标题栏](docs/implementation-status.md#w4-work-surfaces) · [ADR 0040](docs/adr/0040-work-surfaces.md)。2026-12-19 主窗口固定一体式顶栏，旧系统标题栏偏好与双端布局已做本机隔离回归。Windows 跨屏、贴靠和干净设备独立试用待验。
 
 - [x] [主流程走查、项目追溯、输入预检、需求与数据导入](docs/implementation-status.md#w4-input-review) · [ADR 0039](docs/adr/0039-input-review.md)。2026-12-19 完成本机隔离验证，25 组中 1 组超时后复测通过。独立试用及跨设备恢复仍待验。
 

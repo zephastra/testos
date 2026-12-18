@@ -6,11 +6,12 @@
 
 Windows 本机 · Tauri / Edge · 隔离样本 · [界面规范](ui-design.md) · [决策与回退](adr/0040-work-surfaces.md)
 
-- 六个模块共用宽屏布局、文字层级和状态反馈。桌面主窗口支持合并标题栏、恢复系统边框及深浅色和跟随系统。资产页支持多组展开、折叠、搜索、调整分栏、版本预览、输入引用和项目笔记预览。
+- 六个模块共用宽屏布局、文字层级和状态反馈。桌面主窗口启动即使用一体式顶栏，支持深浅色和跟随系统。资产页支持多组展开、折叠、搜索、调整分栏、版本预览、输入引用和项目笔记预览。
 - 初次资产交互回归发现选中后详情消失，见 `work/ui40c-portfolio.log`。改用独立详情挂载点后重跑通过。中等宽度时调整浮层阈值，避免遮挡列表。修正 CSS 兼容性警告后 Web 重建通过。
 - 执行 `scripts/package-desk.py`、`apps/desktop/check_ui.py <包目录> --portfolio-only`、`--layout-only`、`apps/desktop/check_native.py <包目录>`。桌面六页在 930/960/1366/1920 双主题验证单标题、无重复页签及横向溢出，另有 40 项布局检查。五项目夹具验证折叠、重进、键盘和鼠标调整、引用到任务及报告、笔记预览。桌面共跑 24 组界面脚本和 1 组原生冒烟，收尾包复跑 portfolio、native、layout、projects、model、默认入口六组。
 - Web 执行 `npm run build` 与 `apps/desktop/check_web_models.py`，夹具 API 双端对照，六页 768/960/1366/1920 双主题、旧版读取证据、资产详情打开与 Esc 关闭通过。共享 UI 检查、项目索引、工作流输入、桌面 TypeScript 和相关 Ruff 检查通过。
 - 本地证据为 `work/ui40-final-*.log`、`work/ui40-last-*.log`、`work/ui40-snapshots.png`、`work/ui40-versions.png`。便携包 `work/TestOS-Local-1797634766047888100/TestOS.exe` 的 SHA-256 为 `5508C2A4696EB172226E8A971F51014475FDCE0C67CD36AD9C6F07D6C6852439`。
+- 试用后移除主窗口系统标题栏及其切换命令。实包冒烟检查启动及主题变更后始终无系统装饰，隔离界面预置旧 system 偏好并验证仅剩三个窗口按钮。复测日志见 `work/frame41-*.log`，新版 `work/TestOS-Local-1797635829688512500/TestOS.exe` 的 SHA-256 为 `AC72CF90B97516F3DEAA08DFA9E30CED05F730425C8BDE4DD41986344E61F086`。
 - 浏览器模拟验证窗口按钮和拖动事件，实包冒烟验证主题、边框与本机回环团队窗口。Windows 多屏缩放、系统贴靠、真实鼠标拖拽未人工验证。未访问生产环境或调用真实模型。后续恢复跨设备验证，待独立试用者和干净 Windows 设备到位后继续 W4.UI 验收。
 
 <a id="w4-input-review"></a>

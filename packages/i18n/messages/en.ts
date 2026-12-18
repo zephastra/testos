@@ -1,6 +1,4 @@
 const messages: Record<string,string> = {
-  "使用系统标题栏":"Use system title bar",
-  "合并标题栏":"Integrate title bar",
   "窗口操作失败":"Window action failed",
   "拖动窗口，双击切换最大化":"Drag to move or double-click to maximize or restore",
   "还原窗口":"Restore window",

@@ -25,10 +25,10 @@ export async function smoke(start: Row) {
         server: "http://127.0.0.1:" + start.testPort,
         path: "/console",
       });
-    for(const mode of ["light","dark","follow","system","integrate"]){
-      const state=await invoke("window_chrome",{action:mode});
-      if(typeof state.maximized!=="boolean" || (mode==="system"&&state.integrated) ||
-        (mode==="integrate"&&!state.integrated))throw Error("Window frame mismatch");
+    for (const action of ["state", "light", "dark", "follow"]) {
+      const state = await invoke("window_chrome", { action });
+      if (typeof state.maximized !== "boolean" || state.integrated !== true)
+        throw Error("Unexpected system title bar");
     }
     const root = start.projects;
     const p = await call("inspect", { root });

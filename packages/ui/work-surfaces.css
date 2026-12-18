@@ -86,13 +86,6 @@
   background: #c42b3a;
   color: #fff;
 }
-.os-frame button[data-action="system"] {
-  border-right: 1px solid var(--border);
-  height: 24px;
-}
-.os-frame button[data-action="system"] svg {
-  width: 16px;
-}
 .os-frame button:focus-visible {
   outline-offset: -3px !important;
 }
