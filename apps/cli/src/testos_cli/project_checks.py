@@ -133,9 +133,9 @@ def prepare(root: Path, req: Row) -> tuple[Row, dict[str, bytes]]:
     if method in {"syntax", "analysis"}:
         if method == "analysis":
             from .api_inventory import routes
-            from .static_hints import hints
+            from .static_hints import Hint, hints
 
-            findings = []
+            findings: list[Hint] = []
             total = 0
             for name, raw in files.items():
                 if name.endswith(".py"):

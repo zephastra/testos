@@ -2,14 +2,28 @@
 
 import ast
 import re
+from typing import TypedDict
 
 from .project_scan import PRIVATE
 
 METHODS = {"get", "post", "put", "patch", "delete", "options", "head", "trace"}
 
 
-def routes(files: dict[str, bytes]) -> dict:
-    items = []
+class Route(TypedDict):
+    file: str
+    line: int
+    method: str
+    path: str | None
+
+
+class Inventory(TypedDict):
+    fastapi: bool
+    routes: list[Route]
+    total: int
+
+
+def routes(files: dict[str, bytes]) -> Inventory:
+    items: list[Route] = []
     total = 0
     detected = False
     for file, raw in files.items():
@@ -19,9 +33,9 @@ def routes(files: dict[str, bytes]) -> dict:
             tree = ast.parse(raw)
         except (ValueError, SyntaxError, RecursionError):
             continue
-        constructors = set()
-        modules = set()
-        objects = set()
+        constructors: set[str] = set()
+        modules: set[str] = set()
+        objects: set[str] = set()
         for stmt in tree.body:
             if isinstance(stmt, ast.ImportFrom) and stmt.module in ("fastapi", "fastapi.routing"):
                 detected = True

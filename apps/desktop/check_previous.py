@@ -12,9 +12,12 @@ def verify_previous(page: Page, desktop: bool) -> None:
     assert all((dist / asset).is_file() for asset in assets)
     # Same-origin replay, no import of the user's real storage. Do not dispatch any test.
     def snapshot() -> dict[str, str]:
-        return page.evaluate("""() => Object.fromEntries(Object.entries(localStorage)
+        data = page.evaluate("""() => Object.fromEntries(Object.entries(localStorage)
           .filter(([k])=>k.endsWith(".proofs")||k.endsWith(".flows")||
                           k.startsWith("testos.project-index.")))""")
+        assert isinstance(data, dict)
+        assert all(isinstance(k, str) and isinstance(v, str) for k, v in data.items())
+        return data
 
     before = snapshot()
     assert any(k.endswith(".proofs") for k in before)

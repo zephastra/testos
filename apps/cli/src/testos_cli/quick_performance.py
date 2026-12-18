@@ -17,10 +17,10 @@ from testos_kernel.validity import performance_validity
 from testos_kernel.verdict import decide
 
 from .engine_store import packages
-from .project_scan import fingerprint
+from .project_scan import Record, fingerprint
 
 
-def dispatch(home: Path, req: dict) -> dict:
+def dispatch(home: Path, req: Record) -> Record:
     url = req["url"]
     options = req["quick"]
     if not re.fullmatch(
@@ -87,7 +87,7 @@ def dispatch(home: Path, req: dict) -> dict:
     binary = Path(executable).resolve(strict=True)
     adapter.configure({"executable_path": str(binary)})
 
-    def engine_sha():
+    def engine_sha() -> str:
         with binary.open("rb") as stream:
             return hashlib.file_digest(stream, "sha256").hexdigest()
 
@@ -108,7 +108,7 @@ def dispatch(home: Path, req: dict) -> dict:
     if req["op"] != "quick_run" or req.get("approved") != digest:
         raise ValueError("Plan or k6 changed. Review again.")
 
-    def authorize(value: str):
+    def authorize(value: str) -> None:
         if value != str(plan.target_url):
             raise PermissionError("Outside approved target")
 

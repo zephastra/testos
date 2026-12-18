@@ -5,10 +5,10 @@ import sys
 import tempfile
 from io import BytesIO
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from zipfile import ZIP_DEFLATED, ZipFile
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Locator, sync_playwright
 
 
 def office_part(path: str, xml: str) -> bytes:
@@ -108,7 +108,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         page.locator(".os-rail").get_by_text("新建测试", exact=True).click()
         page.get_by_role("button", name="空白工作流").click()
 
-        def add_input(name):
+        def add_input(name: str) -> None:
             page.locator(".wf-document:visible").get_by_text("节点库", exact=True).click()
             page.locator(".in-option:visible").filter(has_text=name).click()
 
@@ -121,7 +121,12 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         assert "test_main.http" in page.locator(".wf-discovery").inner_text()
         assert not page.get_by_text("没有测试文件，可先检查源码语法").count()
         assert page.locator(".wf-node.in-source").count() == 1
-        assert len({row.bounding_box()["height"] for row in page.locator(".wf-node").all()}) == 1
+        heights = set()
+        for node in page.locator(".wf-node").all():
+            bounds = node.bounding_box()
+            assert bounds is not None, "Workflow node is not visible"
+            heights.add(bounds["height"])
+        assert len(heights) == 1
         if "--ports-only" in sys.argv:
             page.locator(".wf-project-badge").click()
             assert page.locator(".wf-project-fields input").input_value()=="Service"
@@ -135,7 +140,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             out = page.locator(".in-source[data-type=samples] .out")
             socket = page.locator("[data-socket=samples]")
 
-            def wire():
+            def wire() -> Locator:
                 return page.locator('.react-flow__edge[aria-label="测试数据"]')
 
             out.drag_to(page.locator("[data-socket=requirement]"))
@@ -153,7 +158,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             click("应用输入")
             page.locator(".in-source[data-type=samples][data-loose=false]").wait_for()
 
-            def edge_click(button):
+            def edge_click(button: Literal["left", "right"]) -> None:
                 pt = (
                     wire()
                     .locator(".react-flow__edge-path")
@@ -185,8 +190,10 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             endpoint.drag_to(page.locator("[data-socket=samples]").last)
             sockets = page.locator("[data-socket=samples]")
 
-            def connections():
-                return sockets.evaluate_all("els=>els.map(n=>n.parentElement.dataset.bound)")
+            def connections() -> list[str]:
+                values = sockets.evaluate_all("els=>els.map(n=>n.parentElement.dataset.bound)")
+                assert isinstance(values, list) and all(isinstance(v, str) for v in values)
+                return values
 
             assert connections() == ["false", "true"]
             page.keyboard.press("Control+z")
@@ -374,13 +381,13 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         page.locator(".wf-tile").filter(has_text="性能测试").click()
         assert "性能测试" in field.input_value()
         field.fill("Local smoke")
-        class Handler(BaseHTTPRequestHandler):
-            def do_GET(self):
+        class LoopbackHandler(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(b"ready")
 
-        with ThreadingHTTPServer(("127.0.0.1",0),Handler) as server:
+        with ThreadingHTTPServer(("127.0.0.1", 0), LoopbackHandler) as server:
             Thread(target=server.serve_forever,daemon=True).start()
             url=f"http://127.0.0.1:{server.server_port}/orders"
             page.locator(".wf-quick input").nth(0).fill(url)
@@ -779,8 +786,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         page.locator(".wf-result").filter(has_text="BLOCK").first.wait_for(timeout=45000)
         latest, earlier = logs()
         assert first_run == earlier and latest["id"] != earlier["id"]
-        for field in ("taskId", "versionId", "suiteId", "summary"):
-            assert latest[field] and latest[field] == earlier[field], field
+        for binding_key in ("taskId", "versionId", "suiteId", "summary"):
+            assert latest[binding_key] and latest[binding_key] == earlier[binding_key], binding_key
         assert latest["owner"]["targets"] == earlier["owner"]["targets"]
         assert latest["owner"]["id"] == earlier["owner"]["id"] == first_id
         # Simulate a checkout whose current suite differs from the original.

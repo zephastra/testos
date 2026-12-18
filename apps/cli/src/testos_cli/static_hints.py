@@ -4,8 +4,22 @@ import ast
 import hashlib
 import sqlite3
 import sys
+from collections.abc import Callable
 from contextlib import closing
 from pathlib import Path
+from typing import TypedDict
+
+
+class Hint(TypedDict):
+    file: str
+    line: int
+    kind: str
+
+
+class Advisory(TypedDict):
+    checked: int
+    reused: int
+    issues: list[Hint]
 
 
 def hints(raw: bytes) -> list[tuple[int, str]]:
@@ -37,9 +51,11 @@ def hints(raw: bytes) -> list[tuple[int, str]]:
     return found[:50]
 
 
-def advisory(files: dict[str, bytes], folder: Path, tick=None) -> dict:
+def advisory(
+    files: dict[str, bytes], folder: Path, tick: Callable[[str, int], None] | None = None
+) -> Advisory:
     folder.mkdir(parents=True, exist_ok=True)
-    rows = []
+    rows: list[Hint] = []
     checked = reused = 0
     # Only cache clean static hints. Do not cache verdicts, filenames or source.
     with closing(sqlite3.connect(folder / "static-hints.sqlite", timeout=0.2)) as db, db:

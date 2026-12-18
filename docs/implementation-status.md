@@ -1,5 +1,13 @@
 # TestOS 实现状态
 
+<a id="w4-type-checks"></a>
+
+## 2026-12-19 · W4.UI 严格类型检查回归
+
+- [PR #4 的原始失败](https://github.com/zephastra/testos/actions/runs/50409715047/job/155532777370) 在 9 个文件中发现 47 项 mypy 错误，pytest 未启动。Windows Python 3.12.11 本机含 Playwright 类型信息，另检出 3 项。保留现有严格检查和 CI 范围。
+- 补齐扫描进度回调、API 清单、静态提示、性能检查和桌面测试类型，检测不可见节点、隔离同名测试处理器。无扫描标识时仍可检查工程，状态文件不是对象时按无进度处理。
+- 本机 `uv run --no-sync ruff check .` 和 `uv run --no-sync mypy packages apps drivers testing` 通过，覆盖 207 个源文件。首轮 `uv run --no-sync pytest` 407 通过、44 依赖环境的用例跳过。新增缺失标识及异常状态回归后单独复测 workflow_ux、api_inventory 两组共 5 项通过。便携版 ports、projects、ux、typed、assistant、native 六组通过。记录在 `work/ci42-*.log`，远端结果以 [PR #4 检查](https://github.com/zephastra/testos/pull/4/checks) 为准。未在生产环境执行。
+
 <a id="w4-work-surfaces"></a>
 
 ## 2026-12-19 · W4.UI 工作区与测试资产

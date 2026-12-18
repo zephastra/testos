@@ -242,7 +242,7 @@ def dispatch(req: Record) -> Any:
         from testos_cli.scan_session import session
         with session(history_file().parent, req.get("scanId")) as tick:
             files: dict[str, bytes] = {}
-            http = []
+            http: list[dict[str, str]] = []
             data = scan(root, inventory=files, progress=tick, http=http)
             if tick:
                 tick("dependencies", len(files), data["skipped"])

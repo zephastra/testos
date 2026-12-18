@@ -3,11 +3,17 @@
 import json
 import re
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Protocol
 
 
-def paths(folder: Path, token: str):
+class Progress(Protocol):
+    def __call__(self, stage: str, count: int, skipped: int = 0) -> None: ...
+
+
+def paths(folder: Path, token: str) -> tuple[Path, Path]:
     if not isinstance(token, str) or not re.fullmatch("[0-9a-f]{32}", token):
         raise ValueError("Invalid scan id")
     base = folder / "scan-status"
@@ -15,18 +21,19 @@ def paths(folder: Path, token: str):
     return base / (token + ".json"), base / (token + ".stop")
 
 
-def poll(folder: Path, token: str, stop: bool):
+def poll(folder: Path, token: str, stop: bool) -> dict[str, object]:
     status, cancel = paths(folder, token)
     if stop and status.is_file():
         cancel.touch()
     try:
-        return json.loads(status.read_text("utf8"))
+        data = json.loads(status.read_text("utf8"))
+        return data if isinstance(data, dict) else {}
     except (OSError, ValueError):
         return {}
 
 
 @contextmanager
-def session(folder: Path, token: str):
+def session(folder: Path, token: str | None) -> Iterator[Progress | None]:
     if not token:
         yield None
         return
@@ -35,7 +42,7 @@ def session(folder: Path, token: str):
     phase = ""
     started = time.monotonic()
 
-    def tick(stage, count, skipped=0):
+    def tick(stage: str, count: int, skipped: int = 0) -> None:
         nonlocal last, phase
         now = time.monotonic()
         if phase == stage and now - last < 0.18:

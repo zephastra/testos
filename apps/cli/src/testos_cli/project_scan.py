@@ -174,7 +174,7 @@ def scan(
     root: Path,
     *,
     inventory: dict[str, bytes] | None = None,
-    http: list[dict] | None = None,
+    http: list[dict[str, str]] | None = None,
     progress: Callable[[str, int, int], None] | None = None,
 ) -> Record:
     root = root.resolve(strict=True)

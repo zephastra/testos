@@ -5,6 +5,17 @@ from testos_cli import project_checks, quick_performance, scan_session, static_h
 from testos_cli.project_scan import scan
 
 
+def test_optional_scan_progress_and_malformed_status(tmp_path):
+    with scan_session.session(tmp_path, None) as tick:
+        assert tick is None
+    assert not (tmp_path / "scan-status").exists()
+
+    token = "b" * 32
+    status, _ = scan_session.paths(tmp_path, token)
+    status.write_text("[]", encoding="utf8")
+    assert scan_session.poll(tmp_path, token, False) == {}
+
+
 def test_scan_cancel(tmp_path):
     project = tmp_path / "demo"
     project.mkdir()
