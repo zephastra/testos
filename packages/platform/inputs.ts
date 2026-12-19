@@ -18,6 +18,7 @@ export type InputRef = {
   description?: string;
 };
 export function accepts(n: Step, kind: InputKind) {
+  if(n.kind==="metric")return false;
   if (kind === "project" || kind === "samples") return n.kind === "suite";
   if (kind === "requirement") return n.kind !== "report";
   if (kind === "criterion") return n.kind === "assertion";

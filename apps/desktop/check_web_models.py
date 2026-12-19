@@ -18,7 +18,7 @@ def serve(route: Route) -> None:
     req = route.request
     path = urlsplit(req.url).path
     if req.headers.get("rsc") == "1" and path in (
-        "/drivers", "/new-test", "/console", "/runs", "/issues",
+        "/drivers", "/extensions", "/new-test", "/console", "/runs", "/issues",
         "/execution", "/workspaces", "/test-design", "/ai-tests",
     ):
         route.fulfill(path=build / f"server/app{path}.rsc", content_type="text/x-component")
@@ -27,6 +27,7 @@ def serve(route: Route) -> None:
         "/ai-settings",
         "/console",
         "/drivers",
+        "/extensions",
         "/test-design",
         "/workspaces",
         "/ai-tests",
@@ -589,8 +590,8 @@ with sync_playwright() as pw:
             desktop.get_by_text("从当前目录创建项目",exact=False).first.click()
             home.locator(".pc-library nav").get_by_text("测试需求",exact=True).click()
             home.locator(".pc-unowned summary").filter(has_text="关联历史资产").click()
-            home.once("dialog",lambda d:d.accept())
             home.locator(".pc-unowned").get_by_text("关联项目",exact=True).first.click()
+            home.locator(".os-decision[open] .decision-accept").click()
             home.locator(".shared-records td").first.wait_for()
             desktop.locator(".pc-library nav").get_by_text("候选需求",exact=True).click()
         if area=="history":
@@ -643,7 +644,7 @@ with sync_playwright() as pw:
         assert client.locator(".os-rail .lucide-sparkles").count() == 1
         labels = client.locator(".os-rail > :is(button,a) span").all_text_contents()
         expected = "首页 新建测试 项目 测试任务 执行中心 测试资产 问题中心 测试报告 驱动中心"
-        assert labels[:11] == expected.split() + ["Agent 集成", "设置"], labels
+        assert labels == expected.split() + ["扩展中心", "Agent 集成", "设置", "应用"], labels
     desktop.locator(".os-rail").get_by_text("新建测试", exact=True).click()
     home.locator(".agent-toggle").click()
     home.locator(".agent-panel textarea").fill("检查网站布局")
@@ -736,6 +737,43 @@ with sync_playwright() as pw:
         paired_inspection(home)
     workflow_fixture = True
     home.goto("https://testos.invalid/new-test")
+    home.locator(".os-rail").get_by_text("扩展中心", exact=True).click()
+    home.wait_for_url("**/extensions")
+    center = home.locator("main .dc[data-page=extensions]")
+    center.get_by_role("heading", name="扩展中心").wait_for()
+    assert home.locator(".os-rail .active").inner_text().strip() == "扩展中心"
+    assert not home.locator("dialog[open]").count()
+    home.reload()
+    center.locator(".dc-row").first.wait_for()
+    if os.getenv("TESTOS_LIVE_REGISTRY") == "1":
+        public = "https://testos.zephastra.com/registry/**"
+        home.route(public, lambda route: route.continue_())
+        center.get_by_text("刷新市场",exact=True).click()
+        center.locator('[data-registry="online"]').wait_for(timeout=20000)
+        assert center.locator("[data-package]").count()>=5
+        home.reload()
+        center.get_by_text("已验证缓存",exact=False).wait_for()
+        home.route(public, lambda route: route.abort())
+        center.get_by_text("刷新市场",exact=True).click()
+        center.locator('[data-registry="unavailable"]').wait_for()
+        assert "已验证缓存" in center.locator("[data-registry]").inner_text()
+        print("Production registry and offline Web cache OK")
+    home.screenshot(path="work/extensions-web.png")
+    center.get_by_text("Browser Toolkit", exact=True).click()
+    center.get_by_text("安装", exact=True).click()
+    home.locator(".os-decision[open] .decision-accept").click()
+    center.get_by_text("停用", exact=True).wait_for()
+    home.screenshot(path="work/extension-detail-web.png")
+    home.keyboard.press("Escape")
+    center.locator(".ext-detail").wait_for(state="detached")
+    home.locator(".os-rail").get_by_text("新建测试", exact=True).click()
+    home.locator(".test-start .ext-menu summary").first.click()
+    home.locator(".ext-menu").get_by_text("窄屏适配检查", exact=True).first.click()
+    home.locator(".react-flow__node").first.wait_for()
+    assert home.locator(".react-flow__node").count() == 2
+    assert not home.locator(".wf-review").count()
+    home.goto("https://testos.invalid/new-test")
+    print("Web extension discovery, installation and compilation OK")
     form = home.locator(".test-start")
     form.locator(".wf-tile").filter(has_text="性能测试").click()
     form.locator("aside select").select_option("perf")
@@ -815,8 +853,8 @@ with sync_playwright() as pw:
     board.locator(".px-trend button").first.click()
     board.locator(".px-proof").first.wait_for()
     assert "BLOCK" in board.inner_text()
-    home.once("dialog",lambda d:d.accept())
     board.get_by_text("共享运行摘要",exact=True).click()
+    home.locator(".os-decision[open] .decision-accept").click()
     board.get_by_text("已共享运行摘要",exact=True).wait_for()
     board.get_by_text("查看关联问题",exact=True).click()
     board.locator(".pc-problem").first.click()

@@ -1,4 +1,6 @@
 "use client";
+import {ExtensionHistory} from "./extensions";
+import { askConfirm, askText } from "@testos/ui/decision";
 import { useState, useEffect, useRef, useContext, type ReactNode } from "react";
 import { translate as tr, useLocale } from "@testos/i18n";
 import { capabilities, type Step, type Kind } from "@testos/platform/workflow";
@@ -743,8 +745,8 @@ function TaskPanel({ t, close }: { t: Trace; close: () => void }) {
           <>
             <button
               className={secondary}
-              onClick={() => {
-                const n = prompt(tr("任务名称"), nameOf(t))?.trim();
+              onClick={async () => {
+                const n = await askText(tr("任务名称"), tr("重命名任务"), {initial: nameOf(t), limit: 100});
                 if (n) {
                   patch({ title: n.slice(0, 100) });
                   close();
@@ -889,8 +891,8 @@ function RunCard({ t }: { t: Trace }) {
           {job && !job.stopped && (
             <IconButton
               title="停止后续步骤"
-              click={() => {
-                if (confirm(tr("停止后续步骤") + "?")) {
+              click={async () => {
+                if (await askConfirm(tr("停止后续步骤") + "?", tr("停止后续步骤"), true)) {
                   job.stopped = true;
                   window.dispatchEvent(new Event(eventName));
                 }
@@ -1019,6 +1021,9 @@ function WorkflowReport({t}:{t:Trace}){
   const gaps:string[]=[];
   keys.forEach((k,i)=>{
     const out=r.items[k]?.output;
+    const value=r.items[k]?.measurement;
+    if(value?.type==="metric.v1"&&Number.isSafeInteger(value.value))
+      metrics[(i+1)+" · "+lines[i].label]={[value.field]:value.value};
     if(out){
       const {registered,loaded,verified,failed,gaps:missing,findings,expected}=out;
       metrics[(i+1)+" · "+lines[i].label]={registered,loaded,verified,failed,gaps:missing,findings,expected};
@@ -2234,9 +2239,9 @@ export function Portfolio({
               })}
           </div>
           {page === "assets" ? (
-            <Library show={show} query={query}>
+            <><ExtensionHistory/><Library show={show} query={query}>
               {children}
-            </Library>
+            </Library></>
           ) : page === "spaces" ? (
             <>
               <ProjectGrid

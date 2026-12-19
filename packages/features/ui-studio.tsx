@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@testos/ui/decision";
 import { goalUrl, localEntry } from "./site-intent";
 import {useAgentPage} from "./workspace-agent";
 import { useState, useRef, useEffect } from "react";
@@ -229,10 +230,11 @@ export function UiStudio({
       const ref = { ticket: image.ticket, key: image.key, sha: image.sha };
       const info = await send({ action: "provider", ...ref });
       if (
-        window.confirm(
+        await askConfirm(
           tr("仅发送当前预览截图，可能含有业务信息。确认调用一次模型？") +
             "\n" +
             info.name,
+          tr("确认发送"),
         )
       ) {
         const result = await send({

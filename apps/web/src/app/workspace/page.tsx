@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@testos/ui/decision";
 import {
   Workbench,
 
@@ -408,10 +409,11 @@ function Workspace() {
       } else {
         if (!scenario.data?.spec) throw new Error(tr("尚未读取到固定测试配置"));
         if (
-          !window.confirm(
+          !await askConfirm(
             tr(
               "使用当前场景配置重新执行真实测试？请确认前置条件和数据策略已满足。",
             ),
+            tr("确认执行"),
           )
         )
           return;

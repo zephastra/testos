@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@testos/ui/decision";
 import { useState } from "react";
 import { Plug, RefreshCw } from "lucide-react";
 import { translate as tr, useLocale } from "@testos/i18n";
@@ -52,7 +53,7 @@ export function AgentCenter({
     if (!port) return;
     if (
       action === "agent_disconnect" &&
-      !window.confirm(tr("仅移除本项目中由 TestOS 注册的 Hook，保留历史记录。"))
+      !await askConfirm(tr("仅移除本项目中由 TestOS 注册的 Hook，保留历史记录。"), tr("断开连接"), true)
     )
       return;
     say("");

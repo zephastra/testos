@@ -1,5 +1,5 @@
 import { translate as tr, useLocale } from "@testos/i18n";
-import { Home, Sparkles, ListChecks, Layers, Image, Cpu, Plug, Server, Settings, ShieldCheck, Users, Activity } from "lucide-react";
+import { Home, Blocks, Sparkles, ListChecks, Layers, Image, Cpu, Plug, Server, Settings, ShieldCheck, Users, Activity } from "lucide-react";
 export const osApps = [
     { id: "new", get title(){return tr("新建测试")}, get short(){return tr("新建测试")}, get description(){return tr("UI 自动巡检")}, href: "/new-test", Icon: Sparkles },
     { id: "execution", get title(){return tr("执行中心")}, get short(){return tr("执行中心")}, get description(){return tr("运行记录")}, href: "/execution", Icon: Activity },
@@ -39,6 +39,13 @@ export const osApps = [
         }, get description() {
             return tr("测试工具与版本");
         }, href: "/drivers", Icon: Cpu, admin: true },
+    { id: "extensions", get title() {
+            return tr("扩展中心");
+        }, get short() {
+            return tr("扩展中心");
+        }, get description() {
+            return tr("管理扩展包和工作流模板");
+        }, href: "/extensions", Icon: Blocks },
     { id: "nodes", get title() {
             return tr("执行节点");
         }, get short() {

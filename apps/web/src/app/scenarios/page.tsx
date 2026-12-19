@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@testos/ui/decision";
 import { translate as tr, useLocale } from "@/lib/i18n";
 import Link from "next/link";
 import { useState } from "react";
@@ -71,7 +72,7 @@ export default function ScenariosPage() {
         if (operations.length) {
             const stageSummary = scenario.spec.stages?.map(stage => `${stage.duration} · ${stage.target} VU`).join("\n");
             const thresholds = scenario.spec.slo?.map(slo => `${slo.metric} ${slo.expression}`).join("\n");
-            if (!window.confirm([
+            if (!await askConfirm([
                 tr("确认操作、负载、验收阈值和数据影响"),
                 scenario.spec.target_url,
                 ...operations.map(operation => `${operation.id} · GET ${operation.path} · ${tr("成功时响应应包含")} ${operation.contains}`),
@@ -79,14 +80,14 @@ export default function ScenariosPage() {
                 stageSummary,
                 tr("最少请求样本") + " " + scenario.spec.measurement?.min_samples,
                 thresholds, tr("确认这些 GET 操作适合重复执行"),
-            ].filter(Boolean).join("\n")))
+            ].filter(Boolean).join("\n"), tr("确认负载")))
                 return;
         }
         const linked = cases.data.filter(c => refs.some(r => r.id === c.id && r.version === c.version));
         const preparation = linked.map(c => c.content.preconditions).filter(Boolean);
         const data = datasets.data.filter(d => linked.some(c => c.content.dataset?.id === d.id && c.content.dataset.version === d.version));
         preparation.push(...data.map(d => d.content.preparation).filter(Boolean));
-        if (!window.confirm(tr("运行场景 {0}？这会向 {1} 发送真实测试流量。{2}", [scenario.id, scenario.spec.target_url, preparation.length ? tr("\n请确认以下前置条件和数据准备已完成：\n") + preparation.join("\n") : ""])))
+        if (!await askConfirm(tr("运行场景 {0}？这会向 {1} 发送真实测试流量。{2}", [scenario.id, scenario.spec.target_url, preparation.length ? tr("\n请确认以下前置条件和数据准备已完成：\n") + preparation.join("\n") : ""]), tr("确认执行")))
             return;
         setBusy(true);
         setActionError(null);

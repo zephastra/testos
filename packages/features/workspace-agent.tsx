@@ -1,4 +1,5 @@
 "use client";
+import {useExtensions} from "./extensions";
 import { createContext, useContext, useEffect, useState, useRef } from "react";
 import {
   Bot,
@@ -118,6 +119,8 @@ export function AgentPanel({
   const planning = useContext(PlanContext);
   const [width, resize] = useState(388);
   const [query, write] = useState("");
+  const extensions=useExtensions();
+  const available=[...new Set(extensions.choices.flatMap(c=>c.recipe.steps.map(p=>p.op)))].sort();
   const [turns, save] = useState<Turn[]>([]);
   const [pending, stage] = useState<Preview & { payload: Payload }>();
   const [busy, wait] = useState(false),
@@ -167,7 +170,7 @@ export function AgentPanel({
       language: locale === "en-US" ? "en" : "zh",
       facts: include
         ? Object.fromEntries(
-            page.facts
+            [...(available.length?["Local templates (requires review): "+available.join(", ")]:[]), ...page.facts]
               .slice(0, 26)
               .map((v, i) => ["F" + (i + 1), v.slice(0, 240)]),
           )
@@ -404,6 +407,8 @@ export function AgentPanel({
                 {tr("附上最近两轮")}
               </label>
             )}
+            {available.length>0&&<button type="button" className="button button-secondary" onClick={()=>extensions.show()}>
+              {tr("扩展模板")} · {extensions.choices.length}</button>}
             <textarea
               rows={3}
               maxLength={1200}

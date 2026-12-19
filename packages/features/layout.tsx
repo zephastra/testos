@@ -1,6 +1,7 @@
 "use client";
 import {PlanContext, type PlanRequest, AgentButton, AgentPanel, AgentContext, type AgentPage, type AssistantHost} from "./workspace-agent";
 import { useEffect,useState,Fragment, type ReactNode, type ComponentType } from "react";
+import { ExtensionProvider } from "./extensions";
 import { CircleAlert, Clock3, Plus, Search, type LucideIcon } from "lucide-react";
 import { translate as tr, useLocale } from "@testos/i18n";
 import { ProjectSelector,ProjectDialog,useProjects } from "./project-space";
@@ -72,6 +73,7 @@ export function Shell({
   function toggleAgent(){enable(true);setOpenAgent(v=>!v)}
   useEffect(()=>{
     function keys(event:KeyboardEvent){
+      if(document.querySelector(".ext-detail[open], .os-decision[open]"))return;
       if(event.key==="Escape")setOpenAgent(false);
       if((event.ctrlKey||event.metaKey)&&event.shiftKey&&event.key.toLowerCase()==="j"&&!event.repeat){event.preventDefault();toggleAgent()}
     }
@@ -81,7 +83,7 @@ export function Shell({
   const current=apps.find(active);
   const source=context??agent?.fallback??{id:agent?.page||"",title:current?.title||"TestOS",facts:[current?.title||"TestOS"],hint:tr("可以询问 TestOS 的使用方法。打开计划或报告后，我可以结合页面摘要解读。")};
   const local = platform.kind === "desktop";
-  const firstSystemApp = ["drivers", "integrations", "settings"].find(id =>
+  const firstSystemApp = ["drivers", "extensions", "integrations", "settings"].find(id =>
     apps.some(app => app.id === id)
   );
   return (
@@ -118,7 +120,7 @@ export function Shell({
           ["home", "首页"], ["new", "新建测试"], ["spaces", "项目"],
           ["ai", "测试任务"], ["execution", "执行中心"], ["assets", "测试资产"],
           ["issues", "问题中心"], ["evidence", "测试报告"], ["drivers", "驱动中心"],
-          ["integrations", "Agent 集成"], ["settings", "设置"],
+          ["extensions", "扩展中心"], ["integrations", "Agent 集成"], ["settings", "设置"],
         ].map(([id, label]) => {
             const a = apps.find(app => app.id === id);
             if (!a) return null;
@@ -163,6 +165,7 @@ export function Shell({
           <span>{tr("应用")}</span>
         </button>
       </nav>
+      <ExtensionProvider key={index?.key}>
       <PlanContext.Provider value={agent ? {
           request: request?.scope === agent.scope ? request : undefined,
           consume: () => plan(undefined),
@@ -178,6 +181,7 @@ export function Shell({
       </main>
       {agent&&started&&<AgentPanel key={JSON.stringify([agent.scope,agent.page,source.id])} page={source} host={agent} close={()=>setOpenAgent(false)} hidden={!openAgent}/>}
       </PlanContext.Provider>
+      </ExtensionProvider>
       <ProjectDialog/>
       <StatusBar
         status={status}

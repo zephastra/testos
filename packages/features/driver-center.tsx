@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@testos/ui/decision";
 import { useState, useEffect, useRef } from "react";
 import {
   Monitor,
@@ -199,7 +200,7 @@ export function DriverCenter({
     if (
       id &&
       v &&
-      !window.confirm(
+      !await askConfirm(
         [
           names[id],
           tr("变更本机引擎包，团队连接仍需单独自检。"),
@@ -207,6 +208,7 @@ export function DriverCenter({
           v.version,
           "SHA256 " + v.sha,
         ].join("\n"),
+        tr(verbs[action ?? ""] ?? "确认"),
       )
     )
       return;

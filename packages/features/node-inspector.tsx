@@ -66,7 +66,7 @@ export function NodeInspector({configureInput,node,nodes,icon,proof,time,partial
           </button>;
         })}
         <h3><ArrowDownToLine size={15}/>{tr("上游依赖")}</h3>
-        <small>{node.kind==="assertion"?tr("读取本轮 UI 巡检证据 · ui.v1"):tr("连线仅指定执行顺序，不传递凭据。")}</small>
+        <small>{(node.kind==="assertion"||node.kind==="metric")?tr("读取本轮 UI 巡检证据 · ui.v1"):tr("连线仅指定执行顺序，不传递凭据。")}</small>
         {!node.after.length && <p>{tr("暂无上游节点")}</p>}
         {node.after.map(id=>{
           const upstream=nodes.find(n=>n.id===id);
@@ -84,7 +84,7 @@ export function NodeInspector({configureInput,node,nodes,icon,proof,time,partial
           {time && <small>{new Date(time).toLocaleString()}</small>}
           {partial && <p>{tr("局部结果不能替代完整回归。")}</p>}
           <p>{proof.note}</p>{proof.detail&&<p>{proof.detail}</p>}
-          {proof.id && <code>{proof.id}</code>}{proof.hash && <code>{node.kind==="ui"||node.kind==="assertion"?"SHA-256":tr("配置指纹")} · {proof.hash}</code>}
+          {proof.id && <code>{proof.id}</code>}{proof.hash && <code>{node.kind==="ui"||node.kind==="assertion"||node.kind==="metric"?"SHA-256":tr("配置指纹")} · {proof.hash}</code>}
           <button className="button button-secondary" onClick={log}>{tr("执行日志")}</button>
         </>}
       </>}

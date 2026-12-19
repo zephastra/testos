@@ -605,6 +605,23 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 assert board.locator(".ds").evaluate(
                     "el=>el.clientWidth>600 && el.scrollWidth<=el.clientWidth+1"
                 )
+                for width in (930, 1366, 1920):
+                    page.set_viewport_size(dict(width=width, height=840))
+                    for theme in ("light", "dark"):
+                        page.locator(".os-theme select").select_option(theme,force=True)
+                        assert board.evaluate("""el=>{
+                            const boxes=['.pc-head','.pc-detail > header','.ds','.ds > section',
+                               '.px-trace'].map(k=>el.querySelector(k).getBoundingClientRect())
+                            return boxes.every(b=>Math.abs(b.left-boxes[0].left)<1 &&
+                                Math.abs(b.right-boxes[0].right)<1)
+                        }"""), (width,theme)
+                        if width==1920:
+                            board.locator(".px-trace").evaluate(
+                                """el=>{el.closest('.os-main').scrollTop+=
+                                    el.getBoundingClientRect().top-innerHeight*.54}"""
+                            )
+                            page.screenshot(path=f"work/report-aligned-{theme}.png")
+                page.locator(".os-main").evaluate("el=>el.scrollTop=0")
                 page.screenshot(path="work/center-report.png",animations="disabled")
                 page.emulate_media(media="print")
                 assert board.locator(".pc-detail").is_visible()
@@ -663,8 +680,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         click("运行工作流")
         page.wait_for_function("!!window.resumeTest")
         page.locator(".px-switch").click()
-        page.once("dialog",lambda d:d.accept())
         page.locator(".px-menu").get_by_text("全部项目",exact=True).click()
+        page.locator(".os-decision[open] .decision-accept").click()
         assert not page.evaluate(
             "sessionStorage.getItem('testos.project-index.1.desktop.selected')"
         )
@@ -708,8 +725,23 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         assert not page.locator(".wf-review input").count()
         nav("项目")
         board.locator(".pc-project .pc-icon").first.click()
-        page.once("dialog",lambda d:d.accept("ERP v2"))
-        click("重命名")
+        modal=page.locator(".os-decision[open]")
+        rename=board.get_by_role("button", name="重命名",exact=True).first
+        for theme in ("light", "dark"):
+            page.locator(".os-theme select").select_option(theme,force=True)
+            rename.click()
+            field_name=modal.get_by_label("项目名称",exact=False)
+            assert field_name.input_value()=="ERP"
+            assert field_name.evaluate("el=>el===document.activeElement")
+            page.screenshot(path=f"work/project-rename-{theme}.png",animations="disabled")
+            field_name.fill("  ")
+            assert modal.locator(".decision-accept").is_disabled()
+            page.keyboard.press("Escape")
+            modal.wait_for(state="detached")
+            assert rename.evaluate("el=>el===document.activeElement")
+        rename.click()
+        field_name.fill("ERP v2")
+        field_name.press("Enter")
         board.get_by_role("heading",name="ERP v2",exact=True).wait_for()
         page.keyboard.press("Escape")
         second=make_project("ERP v2")
@@ -729,8 +761,16 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         assert logs()[0]["owner"]["name"]=="ERP"
         nav("项目")
         board.locator(".pc-project .pc-icon").first.click()
-        page.once("dialog",lambda d:d.accept())
         click("归档项目")
+        assert modal.get_attribute("data-danger") == "true"
+        assert modal.locator(".decision-accept").evaluate(
+            """el=>{const rgb=getComputedStyle(el).backgroundColor.match(/[0-9]+/g).map(Number)
+                return rgb[0]>rgb[1] && rgb[0]>rgb[2]}"""
+        )
+        page.screenshot(path="work/project-archive.png",animations="disabled")
+        modal.locator(".decision-cancel").click()
+        click("归档项目")
+        modal.locator(".decision-accept").click()
         archived = board.locator(".pc-project").filter(has_text=first_id[:8])
         archived.get_by_text("已归档", exact=False).first.wait_for()
         archived.locator(".pc-icon").click()
@@ -1032,11 +1072,11 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         click("安装驱动")
         k6_row.locator(".dc-manage").click()
         page.locator("#driver-tab-versions").click()
-        page.once("dialog", lambda d: d.dismiss())
         click("安装并启用")
+        page.locator(".os-decision[open] .decision-cancel").click()
         assert not (managed / "2.4.0").exists()
-        page.on("dialog", lambda d: d.accept())
         click("安装并启用")
+        page.locator(".os-decision[open] .decision-accept").click()
         page.get_by_text("已启用托管版本",exact=False).wait_for()
         assert (managed / "2.4.0" / "k6.exe").is_file()
         page.keyboard.press("Escape")
@@ -1052,7 +1092,9 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         k6_row.locator(".dc-manage").click()
         page.locator("#driver-tab-versions").click()
         click("停用")
+        page.locator(".os-decision[open] .decision-accept").click()
         click("卸载")
+        page.locator(".os-decision[open] .decision-accept").click()
         page.get_by_text("安装并启用",exact=True).wait_for()
         assert not (managed / "2.4.0").exists() and source.is_file()
         print("Real browser check, cancel, offline k6 install, checksum, deactivate and remove OK")
@@ -1107,7 +1149,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         assert not page.locator(".wf-result,.wf-review").count()
         print("20 goals, follow-up and no-model fallback OK")
         sys.exit(0)
-    if "--evidence-only" in sys.argv or "--site-only" in sys.argv:
+    if {"--evidence-only","--site-only","--extensions-only"} & set(sys.argv):
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         from threading import Thread
 
@@ -1134,6 +1176,197 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 self.send_header("Content-Length", str(len(data)))
                 self.end_headers()
                 self.wfile.write(data)
+
+        if "--extensions-only" in sys.argv:
+            page.set_default_timeout(9000)
+            rail = page.locator(".os-rail")
+            market_page = page.locator("main .dc[data-page=extensions]")
+            ext_dialog = market_page.locator(".ext-detail[open]")
+            page.locator(".os-theme select").select_option("dark", force=True)
+            page.locator('html[data-theme="dark"]').wait_for()
+            accept = page.locator(".os-decision[open] .decision-accept")
+            rail.get_by_text("扩展中心", exact=True).click()
+            market_page.get_by_role("heading", name="扩展中心").wait_for()
+            assert rail.locator(".active").inner_text().strip() == "扩展中心"
+            assert not page.locator("dialog[open]").count()
+            assert market_page.locator(".dc-row").count() == 5
+            market_page.get_by_role("searchbox").fill("Assertion")
+            assert market_page.locator(".dc-row").count() == 1
+            market_page.get_by_role("searchbox").fill("")
+            for theme in ("dark", "light"):
+                for width in (1366, 820, 390):
+                    page.set_viewport_size(dict(width=width, height=740))
+                    assert market_page.evaluate("""el=>el.scrollWidth<=el.clientWidth+1 &&
+                        [...el.querySelectorAll('.dc-row,.dc-header,.dc-tools,.dc-tabs')]
+                        .every(d=>d.clientWidth+1>=d.scrollWidth)"""), (theme, width)
+                    if width == 1366:
+                        page.screenshot(path=f"work/extensions-{theme}.png")
+                    market_page.get_by_text("Browser Toolkit", exact=True).click()
+                    assert ext_dialog.evaluate(
+                        "d=>d.scrollWidth<=d.clientWidth+1 && "
+                        "d.getBoundingClientRect().right<=innerWidth+1"
+                    )
+                    if width == 1366:
+                        page.screenshot(path=f"work/extensions-drawer-{theme}.png")
+                    page.keyboard.press("Escape")
+                    ext_dialog.wait_for(state="detached")
+                page.set_viewport_size(dict(width=1366, height=800))
+                if theme == "dark":
+                    page.keyboard.press("Escape")
+                    page.locator(".os-theme select").select_option("light", force=True)
+                    market_page.locator(".dc-tabs").wait_for()
+            import hashlib
+
+            def package(revision: str, invalid: bool = False) -> None:
+                manifest = dict(
+                    sdk=1,
+                    id="local.demo",
+                    version=revision,
+                    name="Private example",
+                    recipes=[
+                        dict(id="dark", name="Dark mode", steps=[dict(op="browser", dark=True)])
+                    ],
+                )
+                hashed = json.dumps(manifest, separators=(",", ":")).encode()
+                checksum = hashlib.sha256(hashed).hexdigest()
+                raw = json.dumps(dict(manifest=manifest, sha256="0" * 64 if invalid else checksum))
+                market_page.locator("input[type=file]").set_input_files(
+                    dict(name="pack.json", mimeType="application/json", buffer=raw.encode())
+                )
+
+            package("1.0.0", True)
+            market_page.get_by_text("SHA-256 mismatch", exact=False).wait_for()
+            package("1.0.0")
+            ext_dialog.get_by_text("Private example", exact=True).wait_for()
+            ext_dialog.get_by_text("安装", exact=True).click()
+            accept.click()
+            ext_dialog.get_by_text("停用", exact=True).wait_for()
+            page.keyboard.press("Escape")
+            package("1.1.0")
+            ext_dialog.locator("article").get_by_text("更新", exact=True).click()
+            accept.click()
+            ext_dialog.get_by_text("切换版本 · 1.0.0").click()
+            accept.click()
+            ext_dialog.get_by_text("切换版本 · 1.1.0").wait_for()
+            page.keyboard.press("Escape")
+            market_page.get_by_text("探索市场", exact=True).click()
+            market_page.get_by_text("Assertion Toolkit", exact=True).first.click()
+            ext_dialog.get_by_text("安装", exact=True).click()
+            page.locator(".decision-cancel").click()
+            assert not ext_dialog.get_by_text("停用", exact=True).count()
+            ext_dialog.get_by_text("安装", exact=True).click()
+            accept.click()
+            ext_dialog.get_by_text("停用", exact=True).click()
+            accept.click()
+            ext_dialog.get_by_text("启用", exact=True).click()
+            accept.click()
+            ext_dialog.get_by_text("提取已验证控件数", exact=True).last.wait_for()
+            ext_dialog.locator(".ext-recipe").filter(has_text="提取已验证控件数").locator(
+                "button"
+            ).click()
+            with ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
+                Thread(target=server.serve_forever, daemon=True).start()
+                try:
+                    page.locator(".flow-inspector input[type=url]").fill(
+                        f"http://127.0.0.1:{server.server_port}/"
+                    )
+                    assert page.locator(".react-flow__node").count() == 3
+                    page.locator(".react-flow__edge.evidence-edge").wait_for()
+                    nodes_before = page.locator(".react-flow__node").evaluate_all(
+                        "ns=>ns.map(n=>n.dataset.id).sort()"
+                    )
+                    edges_before = page.locator(".react-flow__edge").evaluate_all(
+                        "es=>es.map(e=>e.dataset.id).sort()"
+                    )
+                    click("节点库")
+                    page.locator(".ext-menu summary:visible").first.click()
+                    page.get_by_text("浏览扩展模板", exact=True).first.click()
+                    picker = page.locator("dialog.ext-detail[open]")
+                    picker.get_by_label("选择扩展包").select_option("testos.assert")
+                    picker.get_by_text("提取已验证控件数", exact=True).wait_for()
+                    page.keyboard.press("Escape")
+                    picker.wait_for(state="detached")
+                    assert rail.locator(".active").get_by_text("新建测试", exact=True).count() == 1
+                    page.locator(".react-flow__edge.evidence-edge").wait_for()
+                    assert (
+                        page.locator(".react-flow__node").evaluate_all(
+                            "ns=>ns.map(n=>n.dataset.id).sort()"
+                        )
+                        == nodes_before
+                    )
+                    edges_after = page.locator(".react-flow__edge").evaluate_all(
+                        "es=>es.map(e=>e.dataset.id).sort()"
+                    )
+                    assert edges_after == edges_before, (edges_after, edges_before)
+                    assert (
+                        page.locator(".flow-inspector input[type=url]").input_value()
+                        == f"http://127.0.0.1:{server.server_port}/"
+                    )
+                    click("保存新版本")
+                    page.locator(".notice button").first.click()
+                    click("预览并执行")
+                    review = page.locator(".wf-review")
+                    assert not seen and not review.locator("input").is_checked()
+                    review.locator("input").check()
+                    click("运行工作流")
+                    page.locator(".wf-result").filter(has_text="提取巡检指标").wait_for(
+                        timeout=30000
+                    )
+                    page.locator(".test-start fieldset:not([disabled])").first.wait_for(
+                        timeout=45000
+                    )
+                    proofs = page.evaluate("""()=>Object.keys(localStorage)
+                        .filter(k=>k.endsWith('.proofs'))
+                        .flatMap(k=>JSON.parse(localStorage[k]))""")
+                    record = proofs[0]
+                    assert seen and len(record["plan"]) == 3
+                    ui, metric, _ = record["plan"]
+                    result = record["items"][metric["id"]]
+                    original = record["items"][ui["id"]]
+                    assert "verdict" not in result and result["measurement"] == dict(
+                        type="metric.v1",
+                        field="verified",
+                        value=original["output"]["verified"],
+                        source=original["id"],
+                        sha256=original["hash"],
+                    ), record["items"]
+                finally:
+                    server.shutdown()
+            rail.get_by_text("扩展中心", exact=True).click()
+            market_page.get_by_text("Assertion Toolkit", exact=True).first.click()
+            ext_dialog.get_by_text("卸载", exact=True).click()
+            accept.click()
+            ext_dialog.get_by_text("安装", exact=True).wait_for()
+            page.keyboard.press("Escape")
+            assert (
+                page.evaluate("""()=>Object.keys(localStorage).filter(k=>k.endsWith('.proofs'))
+                .flatMap(k=>JSON.parse(localStorage[k]))""")
+                == proofs
+            )
+            market_page.locator(".dc-tabs").wait_for()
+            assert not page.locator("dialog[open]").count()
+            market_page.get_by_text("Data Toolkit", exact=True).first.click()
+            ext_dialog.get_by_text("安装", exact=True).click()
+            accept.click()
+            ext_dialog.locator(".ext-recipe").filter(has_text="多页面数据巡检").locator(
+                "button"
+            ).click()
+            page.locator(".flow-inspector .loose-form").wait_for()
+            click("预览并执行")
+            page.locator('.wf-review [data-code="INPUT"]').wait_for()
+            page.locator(".wf-review header button").click()
+            rail.get_by_text("测试资产", exact=True).click()
+            if not page.locator(".ext-history").count():
+                page.locator(".px-switch").click()
+                page.locator(".px-menu button").filter(has_text=record["owner"]["id"][:8]).click()
+            usage = page.locator(".ext-history")
+            usage.locator("summary").click()
+            assert "testos.assert" in usage.inner_text()
+            assert "原模板未启用" in usage.inner_text()
+            usage.get_by_text("最近一次",exact=True).click()
+            page.locator(".px-trace").wait_for()
+            print("Extensions, UI observations, lineage, preflight and history OK")
+            sys.exit(0)
 
         def execute_assertion(expected: str) -> None:
             click("预览并执行")
@@ -1163,7 +1396,6 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                     page.locator(".mission").wait_for()
                     assert not page.locator(".ui-studio").count()
                     if replay:
-                        page.once("dialog", lambda dialog: dialog.accept())
                         click("请 AI 起草计划")
                         click("采用草案")
                         assert page.locator(".flow-inspector").get_by_label(
@@ -1214,8 +1446,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 page.locator(".flow-inspector input[type=url]").fill(
                     f"http://127.0.0.1:{server.server_port}/"
                 )
-                page.once("dialog", lambda d: d.accept())
                 click("发现页面与控件")
+                page.locator(".os-decision[open] .decision-accept").click()
                 choices = page.locator(".flow-candidates")
                 choices.get_by_text("/orders", exact=True).wait_for(timeout=30000)
                 assert "/orders" not in seen
@@ -1427,8 +1659,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         select=page.locator(".pc-unowned .px-row select")
         assert select.count()==2
         for _ in range(2):
-            page.once("dialog",lambda d:d.accept())
             select.first.select_option(index=1)
+            page.locator(".os-decision[open] .decision-accept").click()
         assert not select.count()
         assignments=page.evaluate(
             "JSON.parse(localStorage.getItem('testos.project-index.1.desktop')).assigned"
@@ -1444,8 +1676,9 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         assert not page.locator(".wf-review input").count()
         page.locator(".wf-review header button").click()
         for yes in (False,True):
-            page.once("dialog", (lambda d: d.accept()) if yes else (lambda d: d.dismiss()))
             click("确认迁移")
+            action=".decision-accept" if yes else ".decision-cancel"
+            page.locator(".os-decision[open]").locator(action).click()
             assert page.evaluate("k=>localStorage.getItem(k+'ui')",key) == (None if yes else "1")
             assert page.evaluate("k=>localStorage.getItem(k+'suite')",key) == "1"
         click("离线故障样例")
@@ -1480,7 +1713,6 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         page.locator(".mission").wait_for()
         assert not page.locator(".mission .wf-box").count()
         if replay:
-            page.once("dialog", lambda dialog: dialog.accept())
             click("请 AI 起草计划")
             page.get_by_text("Recorded parameters", exact=True).wait_for()
             click("采用草案")
@@ -1631,6 +1863,21 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 page.locator(".suite-plan").wait_for(timeout=20000)
                 page.locator(".agent-toggle").click()
                 assistant = page.locator(".agent-panel")
+                page.locator(".os-rail").get_by_text("扩展中心", exact=True).click()
+                page.locator(".ext-center .dc-list").get_by_text(
+                    "Browser Toolkit", exact=True
+                ).click()
+                ext_dialog = page.locator(".ext-detail[open]")
+                ext_dialog.get_by_text("安装",exact=True).click()
+                page.locator(".decision-accept").click()
+                ext_dialog.get_by_text("停用",exact=True).wait_for()
+                page.keyboard.press("Escape")
+                assert assistant.is_visible()
+                page.locator(".agent-toggle").click()
+                page.locator(".os-rail").get_by_text("项目", exact=True).click()
+                click("打开项目")
+                page.locator(".suite-plan").wait_for(timeout=20000)
+                page.locator(".agent-toggle").click()
                 assistant.locator(".agent-local").click()
                 assistant.locator(".agent-data").get_by_text("pytest", exact=False).first.wait_for()
                 assistant.locator("textarea").fill("Explain this plan")
@@ -1643,6 +1890,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 assert len(received) == 1
                 assert "project-example" not in str(received)
                 assert "pytest" in str(received)
+                assert "Local templates" in str(received)
+                assert "Browser Toolkit" not in str(received)
                 page.screenshot(path="work/assistant-local.png", animations="disabled")
                 page.locator(".agent-toggle").click()
                 page.locator(".agent-toggle").click()
@@ -1658,9 +1907,15 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 assistant.get_by_text("发送",exact=True).click()
                 assistant.get_by_text("Text only",exact=True).wait_for(timeout=15000)
                 assert len(received)==2 and not assistant.locator(".agent-preview").count()
+                assert "Local templates" not in str(received[-1])
                 assistant.locator("textarea").fill("检查网站布局")
                 assistant.locator(".agent-model").click()
                 page.get_by_text("Planner fixture", exact=True).wait_for(timeout=18000)
+                matches=page.locator(".ext-menu").filter(has_text="匹配模板")
+                matches.locator("summary").click()
+                matches.get_by_text("窄屏适配检查",exact=False).first.wait_for()
+                assert "代码与页面联合检查" not in matches.inner_text()
+                matches.locator("summary").click()
                 assert len(received) == 3 and "project-example" not in str(received)
                 assert not page.locator(".wf-node").count()
                 click("采用草案")
@@ -1772,7 +2027,9 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         page.locator(".notice button").click()
         click("节点库")
         click("插入已保存工作流")
-        page.locator(".flow-library details button").first.click()
+        page.locator(".flow-library details").filter(
+            has_text="插入已保存工作流"
+        ).locator("button").first.click()
         page.wait_for_function("document.querySelectorAll('.react-flow__edge').length===2")
         assert nodes.count() == 3 and screen.locator(".react-flow__edge").count() == 2
         assert nodes.evaluate_all("els=>new Set(els.map(e=>e.dataset.id)).size") == 3
@@ -2006,8 +2263,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 page.locator("#driver-tab-versions").click()
                 if not os.getenv("TESTOS_NODE_CATALOG"):
                     page.get_by_text("可从桌面包离线安装", exact=False).wait_for()
-                    page.once("dialog", lambda dialog: dialog.accept())
                     click("安装并启用")
+                    page.locator(".os-decision[open] .decision-accept").click()
                     page.get_by_text("已启用托管版本", exact=False).wait_for()
                 page.keyboard.press("Escape")
                 page.locator(".os-rail").get_by_text("新建测试", exact=True).click()
@@ -2016,8 +2273,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                     f"http://127.0.0.1:{server.server_port}/"
                 )
                 if resources:
-                    page.on("dialog", lambda dialog: dialog.accept())
                     click("发现页面与控件")
+                    page.locator(".os-decision[open] .decision-accept").click()
                     choices=page.locator(".flow-candidates")
                     choices.locator("summary").filter(has_text="页面资源").click(timeout=40000)
                     asset=choices.get_by_label("/a.css",exact=True)

@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm, askText } from "@testos/ui/decision";
 import {
   createContext,
   useContext,
@@ -175,7 +176,7 @@ function useIndex(port: Port) {
       say(String(e));
     }
   }
-  function assign(row: Trace, value: string) {
+  async function assign(row: Trace, value: string) {
     if (
       !value ||
       !projects.some((p) => p.id === value && !p.archived) ||
@@ -183,8 +184,9 @@ function useIndex(port: Port) {
     )
       return;
     if (
-      !window.confirm(
+      !await askConfirm(
         tr("将此任务的历史记录关联到所选项目？原始证据保持不变。"),
+        tr("确认关联"),
       )
     )
       return;
@@ -284,8 +286,8 @@ export function ProjectSelector({ disabled }: { disabled?: boolean }) {
   }, []);
   if (!ctx) return null;
   const { projects, current, activate, show, go, id, port } = ctx;
-  function pick(value: string) {
-    if (port.page==="new" && value!==id && document.querySelector(".flow-space") && !confirm(tr("切换项目前请先保存工作流。离开当前画布？"))) return;
+  async function pick(value: string) {
+    if (port.page==="new" && value!==id && document.querySelector(".flow-space") && !await askConfirm(tr("切换项目前请先保存工作流。离开当前画布？"), tr("切换项目"))) return;
     toggle(false);
     filter("");
     if (value !== id) activate(value,{page:pages[port.page]?port.page:"home"});
@@ -585,10 +587,11 @@ export function IssueList({ run,only }: { run?: Trace;only?:string }) {
                 match && !c.current?.archived && (
                   <button
                     className={btn}
-                    onClick={() => {
-                      const note = window
-                        .prompt(tr("核对原失败与复测证据后，填写复核说明"))
-                        ?.trim();
+                    onClick={async () => {
+                      const note = await askText(
+                        tr("核对原失败与复测证据后，填写复核说明"),
+                        tr("复核说明"), {limit: 500, multiline: true},
+                      );
                       if (note)
                         c.change((b) => {
                           b.reviewed[f.id] = {
@@ -624,7 +627,7 @@ export function ProofImages({ticket,images}:{ticket:string;images:{key:string;sh
   if(!c.port.evidence||!images?.length)return null;
   async function load(){
     const img=images[chosen];
-    const code=c.web?prompt(tr("输入本机配对码"))?.trim():"";
+    const code=c.web?await askText(tr("本机配对码"), tr("查看证据"), {secret:true}):"";
     if(c.web&&!code)return;
     warn("");setBusy(true);
     try{
@@ -650,6 +653,11 @@ export function TracePanel({ row }: { row: Trace }) {
   const version = related.find((v) => v.version && v.id === r?.versionId);
   const parent = related.find((v) => v.id === (r?.retestOf || r?.parent));
   const [notice, info] = useState("");
+  const replay = !archived && (!r || (r.plan && !r.debug && statusOf(r) !== "running")) && (
+    <button className={main} onClick={() => c.open(row, "new")}>
+      {tr(r ? "载入原计划复测" : "打开工作流")} <ArrowRight size={14} />
+    </button>
+  );
   return (
     <section className="px-card px-trace">
       <header>
@@ -737,37 +745,41 @@ export function TracePanel({ row }: { row: Trace }) {
               "本机索引仅供定位，结论以原始报告为准。离开后运行中状态需另行核对。",
             )}
           </p>
-          {c.issues.some((f) => f.events.some((v) => v.id === row.id)) && (
-            <button className={btn} onClick={() => c.open(row, "issues")}>
-              {tr("查看关联问题")} <ArrowUpRight size={14} />
-            </button>
-          )}
-          {c.port.share &&
-            row.project &&
-            !archived &&
-            statusOf(r) !== "running" && (
-              <button
-                className={btn}
-                onClick={async () => {
-                  if (
-                    !confirm(
-                      tr(
-                        "仅分享项目、任务、版本、运行编号、计划指纹、时间和状态计数。团队可见，不含源码与报告正文。",
-                      ),
-                    )
-                  )
-                    return;
-                  try {
-                    await c.port.share!(summaryOf(row, row.project));
-                    info(tr("已共享运行摘要"));
-                  } catch (e) {
-                    info(String(e));
-                  }
-                }}
-              >
-                {tr("共享运行摘要")}
+          <div className="px-actions">
+            {c.issues.some((f) => f.events.some((v) => v.id === row.id)) && (
+              <button className={btn} onClick={() => c.open(row, "issues")}>
+                {tr("查看关联问题")} <ArrowUpRight size={14} />
               </button>
-            )}{" "}
+            )}
+            {c.port.share &&
+              row.project &&
+              !archived &&
+              statusOf(r) !== "running" && (
+                <button
+                  className={btn}
+                  onClick={async () => {
+                    if (
+                      !await askConfirm(
+                        tr(
+                          "仅分享项目、任务、版本、运行编号、计划指纹、时间和状态计数。团队可见，不含源码与报告正文。",
+                        ),
+                        tr("确认分享"),
+                      )
+                    )
+                      return;
+                    try {
+                      await c.port.share!(summaryOf(row, row.project));
+                      info(tr("已共享运行摘要"));
+                    } catch (e) {
+                      info(String(e));
+                    }
+                  }}
+                >
+                  {tr("共享运行摘要")}
+                </button>
+              )}
+            {replay}
+          </div>
           {notice && <span role="status">{notice}</span>}
         </>
       ) : (
@@ -777,11 +789,7 @@ export function TracePanel({ row }: { row: Trace }) {
             .join(" → ")}
         </p>
       )}
-      {(!r || (r.plan && !r.debug && statusOf(r)!=="running")) && !archived && (
-        <button className={main} onClick={() => c.open(row, "new")}>
-          {tr(r ? "载入原计划复测" : "打开工作流")} <ArrowRight size={14} />
-        </button>
-      )}
+      {!r && replay}
       <h3>{tr("同一任务的版本与执行")}</h3>
       <TaskList rows={related.filter((x) => x.id !== row.id)} />
     </section>
@@ -850,8 +858,8 @@ export function Targets() {
               )}
               <button
                 className={btn}
-                onClick={() => {
-                  if (confirm(tr("移除此对象？历史快照保持不变。")))
+                onClick={async () => {
+                  if (await askConfirm(tr("移除此对象？历史快照保持不变。"), tr("移除"), true))
                     c.save({
                       ...p,
                       targets: p.targets.filter((x) => x.id !== t.id),
@@ -1033,8 +1041,8 @@ export function Overview() {
               <>
                 <button
                   className={btn}
-                  onClick={() => {
-                    const n = prompt(tr("项目名称"), p.name)?.trim();
+                  onClick={async () => {
+                    const n = await askText(tr("项目名称"), tr("重命名项目"), {initial: p.name, limit: 128});
                     if (n && n.length <= 128) void update(n, !!p.archived);
                   }}
                 >
@@ -1042,13 +1050,14 @@ export function Overview() {
                 </button>
                 <button
                   className={btn}
-                  onClick={() => {
+                  onClick={async () => {
                     if (
                       p.archived ||
-                      confirm(
+                      await askConfirm(
                         tr(
                           "确认归档项目？历史证据保留，恢复后可继续创建测试。",
                         ),
+                        tr("归档项目"), true,
                       )
                     )
                       void update(p.name, !p.archived);
@@ -1148,8 +1157,9 @@ export function LinkRecord({type,record,related}:{type:string;record:string;rela
  if(!record||!c?.projects.length||c.id)return null;
  const id=c.ownerOf(type,record);
  if(id)return <small className="px-tag">{c.projects.find(p=>p.id===id)?.name||tr("项目不可用")}</small>
- return <select className="px-assign" aria-label={tr("关联项目")} value="" onChange={e=>{
- if(e.target.value&&window.confirm(tr("确定关联这条记录及其相关运行？")))c.bind(type,record,e.target.value,related)
+ return <select className="px-assign" aria-label={tr("关联项目")} value="" onChange={async e=>{
+   const target=e.currentTarget.value;
+   if(target && await askConfirm(tr("确定关联这条记录及其相关运行？"),tr("确认关联")))c.bind(type,record,target,related)
  }}><option value="">{tr("关联项目")}</option>{c.projects.filter(p=>!p.archived).map(p=><option key={p.id} value={p.id}>{p.name} · {short(p.id)}</option>)}</select>
 }
 export function ProjectSurface({ children }: { children: ReactNode }) {
@@ -1254,8 +1264,8 @@ export function TeamBinding({
             <button
               className={btn}
               disabled={!picked}
-              onClick={() => {
-                if (confirm(p.name + " → " + tenant + " / " + picked))
+              onClick={async () => {
+                if (await askConfirm(p.name + " → " + tenant + " / " + picked, tr("确认关联")))
                   c.save({ ...p, team: { api, tenant, id: picked } });
               }}
             >
@@ -1283,7 +1293,7 @@ export function TeamBinding({
             onClick={() =>
               act(async () => {
                 if (
-                  !confirm(
+                  !await askConfirm(
                     tr(
                       "仅分享项目、任务、版本、运行编号、计划指纹、时间和状态计数。团队可见，不含源码与报告正文。",
                     ) +
@@ -1291,6 +1301,7 @@ export function TeamBinding({
                       available.name +
                       " · " +
                       snapshots.length,
+                    tr("确认分享"),
                   )
                 )
                   return;

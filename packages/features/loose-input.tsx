@@ -197,6 +197,7 @@ export function LooseEditor({
                               performance: "性能测试",
                               regression: "业务回归",
                               assertion: "UI 验收断言",
+                              metric: "提取巡检指标",
                               report: "汇总报告",
                             }[n.kind],
                           )}

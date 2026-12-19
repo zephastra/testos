@@ -104,21 +104,24 @@ export function PerformanceSeries({
         {tr("多轮性能对比")}
       </summary>
       <p>{tr("选择 comparison.json，本地查看不会上传文件。")}</p>
-      <input
-        aria-label={tr("导入性能对比")}
-        type="file"
-        disabled={busy}
-        accept=".json"
-        onChange={(e) => {
-          const file = e.target.files?.[0];
-          e.target.value = "";
-          if (file)
-            void show(async () => {
-              if (file.size > 2000000) throw Error(tr("对比文件格式无效"));
-              return JSON.parse(await file.text());
-            });
-        }}
-      />
+      <label className="decision-file">
+        <span>{tr("导入性能对比")}</span>
+        <input
+          aria-label={tr("导入性能对比")}
+          type="file"
+          disabled={busy}
+          accept=".json"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file)
+              void show(async () => {
+                if (file.size > 2000000) throw Error(tr("对比文件格式无效"));
+                return JSON.parse(await file.text());
+              });
+          }}
+        />
+      </label>
       {load && (
         <div style={{ marginTop: 12 }}>
           <input

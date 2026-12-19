@@ -1,5 +1,36 @@
 # TestOS 实现状态
 
+<a id="w4-market"></a>
+
+## 2026-12-19 · W4.EXT 官方签名扩展目录
+
+- [线上目录](https://testos.zephastra.com/registry/) · [发布手册](../registry/README.md) · [ADR 0042](adr/0042-signed-registry.md)。目录从 #1 切至 #2，现有 5 个包、15 个模板，保留 6 份版本文件。仅部署独立静态目录。生产 Web 工作区和 API 保留原版本，客户端改动在本机。未开放第三方代码、自动安装或账号市场。
+- Windows 实机以隔离配置运行 `work/TestOS-Local-1797671716119863000/TestOS.exe`。分两次使用 `apps/desktop/check_market.py`，第一次从 #1 安装 Browser Toolkit 1.0.0，执行窄屏适配检查，本机样例采集 loaded=2 并核对来源和摘要。第二次在同一配置刷新 #2，升级到 1.1.0、确认新增模板、切回 1.0.0 再卸载，核对历史运行编号仍一致。见 `work/market-native-{1,2}.log`、`work/market-update.png`。仅证明模板运行及采集，不代表用户业务通过。线上已为 #2，重演两阶段需隔离发布环境。
+- 本机 Web 构建和 `TESTOS_LIVE_REGISTRY=1` 的 `apps/desktop/check_web_models.py` 接入线上目录，模拟断网后从缓存安装并生成工作流。其余团队数据使用隔离适配器。桌面扩展回归通过。见 `work/market-web-build.log`、`work/market-web-live.log`、`work/market-regress-final.log`。首次 Web 配对检查等待超时，未改断言重跑通过，保留 `work/market-web.log` 和 `work/market-web2.log`。实机首次查找调试端口时漏查 WebView 子目录，已修正验证脚本。独立用户、外部业务与 ERP 未测。
+- [GitHub Actions](https://github.com/zephastra/testos/actions/runs/50472290696) 在 dev/next 验证并打包，发布脚本核对本机构建、CI 和线上 HTTPS 共 8 个文件，见 `work/market-ci.log`。首次读取 GitHub 输出受 Windows 默认编码影响，显式使用 UTF-8 后在默认环境复跑成功。仅签名目录、签名校验 SDK 和发布工具提交到该分支，未合并 main。
+
+<a id="w4-ext"></a>
+
+## 2026-12-19 · W4.EXT 本地声明式扩展
+
+- 12 月 19 日界面修订 · [设计规范](ui-design.md#本地扩展)。系统侧栏、应用搜索进入独立的扩展中心，Web 地址为 `/extensions`，两端共用 `ExtensionCenter` 和驱动中心列表样式。点单包才打开右侧详情。编辑工作流时用节点库的「浏览扩展模板」可在原画布快速选包。
+- Windows 新便携包 `work/TestOS-Local-1797667946060712600`。桌面类型检查、Web 构建、共享组件检查、扩展契约检查和 `check_web_models.py`（含配对、页面刷新）通过。桌面检查使用 `check_ui.py` 的 extensions、assistant、drivers、canvas、layout、默认组和 `check_native.py`。深浅主题下检查 390、820、1366 px 的列表与抽屉，验证收起模板选择器后节点、连线和网址保留。截图见 `work/extensions-{dark,light,web}.png`、`work/extensions-drawer-{dark,light}.png`。
+- 首次构建发现无选中包时的类型错误，修复后双端重建。早期回归未等待画布连线渲染、切换页面后仍假定原项目面板打开、助手遮挡项目按钮，按实际交互修正后通过。桌面完整回归首次等待完整报告超时，未改报告代码和超时，单独重跑通过，原因未确定。保留本机首轮 `work/extpage-*.log`、复查 `work/extpage2-web.log`、`work/extpage3-{extensions,assistant}.log` 与 `work/extpage4-default.log`。未发布或开展独立试用。
+
+- [使用与开发手册](extensions.md) · [ADR 0041](adr/0041-local-extensions.md)。Web 和桌面共用扩展中心。SDK v1 提供 JSON 校验、打包、核验与 Python 清单构建，内置 5 个包、14 个模板。安装、更新、回退、停用和卸载只改变当前范围的模板入口。已生成的工作流保留内置步骤和来源快照，项目资产可回看历史，助手可推荐模板，不能代为批准或执行。
+- 仅实现同轮 `ui.v1` 巡检证据到 `metric.v1` 数值的只读提取。缺证、样例和未完成结果不能放行，数值不产生业务通过结论。HTTP Toolkit 仅支持桌面本机 k6 GET。未开放任意脚本、通用数据总线、嵌套执行或公共市场。
+- Windows 隔离便携包 `work/TestOS-Local-1797648870581635600`，本机日志 `work/ext7-*.log`。22 组桌面检查通过，含 `check_ui.py <便携包目录> --extensions-only` 深浅主题、错误包、离线升级与回退、执行前拦截、真实浏览器访问本机样例、卸载后从资产重开原记录。另有 Web 构建与 `apps/desktop/check_web_models.py` 配对、权限及布局检查通过。截图见 `work/extensions-dark.png`、`work/extensions-light.png` 和 `work/extensions-web.png`。
+- 30 项 SDK、驱动注册和工作流相关单测通过。手册中的共享界面、扩展、输入与项目索引检查通过。Python 和 JSON 两个示例均经 CLI 打包和复核，见 `work/extension-demo-31f71d06/`。保留首轮画布选择器冲突、菜单预期过期、弹窗 Esc 影响底层助手的失败日志 `work/ext-canvas.log`、`work/ext3-web.log`、`work/ext5-assistant.log`，修复后对应组均通过。
+- 助手验证使用受控模型响应。未调用外部模型、ERP 或线上服务，未做跨设备独立试用。本项仅完成本地范围，仍在 Phase 4。用户恢复试用安排后按原 W4.UI 标准继续。
+
+<a id="w4-themed-decisions"></a>
+
+## 2026-12-19 · W4.UI 操作弹窗与报告对齐
+
+- Web 和桌面共用 [应用内弹窗](../packages/ui/decision.tsx)，替换 22 处确认与 4 处输入。保留执行、分享和迁移确认，配对码遮挡显示。共享检查拦截客户端和共享界面中的直接原生弹窗调用。统一导入性能对比的文件按钮及部分表单控件样式，系统文件选择器与打印保持不变。
+- Windows 本地使用隔离样例运行 `apps/desktop/check_ui.py <便携包目录> --projects-only` 与 `--portfolio-only`。前者检查取消、焦点恢复、空值限制、提交与归档，后者在 930、1366、1920 px 的深浅主题下检查页头、报告与追溯卡片左右边界，容差小于 1 CSS px。截图见本机 `work/project-rename-{light,dark}.png`、`work/project-archive.png`、`work/report-aligned-{light,dark}.png`。
+- 本机 `work/decision43-release-*.log` 记录 11 组桌面回归（含原生窗口、驱动、证据、打印布局和 40 项布局检查）。首次双端检查等待历史失败证据超时，保留 `work/decision43-web.log`。独立重跑和 Web 重建后检查均通过，见 `work/decision43b-web.log` 与 `work/decision43-final-web.log`。未使用真实团队账号运行完整控制台集成，不替代独立用户验收。
+
 <a id="w4-type-checks"></a>
 
 ## 2026-12-19 · W4.UI 严格类型检查回归

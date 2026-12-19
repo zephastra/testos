@@ -1,4 +1,9 @@
 "use client";
+import {ExtensionMenu,useExtensions,recipeTitle,Recommendations} from "./extensions";
+import {compile} from "@testos/platform/extensions";
+import {metrics,type Metric} from "@testos/platform/extension-sdk";
+import {extractMetric} from "@testos/platform/workflow";
+import { askConfirm } from "@testos/ui/decision";
 import { useContext, useState, useEffect, useRef } from "react";
 import {
   Sparkles,
@@ -59,6 +64,7 @@ const icons = {
   suite: Code2,
   performance: Activity,
   regression: History,
+  metric: Activity,
   assertion: ShieldCheck,
   report: FileText,
 };
@@ -235,7 +241,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
   const [redo, future] = useState<Frame[]>([]);
   const [code, pair] = useState("");
   const [customName, rename] = useState("");
-  const testKinds=[...new Set(nodes.filter(n=>!["report","assertion"].includes(n.kind)).map(n=>n.kind))];
+  const testKinds=[...new Set(nodes.filter(n=>!["report","assertion","metric"].includes(n.kind)).map(n=>n.kind))];
   const autoName=ownership.defaultTitle(testKinds.length ? [
     (testKinds.includes("suite") ? projectTitle : undefined) || candidate?.targets.find(t=>t.kind==="web"&&nodes.some(n=>n.url===t.value))?.name,
     testKinds.length===1?title(testKinds[0]):tr("综合测试")
@@ -320,7 +326,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
     try {
       let steps = background?.steps;
       if (action === "job_submit") {
-        if (project || !confirm || !review || debug || nodes.some(n=>n.inputs?.length || n.pages?.length || n.actions?.length)) return;
+        if (project || !confirm || !review || debug || nodes.some(n=>n.kind==="metric"||n.inputs?.length || n.pages?.length || n.actions?.length)) return;
         const list = check().filter((n) => n.kind !== "report");
         if (
           list.some(
@@ -352,17 +358,19 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
       if (
         action === "job_resume" &&
         (steps.some((s: TourRow) => s.suite && suite?.id !== s.suite) ||
-          !window.confirm(
+          !await askConfirm(
             tr("已确认本机目标与原环境一致，授权继续未执行的步骤和截图。") +
               "\n" +
               JSON.stringify(steps),
+            tr("继续执行"),
           ))
       )
         return;
       if (
         action === "job_abandon" &&
-        !window.confirm(
+        !await askConfirm(
           tr("仅在确认原进程已中断后操作。当前步骤将记为证据不全，不再重试。"),
+          tr("放弃重试"), true,
         )
       )
         return;
@@ -682,10 +690,11 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
       available("ui") ||
       n.sample ||
       !n.url ||
-      !window.confirm(
+      !await askConfirm(
         tr("仅访问本机入口，发现页面、资源和可验证控件。此时不点击控件。") +
           "\n" +
           n.url,
+        tr("访问入口"),
       )
     )
       return;
@@ -722,7 +731,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
     const wire = wireSource;
     if (wire && wire !== id) {
       const dest = graph.find((n) => n.id === id)!;
-      if (dest.kind==="assertion" && !dest.after.includes(wire) &&
+      if ((dest.kind==="assertion"||dest.kind==="metric") && !dest.after.includes(wire) &&
           (dest.after.length || nodes.find(n=>n.id===wire)?.kind!=="ui")) {
         link("");
         say(tr("请连接一个 UI 巡检输出"));
@@ -787,7 +796,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
     const end = nodes.find((n) => n.kind === "report")!;
     const n = step(k, 0);
     if(k==="performance"&&host.measure)n.quick={...initialLoad};
-    if(nodes.length===1 && end && k!=="assertion"&&!point&&!inputId){
+    if(nodes.length===1 && end && k!=="assertion"&&k!=="metric"&&!point&&!inputId){
       noteUsed(k);edit(arrange([n,{...end,after:[n.id]}]));select(n.id);notify({panel:"node"});return;
     }
     const y = Math.max(
@@ -824,14 +833,14 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
       nodes.some((node) => node.id === source && node.kind !== "report")
     )
       n.after = [source];
-    if (k === "assertion" && source && nodes.find(a=>a.id===source)?.kind!=="ui") {
+    if ((k === "assertion"||k==="metric") && source && nodes.find(a=>a.id===source)?.kind!=="ui") {
       link("");
       say(tr("请连接一个 UI 巡检输出"));
       return;
     }
     noteUsed(k);
-    if (k === "assertion" && !source && active?.kind==="ui") n.after=[active.id];
-    if (k==="assertion" && !point && nodes.length===2 && n.after.length===1 && end.after.includes(n.after[0])) {
+    if ((k === "assertion"||k==="metric") && !source && active?.kind==="ui") n.after=[active.id];
+    if ((k==="assertion"||k==="metric") && !point && nodes.length===2 && n.after.length===1 && end.after.includes(n.after[0])) {
       edit(arrange([nodes.find(a=>a.id===n.after[0])!,n,{...end,after:[n.id]}]));
       select(n.id);
       return;
@@ -900,6 +909,34 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
     if (mode === "graph") notify({panel:"ai"});
     else requestAnimationFrame(() => editor.current?.querySelector(".wf-ai")?.scrollIntoView({block:"nearest"}));
   }, [planning?.request,visible]);
+  const registry=useExtensions();
+  const applied=useRef<unknown>(null);
+  useEffect(()=>{
+    const choice=registry.pending;
+    if(!visible||!choice||applied.current===choice)return;
+    applied.current=choice;registry.consume();
+    try{
+      if(working||activeJob||review||inspecting||scanRef.current||mode==="ui")
+        throw Error(tr("请先结束当前操作，返回测试方式后再起草。"));
+      if(!registry.choices.some(c=>c.recipe.id===choice.recipe.id&&c.bundle.sha256===choice.bundle.sha256))
+        throw Error(tr("原模板未启用，保留已编译步骤"));
+      if(!host.measure&&choice.recipe.steps.some(s=>s.op==="get"))
+        throw Error(tr("本机快速测量需使用桌面端"));
+      const all=compile(choice,initialLoad);
+      const additions=all.slice(0,-1);
+      const drafts=choice.recipe.steps.flatMap((p,i)=>p.input?
+        [{...newInput(p.input,additions[i]),targets:[additions[i].id]}]:[]);
+      if(mode==="graph"){
+        if(nodes.length+additions.length>24)throw Error(tr("节点数不能超过 24"));
+        if(loose.length+drafts.length>16)throw Error(tr("请先绑定或删除已有输入草稿"));
+        const next=nodes.map(n=>n.kind!=="report"?n:{...n,after:[...n.after,additions[additions.length-1].id]});
+        edit(arrange([...next,...additions]),true,[...loose,...drafts]);
+      }else{
+        open(arrange(all),recipeTitle(choice));stageLoose(drafts);
+      }
+      select(additions[0].id);focusLoose(drafts[0]?.id||"");notify({panel:"node"});
+    }catch(e){say((e as Error).message)}
+  },[visible,registry.pending]);
   function suggestProject(){
     if(!project)return;
     const meta=project.checks?.inventory;
@@ -927,7 +964,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
         !Array.isArray(r.steps) ||
         !r.steps.length ||
         r.steps.length > 8 ||
-        r.steps.some((k: Kind) => !kinds.includes(k) || k === "report" || k==="assertion") ||
+        r.steps.some((k: Kind) => !kinds.includes(k) || k === "report" || k==="assertion" || k==="metric") ||
         !Array.isArray(r.gaps)
       )
         throw Error("Invalid draft");
@@ -949,10 +986,10 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
       busy(false);
     }
   }
-  function save() {
+  async function save() {
     if(ownership.error){workflowSettings();say(ownership.error);return}
     if(loose.some(d=>d.targets?.length)){focusLoose(loose.find(d=>d.targets?.length)!.id);notify({panel:"node"});say(tr("连线已保留，请补全并应用输入"));return}
-    if(loose.length&&!window.confirm(tr("未连接的输入仅保留在草稿中，继续保存已连接的计划？")))return;
+    if(loose.length&&!await askConfirm(tr("未连接的输入仅保留在草稿中，继续保存已连接的计划？"), tr("保存新版本")))return;
     try {
       storeVersion();
       say(tr("版本已保存到本机"));
@@ -985,7 +1022,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
     if(pendingMigration(scope,n.kind))return issue("MIGRATION",available(n.kind),"等待迁移","查看迁移");
     if(n.kind==="report"&&!n.after.length)
       return issue("NO_OUTPUT",tr("请将所有测试节点连接到汇总报告"),"缺少输入","查看连接");
-    if(n.kind==="assertion" && (n.after.length!==1||!nodes.some(a=>a.id===n.after[0] && a.kind==="ui")))
+    if((n.kind==="assertion"||n.kind==="metric") && (n.after.length!==1||!nodes.some(a=>a.id===n.after[0] && a.kind==="ui")))
       return issue("NO_UI_SOURCE",tr("请连接一个 UI 巡检输出"),"缺少输入","查看连接");
     if(n.quick){
       const gap=host.measure?quickGap(n):tr("本机快速测量需使用桌面端");
@@ -1057,7 +1094,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
     let plan: Step[] = [];
     try {
       plan = executionPlan(nodes, target);
-      if (plan.some(n => n.sample) && plan.filter(n=>n.kind!=="assertion").length !== 2)
+      if (plan.some(n => n.sample) && plan.filter(n=>n.kind!=="assertion"&&n.kind!=="metric").length !== 2)
         invalid(tr("样例只能单独运行"));
     } catch (e) {
       invalid(tr(e instanceof Error ? e.message : String(e)));
@@ -1221,7 +1258,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
       };
       for (const n of sorted) {
         if (!authorized()) break;
-        if (n.kind!=="assertion" && n.after.some((id) => record.items[id]?.state !== "done")) {
+        if (n.kind!=="assertion" && n.kind!=="metric" && n.after.some((id) => record.items[id]?.state !== "done")) {
           put(n.id, {
             state: n.kind === "report" ? "review" : "skipped",
             note: tr("上游未完成或需复核"),
@@ -1232,7 +1269,9 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
         let result: Proof;
         try {
           if (pendingMigration(scope, n.kind)) throw Error(tr("旧版已停用此节点，请先确认迁移"));
-          if (n.kind==="assertion") {
+          if(n.kind==="metric"){
+            result=extractMetric(record.items[n.after[0]],n.metric!);
+          }else if (n.kind==="assertion") {
             result = assessUI(record.items[n.after[0]],n.minimum??0);
             if(result.detail) result.detail = result.detail.replace("findings",tr("发现问题"))
               .replace("verified",tr("已验证控件")).replace("gaps",tr("采集缺口"));
@@ -1359,6 +1398,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
     return settings(n);
   };
   const settings = (n: Step) =>
+    n.kind==="metric"?"ui.v1 → "+n.metric+" · metric.v1":
     n.quick ? quickSummary(n) :
     n.kind==="assertion" ? tr("问题数为零，至少验证交互次数")+" ≥ "+(n.minimum??0)
     : n.kind === "ui"
@@ -1460,6 +1500,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
       {draft && (
         <div className="wf-box">
           <p>{draft.reason}</p>
+          <Recommendations steps={draft.steps} properties={draft.nodes} quick={!!host.measure}/>
           {!!draft.questions?.length && (
             <section>
               <strong>{tr("补充需求后重新规划")}</strong>
@@ -1543,8 +1584,8 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
           <button
             className={button}
             onClick={() => {
-              if(mode==="graph" && nodes.some(n=>n.kind==="assertion")){
-                say(tr("当前工作流含验收断言，请另建草案，避免覆盖验收条件。"));
+              if(mode==="graph" && nodes.some(n=>n.kind==="assertion"||n.kind==="metric")){
+                say(tr("当前工作流含证据节点，请另建草案，避免覆盖验收条件。"));
                 return;
               }
               const next = chain(draft.steps, mode === "graph" ? nodes : []);
@@ -1877,6 +1918,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
           {mode === "start" ? (
             <>
               {ai}
+              <ExtensionMenu/>
               {!guided && <><div className="wf-bar">
                 <h2>{tr("从模板开始")}</h2>
                 <button className={button} onClick={()=>open(chain([]))}>＋ {tr("空白工作流")}</button>
@@ -1890,7 +1932,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
               </div>
               <div className="wf-grid">
                 {kinds
-                  .filter((k) => k !== "report" && k!=="assertion")
+                  .filter((k) => k !== "report" && k!=="assertion" && k!=="metric")
                   .map((k) => {
                     const Icon = icons[k];
                     return (
@@ -2126,8 +2168,8 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
                         {pendingMigration(scope,active.kind) ? (
                           <section role="alert">
                             <p>{tr("旧版已停用此节点，请先确认迁移")}</p>
-                            <button className={button} onClick={()=>{
-                              if(!window.confirm(title(active.kind)+" · "+tr("清除此设备上该类型的旧停用标记？所有相关计划仍需单独确认执行。"))) return;
+                            <button className={button} onClick={async ()=>{
+                              if(!await askConfirm(title(active.kind)+" · "+tr("清除此设备上该类型的旧停用标记？所有相关计划仍需单独确认执行。"), tr("确认迁移"))) return;
                               try {
                                 clearLegacyStop(scope,active.kind);
                                 refreshMigration(v=>v+1); inspect(false); setConfirm(false);
@@ -2260,6 +2302,13 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
                             )}
                           </>
                         )}
+                        {active.origin&&<small className="ext-ref">{tr("来源模板")} · {active.origin.split("#")[0]}</small>}
+                        {active.kind==="metric"&&<label>{tr("提取巡检指标")}
+                          <select value={active.metric} onChange={e=>change(active.id,{metric:e.target.value as Metric})}>
+                            {metrics.map(m=><option key={m} value={m}>{m}</option>)}
+                          </select>
+                          <small>{tr("从本轮 UI 证据提取一个数值，不作判定")}</small>
+                        </label>}
                         {active.kind==="assertion" && <>
                           {active.inputs?.some(r=>r.kind==="criterion")?
                             <button type="button" className={button} onClick={()=>requestInput({id:active.id,kind:"criterion"})}>{tr("编辑验收依据")}</button>:

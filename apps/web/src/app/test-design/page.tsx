@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@testos/ui/decision";
 import {LinkRecord,useProjects} from "@testos/features/project-space";
 import { Assets } from "@testos/features/catalog";
 import { translate as tr, useLocale } from "@/lib/i18n";
@@ -275,8 +276,8 @@ export default function TestDesignPage() {
               <summary>{tr("关联历史资产")} · {legacy.length}</summary>
               {legacy.map(r=><div key={r.id} className="px-row">
                 <span>{r.content.title} · v{r.version}</span>
-                <button className="button button-secondary" onClick={()=>{
-                  if(window.confirm(tr("关联项目")+" · "+project.current?.name+" / "+r.content.title+"?"))project.bind(tab,r.id,project.id)
+                <button className="button button-secondary" onClick={async ()=>{
+                  if(await askConfirm(tr("关联项目")+" · "+project.current?.name+" / "+r.content.title+"?", tr("确认关联")))project.bind(tab,r.id,project.id)
                 }}>{tr("关联项目")}</button>
               </div>)}
             </details>}

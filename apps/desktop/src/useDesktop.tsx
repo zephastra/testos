@@ -98,6 +98,7 @@ export function useDesktop() {
     execution: 11,
     issues: 12,
     integrations: 13,
+    extensions: 14,
     ai: 2,
     regressions: 1,
     evidence: 5,

@@ -2,6 +2,7 @@ import {
   capabilities,
   readStore,
   parseSteps,
+  extractMetric,
   type Version,
   type Proof,
   type Step,
@@ -129,6 +130,16 @@ function checkRecord(r: RecordLog | Saved, store: string) {
         !["running","done","blocked","review","skipped"].includes(item.state) ||
         [item.note,item.id,item.detail,item.hash].some(value=>value != null && typeof value !== "string"))
       throw Error("Invalid step");
+    if (item.measurement !== undefined) {
+      const n=r.plan?.find(v=>v.id===node);
+      if (n?.kind!=="metric" || !n.metric || n.after.length!==1 ||
+          r.labels[n.after[0]]!=="ui" || item.state!=="done" || item.verdict || item.business)
+        throw Error("Invalid observation source");
+      const expected=extractMetric(r.items[n.after[0]],n.metric);
+      if (!expected.measurement || JSON.stringify(item.measurement)!==JSON.stringify(expected.measurement)
+          || item.hash!==expected.hash || item.id!==expected.id)
+        throw Error("Invalid observation");
+    }
     const output = item.output;
     if (output != null && (output.type !== "ui.v1" || !Array.isArray(output.images) ||
         output.images.some(image=>typeof image?.key !== "string" || typeof image.sha256 !== "string")))
@@ -395,4 +406,38 @@ export function compareRuns(left:Trace,right:Trace){
  const a=left.run,b=right.run;
  return !!(a&&b&&sameTask(left,right)&&!a.debug&&!b.debug&&a.summary&&a.summary===b.summary&&
  a.suiteId===b.suiteId&&left.goal===right.goal&&JSON.stringify(a.owner?.targets)===JSON.stringify(b.owner?.targets));
+}
+
+// History is read from the original scoped index, never from a second ledger.
+export function extensionUsage(rows:Trace[],project:string) {
+  const grouped=new Map<string,{origin:string;items:Trace[]}>();
+  if(!project)return [];
+  for(const row of rows){
+    if(row.project!==project||!row.run?.plan||row.run.debug)continue;
+    for(const origin of new Set(row.run.plan.map(n=>n.origin))){
+      if(!origin)continue;
+      const groupId=JSON.stringify([row.scope,row.task,origin]);
+      const group=grouped.get(groupId)??{origin,items:[] as Trace[]};
+      group.items.push(row);grouped.set(groupId,group);
+    }
+  }
+  return [...grouped].map(([id,{origin,items}])=>{
+    items.sort((a,b)=>b.time.localeCompare(a.time));
+    const recent=items[0];
+    const comparable=items.slice(1).find(other=>compareRuns(other,recent));
+    const blocked=items.filter(r=>r.run!.plan!.some(n=>n.origin===origin &&
+      r.run!.items[n.id] && failed(r.run!.items[n.id])));
+    const deltas:string[]=[];
+    if(comparable){
+      for(const [i,n] of recent.run!.plan!.entries()){
+        if(n.origin!==origin||n.kind!=="metric")continue;
+        const a=comparable.run!.plan?.[i];
+        if(a?.origin!==origin||a.metric!==n.metric)continue;
+        const left=comparable.run!.items[a.id]?.measurement;
+        const right=recent.run!.items[n.id]?.measurement;
+        if(left&&right&&left.field===right.field)deltas.push(left.field+" "+left.value+" → "+right.value);
+      }
+    }
+    return {id,origin,recent,comparable,blocked,deltas,count:items.length};
+  });
 }

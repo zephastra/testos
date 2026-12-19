@@ -1,6 +1,7 @@
 import { ProjectProvider, ProjectSurface } from "@testos/features/project-space";
 import { WindowControls } from "./WindowControls";
 import { Shell } from "@testos/features/layout";
+import { ExtensionCenter } from "@testos/features/extensions";
 import { AgentCenter } from "@testos/features/centers";
 import {readProject} from "./workflow-project";
 import { NewTest } from "@testos/features/new-test";
@@ -143,7 +144,7 @@ function App() {
           className={
             tab === 4 && !busy && ui.result
               ? "desktop-workspace"
-              : [1, 2, 5, 6, 7, 10, 11, 12, 13].includes(tab)
+              : [1, 2, 5, 6, 7, 10, 11, 12, 13, 14].includes(tab)
                 ? "desktop-page"
                 : tab === 0
                   ? "desktop-home"
@@ -205,6 +206,8 @@ function App() {
                   return {state:r.gate==="PASS"?"done":"review",business:r.gate==="PASS"||r.gate==="BLOCK"?r.gate:undefined,note:r.gate,id:r.path||r.report,hash:r.plan,detail:JSON.stringify(r.counts)};
                 }
               }:undefined} />
+          ) : tab === 14 ? (
+            <ExtensionCenter />
           ) : tab === 13 ? (
             <AgentCenter key={root||"local"} project={root} open={()=>void ui.run("pick")} team={()=>team("/integrations")} port={req=>call("agent_link",{...req,root})}/>
           ) : tab === 6 ? (

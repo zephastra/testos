@@ -1,6 +1,8 @@
 "use client";
+import {ExtensionMenu,useExtensions,recipeTitle,routeOf} from "./extensions";
 import {
   useState,
+  useEffect,
   useRef,
   useLayoutEffect,
   type ReactNode,
@@ -158,6 +160,7 @@ export function WorkflowCanvas({
   insert,
   error,
 }: Props) {
+  const extensions=useExtensions();
   const surface = useRef<HTMLDivElement>(null);
   const [side, setSide] = useState(360),
     [visible, toggle] = useState(true);
@@ -197,7 +200,7 @@ export function WorkflowCanvas({
   function edge(pin:Pin,draft=false){
     const {source,target,kind}=pin;
     const id=source+":"+target+":"+(kind||"step");
-    const evidence=!kind&&nodes.find(n=>n.id===target)?.kind==="assertion";
+    const evidence=!kind&&nodes.some(n=>n.id===target&&(n.kind==="assertion"||n.kind==="metric"));
     edges.push({id,source,target,sourceHandle:"out",targetHandle:kind||"in",data:{pin},
       selected:id===selectedEdge,zIndex:id===selectedEdge?1200:0,interactionWidth:22,reconnectable:"target",
       className:evidence?"evidence-edge":kind?"input-edge":"order-edge",
@@ -267,7 +270,7 @@ export function WorkflowCanvas({
     if(!node)return false;
     if(source)return source.ref.kind===c.targetHandle&&accepts(node,source.ref.kind)&&
       !edges.some(e=>e.target===node.id&&e.targetHandle===c.targetHandle);
-    return c.targetHandle==="in"&&(node.kind!=="assertion"||nodes.some(n=>n.id===c.source&&n.kind==="ui"));
+    return c.targetHandle==="in"&&((node.kind!=="assertion"&&node.kind!=="metric")||nodes.some(n=>n.id===c.source&&n.kind==="ui"));
   }
   function editSource(id:string){
     const c=cards.find(s=>s.ref.id===id);
@@ -300,12 +303,12 @@ export function WorkflowCanvas({
     data:{kind:n.kind,group:catalog[n.kind].group,state:result?.verdict??result?.state??(issue||need?"missing":"configured"),
       ports:inputs.join(),active:!sourceId&&active?.id===n.id,focus:open,content:<>
       {face(icon(n.kind),label,String(i+1).padStart(2,"0"),summary,catalog[n.kind].driver,result?status(result):need?tr("待配置"):nodeStatus(n),open,[nodeHint(n),summary,issue].filter(Boolean).join("\n"))}
-      {pin("target",99,n.kind==="assertion"?"UI · ui.v1":tr("上游依赖"),"in",undefined,n.after.length>0,"input "+(i+1))}
+      {pin("target",99,(n.kind==="assertion"||n.kind==="metric")?"UI · ui.v1":tr("上游依赖"),"in",undefined,n.after.length>0,"input "+(i+1))}
       {inputs.map((k,j)=>{
         const ref=cards.find(c=>c.uses.includes(n)&&c.ref.kind===k);
         return pin("target",119+j*20,tr(inputLabels[k]),k,k,!!ref,undefined,()=>{if(ref)editSource(ref.ref.id);else{focus(n.id);openInput(n.id,k)}})
       })}
-      {n.kind!=="report"&&pin("source",99,n.kind==="ui"?"UI · ui.v1":tr("执行顺序"),"out",undefined,false,"output "+(i+1))}
+      {n.kind!=="report"&&pin("source",99,n.kind==="ui"?"UI · ui.v1":n.kind==="metric"?"metric.v1":tr("执行顺序"),"out",undefined,false,"output "+(i+1))}
       </>}}
   });
   for(const c of cards){
@@ -347,12 +350,13 @@ export function WorkflowCanvas({
     }
   }
   const options = (Object.keys(catalog) as Kind[]).filter(
-    (k) => (!pending||accepts({kind:k,quick:k==="performance"&&measure?{}:undefined} as Step,pending.ref.kind))&&(!wire||(!catalog[k].protected&&(k!=="assertion"||nodes.some(n=>n.id===wire&&n.kind==="ui"))))&&
+    (k) => (!pending||accepts({kind:k,quick:k==="performance"&&measure?{}:undefined} as Step,pending.ref.kind))&&(!wire||(!catalog[k].protected&&((k!=="assertion"&&k!=="metric")||nodes.some(n=>n.id===wire&&n.kind==="ui"))))&&
       [tr(catalog[k].title), catalog[k].driver, k, tr(catalog[k].detail),tr(nodeGroups[catalog[k].group])]
         .join(" ")
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
   );
+  useEffect(()=>{if(extensions.pending)show("")},[extensions.pending]);
   function pick(k: Kind) {
     if (catalog[k].protected) {
       const report = nodes.find(n=>n.kind===k);
@@ -632,7 +636,8 @@ export function WorkflowCanvas({
                     </button>)}
                   </section>
                 })}
-                {!options.length && !matchingInputs.length && <p>{tr("未找到匹配节点")}</p>}
+                {!wire&&!pending&&<ExtensionMenu compact filter={query}/>}
+                {!options.length && !matchingInputs.length && (wire||pending||!extensions.choices.some(c=>(recipeTitle(c)+" "+c.bundle.manifest.name+" "+routeOf(c.recipe)).toLowerCase().includes(query.trim().toLowerCase()))) && <p>{tr("未找到匹配节点")}</p>}
                 <small>
                   {nodes.length} / 24 · {tr("新节点自动连接汇总报告")}
                 </small>

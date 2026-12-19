@@ -77,8 +77,8 @@ def test_traceability_console_roundtrip():
                 await page.get_by_role("button", name="保存场景", exact=True).click()
                 row = page.get_by_role("row").filter(has_text=scenario_id)
                 await row.wait_for()
-                page.on("dialog", lambda dialog: dialog.accept())
                 await row.get_by_role("button", name="运行测试").click()
+                await page.locator(".os-decision[open] .decision-accept").click()
                 await page.wait_for_url("**/runs/*")
                 run_url = page.url
                 await page.get_by_text("COMPLETED", exact=True).wait_for(timeout=60000)

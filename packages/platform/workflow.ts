@@ -1,4 +1,5 @@
 import {validateInputs,type InputRef} from "./inputs";
+import {metrics, type Metric} from "./extension-sdk";
 import type { TourPort } from "./ui-tour";
 export const nodeGroups = {
   execution: "测试执行",
@@ -39,6 +40,12 @@ export const capabilities = {
     detail: "团队空间 · 重放已批准的业务场景",
     output: "运行编号与判定",
   },
+  metric: {
+    group: "output", protected: false,
+    title: "提取巡检指标", driver: "TestOS · metric.v1",
+    detail: "从本轮 UI 证据提取一个数值，不作判定",
+    output: "数值、来源与证据指纹",
+  },
   assertion: {
     group: "assertion", protected: false,
     title: "UI 验收断言",
@@ -57,6 +64,8 @@ export const capabilities = {
 } as const;
 export type Kind = keyof typeof capabilities;
 export type Step = {
+  metric?:Metric;
+  origin?:string;
   quick?:{users:number;seconds:number;p95:number;errors:number;contains:string};
   inputs?: InputRef[];
   id: string;
@@ -94,6 +103,7 @@ export type Proof = {
   observedAt?: string;
   business?: "PASS"|"BLOCK";
   output?: UiEvidence;
+  measurement?: {type:"metric.v1";field:Metric;value:number;source:string;sha256:string};
   verdict?: "PASS" | "FAIL" | "INCONCLUSIVE";
   state: "running" | "done" | "blocked" | "review" | "skipped";
   note: string;
@@ -170,6 +180,7 @@ export function step(kind: Kind, i: number): Step {
   return {
     id: crypto.randomUUID(),
     kind,
+    ...(kind==="metric"?{metric:"verified" as const}:{}),
     x: 30 + i * 246,
     y: 80,
     after: [],
@@ -246,6 +257,14 @@ export function parseSteps(input: unknown): Step[] {
     )
       throw Error("Invalid local resource path");
     const extra: Partial<Step> = {};
+    if (n.origin!==undefined){
+      if(typeof n.origin!=="string"||!/^(?:testos|local)\.[a-z][a-z0-9-]{1,31}@\d{1,5}\.\d{1,5}\.\d{1,5}\/[a-z][a-z0-9-]{0,29}#[a-f0-9]{64}$/.test(n.origin))throw Error("Invalid origin");
+      extra.origin=n.origin;
+    }
+    if(kind==="metric"){
+      if(!metrics.includes(n.metric)||url||ref||sample||dark||mobile||resources||n.inputs?.length)throw Error("Invalid metric");
+      extra.metric=n.metric;
+    } else if(n.metric!==undefined) throw Error("Unexpected metric");
     if (n.quick!==undefined) {
       const q=n.quick;
       if(kind!=="performance"||ref||!q||typeof q.contains!=="string"||q.contains.length>60||
@@ -322,6 +341,9 @@ export function order(input: Step[]): Step[] {
 // Never promote a partial rerun to a complete workflow. Re-execute its prerequisites.
 export function executionPlan(input: Step[], target?: string): Step[] {
   const all = order(input).map(({alias: _alias, ...step}) => step);
+  for(const n of all)if(n.kind==="metric" &&
+    (n.after.length!==1 || !all.some(a=>a.id===n.after[0]&&a.kind==="ui")))
+    throw Error("请连接一个 UI 巡检输出");
   if (!target) return all;
   const required = new Set([target]);
   if (!all.some(n => n.id === target && n.kind !== "report"))
@@ -359,6 +381,20 @@ export async function fingerprint(data: unknown) {
   return Array.from(new Uint8Array(bytes), (n) =>
     n.toString(16).padStart(2, "0"),
   ).join("");
+}
+
+// Numeric observations have no business verdict. Only the original proof can supply them.
+export function extractMetric(source:Proof|undefined,field:Metric):Proof {
+  const v=source?.output;
+  const unknown:Proof={state:"review",note:"INCONCLUSIVE"};
+  if(!source?.id || source.state!=="done" || !source.hash || !/^[a-f0-9]{64}$/.test(source.hash) ||
+    v?.type!=="ui.v1" || v.sample!==false || !metrics.includes(field) ||
+    !metrics.every(k=>Number.isSafeInteger(v[k])&&v[k]>=0) || v.registered<1 ||
+    v.loaded!==v.registered || v.gaps || !Array.isArray(v.images) || v.images.length!==v.registered ||
+    v.images.some(i=>!i?.key || !/^[a-f0-9]{64}$/.test(i.sha256)) ||
+    new Set(v.images.map(i=>i.key)).size!==v.registered) return unknown;
+  return {state:"done",note:field+" · "+v[field],id:source.id,hash:source.hash,
+    measurement:{type:"metric.v1",field,value:v[field],source:source.id,sha256:source.hash}};
 }
 
 export function assessUI(source: Proof | undefined, minimum: number): Proof {

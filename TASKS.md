@@ -6,6 +6,13 @@
 
 ## W4 专业测试
 
+- [ ] W4.UI · dev/next 集成检查、主流程体验走查、独立公开项目验证、缺陷修复与同条件复测。区分真实样本、植入对照和未测行为。
+
+- [x] W4.EXT [官方签名扩展目录上线](docs/implementation-status.md#w4-market) · 真实 Windows 客户端验证两版安装、执行、回退和卸载后证据保留。本机 Web 连接线上目录并模拟断网。未升级生产工作区。
+
+- [x] W4.EXT [本地声明式扩展与双端验证](docs/implementation-status.md#w4-ext) · 按 [ADR 0041](docs/adr/0041-local-extensions.md) 完成 SDK、巡检证据端口、模板、安装管理、项目历史与助手推荐。仅限内置操作组合，未开放第三方代码与公共分发。独立试用仍待验。
+- [x] W4.EXT [统一系统工具导航](docs/implementation-status.md#w4-ext) · 扩展中心和驱动中心均为独立页面，保留单包详情抽屉及画布内模板选择。完成双端本机回归。
+
 - [x] W4.1 [多步业务采样（本地验证）](docs/implementation-status.md#w41)。对照足量请求、流程样本不足、参与虚拟用户不足和业务失败。核验缺证不放行。
 - [x] W4.2 [本地多轮对比验证](docs/implementation-status.md#w42)。固定负载、验收门槛、数据策略和版本，重复运行并区分可比、不可比和未测项。
 - [ ] W4.3 **延后，等待 ERP 环境负责人确认**。授权环境多会话验收。确认账号隔离、业务操作、并发上限、阈值和恢复方式，保留复跑、清理和对比证据。缺少授权时不开展 ERP 测试。
@@ -21,6 +28,8 @@
 - [x] W4.UI.10 [限定范围本地验证](docs/implementation-status.md#w4uitour) · 跨浏览器和移动视口验收。
 
 ### W4.UI 本轮产品验收（2026-12-16）
+
+- [x] [统一操作弹窗和报告边界](docs/implementation-status.md#w4-themed-decisions)。覆盖项目重命名、取消与归档、报告追溯布局和两端共享样式，保留系统文件选择与打印。
 
 - [x] [修复 PR #4 的严格类型检查](docs/implementation-status.md#w4-type-checks)。2026-12-19 本机 207 个源文件通过，远端验收以对应提交的 GitHub Actions 结果为准。
 

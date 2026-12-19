@@ -21,6 +21,13 @@ function scan(dir) {
     const src = fs.readFileSync(file, "utf8");
     const ast = ts.createSourceFile(file, src, ts.ScriptTarget.Latest, true);
     function visit(node) {
+      if (
+        ts.isCallExpression(node) &&
+        /^(?:(?:window|globalThis)\.)?(?:alert|prompt|confirm)$/.test(node.expression.getText(ast))
+      ) {
+        const line = ast.getLineAndCharacterOfPosition(node.getStart(ast)).line + 1;
+        throw new Error(`${file}:${line} Use @testos/ui/decision for themed dialogs`);
+      }
       if (ts.isJsxElement(node)) {
         const key = node.getText(ast).replace(/\s+/g, " ");
         if (key.length >= 120) trees.set(key, file);
@@ -57,6 +64,8 @@ const usesDrawer = center.statements.some(s => ts.isImportDeclaration(s) &&
   s.moduleSpecifier.text === "./driver-dialog") && /<DriverDialog\s/.test(center.text);
 const web = scan("apps/web/src"),
   desktop = scan("apps/desktop/src");
+scan("packages/features");
+scan("packages/ui");
 const surface = fs.readFileSync("packages/features/project-space.tsx","utf8");
 const workbench = fs.readFileSync("packages/features/workbench.tsx","utf8");
 for (const app of [web, desktop]) {
@@ -79,7 +88,7 @@ console.log("Identical JSX blocks >=120 characters", duplicates.length);
 for (const key of duplicates)
   console.log(web.trees.get(key), desktop.trees.get(key), key.slice(0, 80));
 const expected =
-  "Shell Launcher Home IntentComposer AppTile FirstTask HomeItem Resources Tasks Workbench Checks Diagnosis RunReport Dossier Evidence Projects Assets ProjectSurface Portfolio DriverCenter DriverDialog ModelConsole".split(
+  "Shell Launcher Home IntentComposer AppTile FirstTask HomeItem Resources Tasks Workbench Checks Diagnosis RunReport Dossier Evidence Projects Assets ProjectSurface Portfolio DriverCenter ExtensionCenter DriverDialog ModelConsole".split(
     " ",
   );
 for (const name of expected)
