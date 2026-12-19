@@ -1,5 +1,7 @@
 # TestOS
 
+[Vision](VISION.md) · [Roadmap](ROADMAP.md) · [Implementation status](docs/implementation-status.md) (Chinese)
+
 **English** · [简体中文](README.zh-CN.md) · [Website](https://testos.zephastra.com/)
 
 [![CI](https://github.com/zephastra/testos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zephastra/testos/actions/workflows/ci.yml) · [MIT](LICENSE) · [GitHub Issues](https://github.com/zephastra/testos/issues)
@@ -29,6 +31,14 @@ A clean clone reports `CLEAN` because there are no working-tree changes. Try `uv
 
 [Local CLI and exit codes](docs/local-checks.md) · [Set up the workspace](docs/local-runtime.md) · [Deployment configuration](deploy/compose.production.yaml)
 
+## Try the workflow editor
+
+Open **New test → Custom workflow** in the Web workspace or Windows app. In the UI inspection node, choose the offline example to see how a failure is recorded. For a site running on your own computer, enter its loopback URL, discover pages and controls, and select the interactions you authorize. Web inspections need a paired local runner.
+
+Add a **UI assertion** to require zero findings and a minimum number of verified interactions. Preview the scope before starting. The result applies only to that check. Missing pages or screenshots lead to `INCONCLUSIVE`. Debugging a node also reruns its prerequisites.
+
+Use **Agent** to draft a plan locally or request model planning. Check the text and provider before approving a model call. Review the proposed steps separately before running them. The [workflow guide](docs/workflow-experience.md) and [evidence contract](docs/adr/0026-ui-assertion.md) describe the limits of this preview.
+
 ## Choose a workflow
 
 | Goal | How TestOS helps |
@@ -47,7 +57,7 @@ A local syntax check cannot establish business correctness. The PR gate requires
 
 - [Project structure](docs/testos-repository-structure.md) and [system design](docs/testos-system-design.md)
 - [Change impact](docs/change-impact.md), [requirements](docs/test-traceability.md) and [regression / MCP setup](docs/regressions-and-integrations.md)
-- [Product roadmap](docs/agent-native-testing.md) and [driver model](docs/test-drivers.md)
+- [Product roadmap](ROADMAP.md) and [driver model](docs/test-drivers.md)
 
 Most detailed guides are in Chinese. To contribute, include the rule you expected, a minimal reproduction and a test that fails before the fix. Remove private data from evidence before sharing.
 

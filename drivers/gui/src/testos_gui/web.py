@@ -64,6 +64,19 @@ class WebPlaywrightDriver:
         page = self._page(session_id)
         return {"url": page.url, "title": await page.title()}
 
+    async def inspect_local_page(self, url: str, *, sample: bool = False) -> dict[str, Any]:
+        """Use a separate context, never attach observers to a replay session."""
+        from .inspection import SAMPLE, local_origin, observe
+
+        local_origin(url)
+        if sample and url != SAMPLE:
+            raise ValueError("Invalid sample address")
+        session = await self.start_session({"headless": True, "acceptDownloads": False})
+        try:
+            return await observe(self._page(session), url, sample=sample)
+        finally:
+            await self.stop_session(session)
+
     async def capture_preview(self, session_id: str, path: Path) -> None:
         content = await self._page(session_id).screenshot(type="png", full_page=False, timeout=2000)
         temporary = path.with_suffix(".tmp")

@@ -1,5 +1,7 @@
 # TestOS
 
+[产品总纲](VISION.md) · [开发总路线图](ROADMAP.md) · [实现状态](docs/implementation-status.md)
+
 [English](README.md) · **简体中文** · [项目网站](https://testos.zephastra.com/)
 
 [![CI](https://github.com/zephastra/testos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zephastra/testos/actions/workflows/ci.yml) · [MIT](LICENSE) · [GitHub Issues](https://github.com/zephastra/testos/issues)
@@ -11,6 +13,10 @@
 ## 88 次请求全成功，你敢发布吗？
 
 [本地参考 ERP](examples/erp/README.md) 的异步改版在退款后仍处理库存消息，导致库存少了 9 件、销售账多了 891 元。TestOS 按订单号核对浏览器操作、消息、缓存和数据库流水。修复对照版账实一致，单轮 P95 仍需复核。官网回放本机记录，无需连接线上业务系统。
+
+[尝试 Windows 离线模型工作台和合成对照实验](docs/local-pilot.md)
+
+[导入普通项目、检查现有测试线索和复测可信的 Python 示例](docs/project-review.md)
 
 ## 快速开始
 
@@ -29,6 +35,14 @@ uv run testos start
 
 [本地命令与退出码](docs/local-checks.md) · [运行完整工作台](docs/local-runtime.md) · [开发、认证与部署](docs/operations.zh-CN.md)
 
+## 体验工作流
+
+打开 Web 工作空间或 Windows 客户端，进入 **新建测试 → 自定义工作流**。在 UI 自动巡检节点勾选「离线故障样例」，即可查看失败证据。测试本机网站时，填写本机回环地址，点击「发现页面与控件」，只勾选获授权的页面和交互。Web 端需配对本机执行器。
+
+点击 **添加验收断言**，设置问题数为零和最低交互验证次数。预览执行范围，确认后运行。缺少页面或截图时显示 `INCONCLUSIVE`。调试单个节点会重新执行它的上游步骤，结果只适用于本次检查范围。
+
+顶栏 **Agent** 支持本机起草和 AI 规划。确认模型和发送内容后才会发起模型请求，采用草案和运行测试还需单独确认。能力边界见[工作流说明](docs/workflow-experience.md)和[证据契约](docs/adr/0026-ui-assertion.md)。
+
 ## 选择使用方式
 
 | 你想做什么 | 从哪里开始 |
@@ -41,7 +55,7 @@ uv run testos start
 
 ## 当前边界
 
-语法通过不能证明业务正确。变更门禁需要可信部署证明才能放行。执行项目测试会使用本地权限，请先审核项目并使用隔离环境。使用 `uv run testos agent-trial ../order-trial --agent codex` 体验 [Codex 和 WorkBuddy Code 项目级自动检查](docs/agent-quickstart.md)，请先审核项目配置。GitHub 自动写回检查、浏览器扩展仍在规划中。详见[未来测试方案](docs/agent-native-testing.md)。
+语法通过不能证明业务正确。变更门禁需要可信部署证明才能放行。执行项目测试会使用本地权限，请先审核项目并使用隔离环境。使用 `uv run testos agent-trial ../order-trial --agent codex` 体验 [Codex 和 WorkBuddy Code 项目级自动检查](docs/agent-quickstart.md)，请先审核项目配置。GitHub 自动写回检查、浏览器扩展仍在规划中。详见[开发路线图](ROADMAP.md)。
 
 ## 参与开发
 

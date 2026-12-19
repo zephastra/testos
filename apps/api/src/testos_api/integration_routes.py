@@ -12,7 +12,14 @@ from testos_storage.regressions import (
 )
 
 from .dependencies import get_access_context
-from .regression_routes import _load_regression, execute_regression, regression, regression_result
+from .regression_routes import (
+    SeriesInput,
+    _load_regression,
+    execute_regression,
+    performance_comparison,
+    regression,
+    regression_result,
+)
 from .routes import _authorize, _scenario_audit
 
 router = APIRouter()
@@ -114,3 +121,8 @@ def machine_execute(
 @router.get("/integrations/v1/regressions/{identifier}/runs/{run_id}/result")
 def machine_result(identifier: str, run_id: str, credentials: Machine) -> dict[str, Any]:
     return regression_result(identifier, run_id, scope(credentials, identifier))
+
+
+@router.post("/integrations/v1/regressions/{identifier}/performance-comparison")
+def machine_series(identifier: str, payload: SeriesInput, credentials: Machine) -> dict[str, Any]:
+    return performance_comparison(identifier, payload, scope(credentials, identifier))

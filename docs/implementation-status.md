@@ -1,0 +1,711 @@
+# TestOS 实现状态
+
+<a id="w4-project-review"></a>
+
+## 2026-12-19 · W4.UI 产品走查与公开项目复测
+
+- [对照记录和复测方法](project-review-20261219.md) · [客户端集成 CI](https://github.com/zephastra/testos/actions/runs/50473247332) · [修复 CI](https://github.com/zephastra/testos/actions/runs/50476173492)。Windows 便携构建 `work/TestOS-Local-1797675604478763600`。本轮限 dev/next，未更新线上应用。
+- 桌面区分候选文件、纳入回放的文件与未匹配入口，显示 Jest / Vitest 线索。仅将直接引用 node:test 的候选文件纳入本地 Node 回放。运行时核对结构化事件和计数，空文件、跳过、TODO、取消及不完整证据不能通过。pytest 预期异常未抛出时，稳定复现的断言失败可阻断。修改执行器后须重新审查计划，保留原记录。
+- 13 组桌面走查通过，含驱动环境补齐后重跑。修复后双端构建及界面检查通过，39 项定向测试和单独补跑的 2 项 Windows 包测试通过。Vuex、toolz、FastAPI、Django 使用本机隔离样本，保留测试未覆盖的空输入变更、未操作的 UI 控件和 HTTP 判据限制。没有独立试用者、正式盲测、客户环境或新模型验收。
+
+<a id="w4-market"></a>
+
+## 2026-12-19 · W4.EXT 官方签名扩展目录
+
+- [线上目录](https://testos.zephastra.com/registry/) · [发布手册](../registry/README.md) · [ADR 0042](adr/0042-signed-registry.md)。目录从 #1 切至 #2，现有 5 个包、15 个模板，保留 6 份版本文件。仅部署独立静态目录。生产 Web 工作区和 API 保留原版本，客户端改动在本机。未开放第三方代码、自动安装或账号市场。
+- Windows 实机以隔离配置运行 `work/TestOS-Local-1797671716119863000/TestOS.exe`。分两次使用 `apps/desktop/check_market.py`，第一次从 #1 安装 Browser Toolkit 1.0.0，执行窄屏适配检查，本机样例采集 loaded=2 并核对来源和摘要。第二次在同一配置刷新 #2，升级到 1.1.0、确认新增模板、切回 1.0.0 再卸载，核对历史运行编号仍一致。见 `work/market-native-{1,2}.log`、`work/market-update.png`。仅证明模板运行及采集，不代表用户业务通过。线上已为 #2，重演两阶段需隔离发布环境。
+- 本机 Web 构建和 `TESTOS_LIVE_REGISTRY=1` 的 `apps/desktop/check_web_models.py` 接入线上目录，模拟断网后从缓存安装并生成工作流。其余团队数据使用隔离适配器。桌面扩展回归通过。见 `work/market-web-build.log`、`work/market-web-live.log`、`work/market-regress-final.log`。首次 Web 配对检查等待超时，未改断言重跑通过，保留 `work/market-web.log` 和 `work/market-web2.log`。实机首次查找调试端口时漏查 WebView 子目录，已修正验证脚本。独立用户、外部业务与 ERP 未测。
+- [GitHub Actions](https://github.com/zephastra/testos/actions/runs/50472290696) 在 dev/next 验证并打包，发布脚本核对本机构建、CI 和线上 HTTPS 共 8 个文件，见 `work/market-ci.log`。首次读取 GitHub 输出受 Windows 默认编码影响，显式使用 UTF-8 后在默认环境复跑成功。仅签名目录、签名校验 SDK 和发布工具提交到该分支，未合并 main。
+
+<a id="w4-ext"></a>
+
+## 2026-12-19 · W4.EXT 本地声明式扩展
+
+- 12 月 19 日界面修订 · [设计规范](ui-design.md#本地扩展)。系统侧栏、应用搜索进入独立的扩展中心，Web 地址为 `/extensions`，两端共用 `ExtensionCenter` 和驱动中心列表样式。点单包才打开右侧详情。编辑工作流时用节点库的「浏览扩展模板」可在原画布快速选包。
+- Windows 新便携包 `work/TestOS-Local-1797667946060712600`。桌面类型检查、Web 构建、共享组件检查、扩展契约检查和 `check_web_models.py`（含配对、页面刷新）通过。桌面检查使用 `check_ui.py` 的 extensions、assistant、drivers、canvas、layout、默认组和 `check_native.py`。深浅主题下检查 390、820、1366 px 的列表与抽屉，验证收起模板选择器后节点、连线和网址保留。截图见 `work/extensions-{dark,light,web}.png`、`work/extensions-drawer-{dark,light}.png`。
+- 首次构建发现无选中包时的类型错误，修复后双端重建。早期回归未等待画布连线渲染、切换页面后仍假定原项目面板打开、助手遮挡项目按钮，按实际交互修正后通过。桌面完整回归首次等待完整报告超时，未改报告代码和超时，单独重跑通过，原因未确定。保留本机首轮 `work/extpage-*.log`、复查 `work/extpage2-web.log`、`work/extpage3-{extensions,assistant}.log` 与 `work/extpage4-default.log`。未发布或开展独立试用。
+
+- [使用与开发手册](extensions.md) · [ADR 0041](adr/0041-local-extensions.md)。Web 和桌面共用扩展中心。SDK v1 提供 JSON 校验、打包、核验与 Python 清单构建，内置 5 个包、14 个模板。安装、更新、回退、停用和卸载只改变当前范围的模板入口。已生成的工作流保留内置步骤和来源快照，项目资产可回看历史，助手可推荐模板，不能代为批准或执行。
+- 仅实现同轮 `ui.v1` 巡检证据到 `metric.v1` 数值的只读提取。缺证、样例和未完成结果不能放行，数值不产生业务通过结论。HTTP Toolkit 仅支持桌面本机 k6 GET。未开放任意脚本、通用数据总线、嵌套执行或公共市场。
+- Windows 隔离便携包 `work/TestOS-Local-1797648870581635600`，本机日志 `work/ext7-*.log`。22 组桌面检查通过，含 `check_ui.py <便携包目录> --extensions-only` 深浅主题、错误包、离线升级与回退、执行前拦截、真实浏览器访问本机样例、卸载后从资产重开原记录。另有 Web 构建与 `apps/desktop/check_web_models.py` 配对、权限及布局检查通过。截图见 `work/extensions-dark.png`、`work/extensions-light.png` 和 `work/extensions-web.png`。
+- 30 项 SDK、驱动注册和工作流相关单测通过。手册中的共享界面、扩展、输入与项目索引检查通过。Python 和 JSON 两个示例均经 CLI 打包和复核，见 `work/extension-demo-31f71d06/`。保留首轮画布选择器冲突、菜单预期过期、弹窗 Esc 影响底层助手的失败日志 `work/ext-canvas.log`、`work/ext3-web.log`、`work/ext5-assistant.log`，修复后对应组均通过。
+- 助手验证使用受控模型响应。未调用外部模型、ERP 或线上服务，未做跨设备独立试用。本项仅完成本地范围，仍在 Phase 4。用户恢复试用安排后按原 W4.UI 标准继续。
+
+<a id="w4-themed-decisions"></a>
+
+## 2026-12-19 · W4.UI 操作弹窗与报告对齐
+
+- Web 和桌面共用 [应用内弹窗](../packages/ui/decision.tsx)，替换 22 处确认与 4 处输入。保留执行、分享和迁移确认，配对码遮挡显示。共享检查拦截客户端和共享界面中的直接原生弹窗调用。统一导入性能对比的文件按钮及部分表单控件样式，系统文件选择器与打印保持不变。
+- Windows 本地使用隔离样例运行 `apps/desktop/check_ui.py <便携包目录> --projects-only` 与 `--portfolio-only`。前者检查取消、焦点恢复、空值限制、提交与归档，后者在 930、1366、1920 px 的深浅主题下检查页头、报告与追溯卡片左右边界，容差小于 1 CSS px。截图见本机 `work/project-rename-{light,dark}.png`、`work/project-archive.png`、`work/report-aligned-{light,dark}.png`。
+- 本机 `work/decision43-release-*.log` 记录 11 组桌面回归（含原生窗口、驱动、证据、打印布局和 40 项布局检查）。首次双端检查等待历史失败证据超时，保留 `work/decision43-web.log`。独立重跑和 Web 重建后检查均通过，见 `work/decision43b-web.log` 与 `work/decision43-final-web.log`。未使用真实团队账号运行完整控制台集成，不替代独立用户验收。
+
+<a id="w4-type-checks"></a>
+
+## 2026-12-19 · W4.UI 严格类型检查回归
+
+- [PR #4 的原始失败](https://github.com/zephastra/testos/actions/runs/50409715047/job/155532777370) 在 9 个文件中发现 47 项 mypy 错误，pytest 未启动。Windows Python 3.12.11 本机含 Playwright 类型信息，另检出 3 项。保留现有严格检查和 CI 范围。
+- 补齐扫描进度回调、API 清单、静态提示、性能检查和桌面测试类型，检测不可见节点、隔离同名测试处理器。无扫描标识时仍可检查工程，状态文件不是对象时按无进度处理。
+- 本机 `uv run --no-sync ruff check .` 和 `uv run --no-sync mypy packages apps drivers testing` 通过，覆盖 207 个源文件。首轮 `uv run --no-sync pytest` 407 通过、44 依赖环境的用例跳过。新增缺失标识及异常状态回归后单独复测 workflow_ux、api_inventory 两组共 5 项通过。便携版 ports、projects、ux、typed、assistant、native 六组通过。记录在 `work/ci42-*.log`，远端结果以 [PR #4 检查](https://github.com/zephastra/testos/pull/4/checks) 为准。未在生产环境执行。
+
+<a id="w4-work-surfaces"></a>
+
+## 2026-12-19 · W4.UI 工作区与测试资产
+
+Windows 本机 · Tauri / Edge · 隔离样本 · [界面规范](ui-design.md) · [决策与回退](adr/0040-work-surfaces.md)
+
+- 六个模块共用宽屏布局、文字层级和状态反馈。桌面主窗口启动即使用一体式顶栏，支持深浅色和跟随系统。资产页支持多组展开、折叠、搜索、调整分栏、版本预览、输入引用和项目笔记预览。
+- 初次资产交互回归发现选中后详情消失，见 `work/ui40c-portfolio.log`。改用独立详情挂载点后重跑通过。中等宽度时调整浮层阈值，避免遮挡列表。修正 CSS 兼容性警告后 Web 重建通过。
+- 执行 `scripts/package-desk.py`、`apps/desktop/check_ui.py <包目录> --portfolio-only`、`--layout-only`、`apps/desktop/check_native.py <包目录>`。桌面六页在 930/960/1366/1920 双主题验证单标题、无重复页签及横向溢出，另有 40 项布局检查。五项目夹具验证折叠、重进、键盘和鼠标调整、引用到任务及报告、笔记预览。桌面共跑 24 组界面脚本和 1 组原生冒烟，收尾包复跑 portfolio、native、layout、projects、model、默认入口六组。
+- Web 执行 `npm run build` 与 `apps/desktop/check_web_models.py`，夹具 API 双端对照，六页 768/960/1366/1920 双主题、旧版读取证据、资产详情打开与 Esc 关闭通过。共享 UI 检查、项目索引、工作流输入、桌面 TypeScript 和相关 Ruff 检查通过。
+- 本地证据为 `work/ui40-final-*.log`、`work/ui40-last-*.log`、`work/ui40-snapshots.png`、`work/ui40-versions.png`。便携包 `work/TestOS-Local-1797634766047888100/TestOS.exe` 的 SHA-256 为 `5508C2A4696EB172226E8A971F51014475FDCE0C67CD36AD9C6F07D6C6852439`。
+- 试用后移除主窗口系统标题栏及其切换命令。实包冒烟检查启动及主题变更后始终无系统装饰，隔离界面预置旧 system 偏好并验证仅剩三个窗口按钮。复测日志见 `work/frame41-*.log`，新版 `work/TestOS-Local-1797635829688512500/TestOS.exe` 的 SHA-256 为 `AC72CF90B97516F3DEAA08DFA9E30CED05F730425C8BDE4DD41986344E61F086`。
+- 浏览器模拟验证窗口按钮和拖动事件，实包冒烟验证主题、边框与本机回环团队窗口。Windows 多屏缩放、系统贴靠、真实鼠标拖拽未人工验证。未访问生产环境或调用真实模型。后续恢复跨设备验证，待独立试用者和干净 Windows 设备到位后继续 W4.UI 验收。
+
+<a id="w4-input-review"></a>
+
+## 2026-12-19 · W4.UI 主流程、归属、节点和导入
+
+按 [ADR 0039](adr/0039-input-review.md) 完成四项本机开发与隔离验证。Windows、Edge、dev/next 基于 78479b3 的工作区。便携目录 `work/TestOS-Local-1797612188867556500`，需保留同目录依赖。TestOS.exe 与 release 的 SHA256 均为 `854F7835F733BC00DA69761C80B29F8A6B5ED2F27B81490CFC126C9238A0AA18`。
+
+- 先用前一便携包核对 model、ownership、projects、migration、portfolio（`work/audit39-*.log`）。走查范围、发现及复核条件见 ADR 表格。本轮补上跨空间追溯与比较约束、外部记录多项目歧义处理、逐输入预检和直达编辑。需求与数据的使用范围在预览与报告中可查。
+- 本地导入 TXT、MD、DOCX 公开简述候选，支持 CSV、TSV、扁平 JSON 及单表 XLSX 选列、选行及预览。仅对已有两类执行输入做映射。手动确认前不会把候选句变成验收结论。样本修改后需重新采用。表格错误、重复行、公式、越界和不合法路径均有负例。并未实现任意表格驱动任意代码或通用语义理解。
+- 双端构建、桌面 tsc、`apps/desktop/check_web_models.py`、`node scripts/check-shared-ui.cjs`、`node apps/desktop/check_project_index.cjs`、`node apps/desktop/check_workflow_inputs.cjs`、两个 Python 验证脚本的 Ruff 通过。Web 使用模拟团队接口和本机配对，双端走查输入输出页、候选选择、TSV 预览、深浅色和窄屏布局。见 `work/in39-final-web*.log`、`work/import39-preview.png`。
+- 桌面侧 25 组隔离检查，首轮 24 组通过。model 组第二次运行等待 5 秒超时，原日志 `work/in39-final-model.log`。原检查单独重跑通过（`work/in39-repeat-model.log`）。改为最多等待 30 秒且逐个核对两次运行的所有节点有结束记录后通过（`work/in39-terminal-model.log`）。超时原因未确证。其余组保留 `work/in39-final-*.log`。开发中遇到的缺失导入和折叠标题定位冲突已修正，初轮记录在 `work/in39web-web-build.log` 和 `work/in39-evidence.log`。
+- 复核方式为 `apps/desktop/check_ui.py <便携目录> --<组名>-only`。组名 `ownership、model、background、resources、migration、ports、review、projects、evidence、layout、ux、planning、portfolio、intent、assistant、mixed、site、canvas、typed、no-suite、import、drivers、inspection`。default 不加参数。native 单独用 `apps/desktop/check_native.py <便携目录>`。详细 UI 交互通过 Edge 加隔离桥接跑，原生检查覆盖 Tauri 启动和团队窗口。import 组默认使用内嵌最小文档，另加 `--office-fixture` 可读取本机 `work/in39-fixture/` 下 python-docx、openpyxl、XlsxWriter 生成的 rule.docx、openpyxl.xlsx、xlsxwriter.xlsx。两种字符串存储均成功映射且复现 100 的边界反例，见 `work/in39-office.log`。
+- 未调用真实模型、外部 Agent、ERP 或用户业务工程。跨设备恢复、干净 Windows 和独立用户试用仍待验。当前仍为 W4.UI。
+
+<a id="w4-product-model"></a>
+
+## 2026-12-18 · W4.UI 项目与任务归属，本机隔离回归
+
+采用 [ADR 0038](adr/0038-product-model.md)。Windows、Edge、dev/next 基于 78479b3 的工作区。便携目录 `work/TestOS-Local-1797608603776733100`，保留同目录依赖。TestOS.exe 与 release 的 SHA256 均为 `0BDF359010720575257E3960AB7D19F83305F08E304E70B90E25B60B8362C23D`。
+
+- 共享画布在本机会话中保存草稿、名称和项目选择。草稿不带授权。优先使用任务归属和当前项目，再核对活动项目的目标。首次保存或确认执行时，桌面按可编辑的建议创建项目或关联已有项目。Web 选择可用团队项目，只有一个时显示该项目。空白名称用时间，已知类型用测试名称，自动命名同名时追加序号。多目标登记沿用项目管理页，同一版代码任务仍绑定单个工程。
+- 六页只按真实项目分组。未归属旧记录可在「全部项目 → 项目 → 关联历史记录」核对，独立报告保留单独入口。原始失败、版本和证据保持原样。项目关联沿用本机索引，不跨设备同步。后台提交保存工作流版本和按项目区分的任务凭证，执行结果仍来自原后台服务。独立工具和 CLI 原报告仍可读取，不自动生成工作流。
+- `apps/desktop/check_ui.py <便携目录> --model-only` 验证新建草稿不建项目、刷新恢复、首次执行创建项目、同一任务两次运行及第二个任务、六页无虚拟分组。`--ownership-only` 验证同名项目共享目标须显式选择、第二目标唯一命中和名称去重。`--migration-only` 对比关联前后的原始运行记录并复测旧版停用标记及损坏邻居。其余组见 `work/pm-final-*.log`。桌面侧共 22 组通过，详细交互用 Edge 和隔离桥接，原生检查单独启动 Tauri。布局 40 项。
+- 双端构建、`apps/desktop/check_web_models.py`、`node scripts/check-shared-ui.cjs`、`node apps/desktop/check_project_index.cjs`、`node apps/desktop/check_workflow_inputs.cjs` 和两个 Python 检查脚本的 Ruff 校验通过。Web 使用模拟团队接口与本地临时配对。深浅色画布截图见 `work/studio-graph-*.png`。初轮暴露资产入口缺失、后台凭证恢复失败、历史关联断言混入独立记录、已选项目下访问全局工具失败。保留 `work/model38*.log`，修正入口与范围后复测，最终 Web 结果见 `work/pm-final-web.log`。
+- 未对用户项目运行测试，未连接真实模型、ERP 或外部 Agent。独立试用、跨设备恢复、干净 Windows 和真实服务验证仍待进行。批次、嵌套工作流、跨项目资产共享仅作为扩展约束。阶段未变。
+
+<a id="w4-react-flow"></a>
+
+## 2026-12-18 · W4.UI React Flow 共享画布，本机隔离回归
+
+Windows、Edge，dev/next 基于 78479b3 的工作区。[ADR 0037](adr/0037-react-flow.md)。便携目录 `work/TestOS-Local-1797603140338546700`，保留同目录依赖。TestOS.exe SHA256 为 `5EA26C0F51B097930071DFD45B4694C19BAD266E7E19A52B5BC400DAE05F1E26`。
+
+- Web 和桌面共享 React Flow 画布。输入和执行节点在同一节点库添加。可先连空输入，再填写并应用。错误类型拒接，已连但未完成时拦截预检。支持选线删除、右键断开、改接、撤销和重做，最后一条输入线断开后保留节点和内容。未关联项目显示为临时测试。目录选择和项目扫描仍依赖桌面能力。
+- 双端构建、`node scripts/check-shared-ui.cjs`、`node apps/desktop/check_project_index.cjs`、`node apps/desktop/check_workflow_inputs.cjs`、`apps/desktop/check_web_models.py` 通过。Web 首轮类型检查及后续旧分组断言失败，修正后复测通过，见 `work/rf6-web.log`。桌面早期回归暴露端口命中、选区遮挡和打开日志后画布高度问题，修复后重跑。保留 `work/rf*.log`。
+- `work/rf-final-*.log` 共 18 组通过。复现关键交互用 `.venv/Scripts/python.exe apps/desktop/check_ui.py work/TestOS-Local-1797603140338546700 --ports-only`。其余为 canvas、typed、review、projects、evidence、layout（40 项）、ux、planning、migration、no-suite、portfolio、intent、assistant、mixed、site、默认组和 `check_native.py`。详细交互用 Edge 与桌面桥接测试环境，原生检查另启动 Tauri 窗口。浅色与深色截图见 `work/rf-port.png` 和 `work/typed-inputs.png`。
+- 连线不扩大样本适用范围。仍限兼容的 Python 单参数函数、1–12 行唯一整数 input 和布尔 expected。未执行用户工程。真实模型、ERP、独立用户、干净设备以及真实外部 Agent 会话均未在本轮验证，保持待验。
+
+<a id="w4-typed"></a>
+
+## 2026-12-18 · W4.UI 输入节点与无测试文件项目，本机隔离验证
+
+Windows、Edge，dev/next 基于 78479b3 的工作区。见 [ADR 0036](adr/0036-typed-inputs.md)。便携目录 `work/TestOS-Local-1797595549276761500`，需保留同目录依赖。TestOS.exe 与 release 的 SHA256 均为 `E5866B18C0ABFE7610A54DB36E4DBAF3C0EFE2D0544E590AB03BE868851E7532`。
+
+- 共享画布提供工程项目、测试需求、测试数据、测试目标、页面数据集、验收依据。输入虚线与执行依赖分开。可选输入不阻止只读分析，绑定边界样本时须核对独立需求、函数和预期。一个文档使用一个本机项目和代码检查方法。项目选择与源码分析依赖桌面端。标签最多 8 个，分离草稿、撤销和结果。只读分析按目录互斥，其他工作流仍按作用域互斥。未验证跨窗口并行、并行预算与中断恢复。
+- 桌面端「新建测试 → 空白工作流 → 节点库 → 工程项目 → 选择项目并审查 → 生成源码分析工作流 → 预览并执行」。授权目录仅用便携包扫描器只读复核，41 文件，40 Python，未截断，跳过 0，发现 FastAPI 路由声明 19、HTTP 文件 1、可识别测试文件 0。未运行该项目，未向接口发送请求。静态声明不保证完整或可访问，CHECKED 只说明完成检查。
+- `apps/desktop/check_ui.py <便携目录> --typed-only` 使用临时 FastAPI 样例，覆盖项目摘要模拟规划、生成分析计划、端口拖动、撤销重做、独立标签、CSV 反例和 JSON 改动后重新核对。样本仅支持 1 至 12 行不重复整数 input 与布尔 expected，适用于兼容的 Python 单参数边界检查。输入 100 期望 false、实际 true，保留 BLOCK。首次测试样本顶层抛异常触发静态提示，得到 INCONCLUSIVE，改用不可导入的依赖验证只读行为，未放宽判定。
+- 本地记录 `work/nodes-py.log`（27 通过）、`work/v36-*.log`、`work/v36final-typed.log`、`work/typed-inputs.png`（深色）与 `work/typed-discovery.png`（浅色）。双端构建、共享界面与输入契约检查通过。Web 配对首轮等待报告超时（`work/nodes-web.log`），新临时会话与最终构建复测通过（`work/nodes-second-web.log`、`work/typed-web.log`）。模拟模型只验证请求和草案，未做真实模型、客户环境、第二设备及独立用户验收。
+
+<a id="w4-editor"></a>
+
+## 2026-12-18 · W4.UI 工作流编辑器试用修复，本机隔离验证
+
+Windows、Edge、dev/next 基于 78479b3 的工作区。见 [ADR 0035](adr/0035-workflow-editor.md)。便携目录 `work/TestOS-Local-1797587525121514000`，保留同目录文件。TestOS.exe 与 release 的 SHA256 均为 `7AB1C03018B337AB2D4E77453A93414543BFB5A77461C9D5ED7CDFF90DBB3A7B`。未推送或部署。
+
+- 项目扫描可查看阶段、数量与耗时，取消后不采纳迟到结果。避免每个函数重复解析模块，静态提示按内容缓存。使用便携包 bridge.py 对 1500 个临时 Python 文件调用 inspect，另一进程通过 scan_status 取消，收到 files / 175、Scan cancelled 并确认状态已清理。取消依赖检查点，未测真实大仓耗时。纯源码样例识别了可变默认参数。语法检查不能证明业务通过。
+- 从空白画布先添加需求、保留草稿、恢复后绑定代码节点。修正首次添加时测试排到报告之后的问题。自动名称和手动改名均有断言。会话草稿按独立文档区分，尚无多标签并发。见 `work/ux-input.png`、`work/ux-source.png`。
+- 性能节点支持本机快速测量或已有团队场景。k6 v2.4.0 通过 K6_BIN 指定，临时回环 /orders 返回 ready，1 VU、5 秒、单次提交，核对 PASS。早期预览和运行重建计划时创建时间不同导致指纹变化，已排除动态创建时间，保留参数及二进制漂移拒绝用例。见 `work/ux-quick.png`。纯文字提问免重复弹窗，含页面摘要或历史仍预览，验证使用隔离模型。
+- Web 构建与 check_web_models.py 通过，见 `work/ux-web-build.log`、`work/ux-web.log`。桌面构建、TypeScript、共享 UI、输入、项目索引和指定范围 Ruff 通过。[Python 回归](../tests/unit/test_workflow_ux.py)连同项目审查、强度、中心和引导测试共 26 项通过，见 `work/ux-py.log`。桌面 16 组通过，含原生双窗口冒烟及 40 项布局检查。见 `work/ux-final-*.log`。同步 Python 导入顺序后再次运行 check_ui.py 的 --ux-only 通过，见 `work/ux-synced-ux.log`。
+- 未调用真实模型、客户 ERP 或真实外部 Agent。未进行独立用户试用和跨设备恢复验证，继续按 W4.UI 原条件等待第二设备和试用者。
+
+<a id="w4-standard-report"></a>
+
+## 2026-12-18 · W4.UI 版本化工作流输入与固定报告，限定本机验证
+
+Windows、Edge、隔离用户数据，dev/next 基于 78479b3 的工作区。见 [ADR 0034](adr/0034-workflow-inputs-reports.md)。便携目录 `work/TestOS-Local-1797555079388600100`，保留同目录的运行时。TestOS.exe 与 release 产物 SHA256 均为 `9E60F549BD5B1FDF8F5F3824BC453A5BE06B769CD2F09863B65B150C7A03EA02`。本次未推送或部署。
+
+- [输入节点](../packages/features/input-panel.tsx)支持需求编号和简述、本机 HTTP 目标、最多 7 条同源附加页面、已有 UI 交互断言。可提取、引用、更新、解除和版本化保存。更换目标后清除相关范围并重新确认。带输入的计划限前台。隔离站点实际验证 1 个控件，至少 1 个通过，至少 2 个失败，目标不可达时无法判定。原始截图仍可回看和临时对照。见 `work/w4-inputs.png`、`work/w4-standard-evidence.log`。
+- [固定报告](../packages/features/dossier.tsx)用于项目工作流和双端运行页。八章顺序固定，可筛选状态、定位失败项和原始记录。证据面板支持调整宽度、全屏、缩放和临时画面对照。初次检查发现报告宽度塌缩、助手遮挡和空指标对象导致缺图时展示空白。修复后增加布局和缺图断言。两端检查 960、1366、1920 宽度的报告，1100 宽度拖动助手，核对浅色和深色样式。见 `work/center-report.png`、`work/checks-web-light.png`、`work/report-web-dark.png`。
+- 双端 npm run build、node scripts/check-shared-ui.cjs、node apps/desktop/check_project_index.cjs、node apps/desktop/check_workflow_inputs.cjs。用 TESTOS_RUN_GUI_INTEGRATION=1 运行 apps/desktop/check_web_models.py，含模拟团队 API、真实回环配对与旧前端回读，见 `work/w4-dossier-web.log`。前一版前端、K6_BIN 和 PLAYWRIGHT_BROWSERS_PATH 沿用下节设置。
+- 运行 scripts/package-desk.py 后，将便携目录作为参数传给 apps/desktop/check_native.py 和 apps/desktop/check_ui.py。后者默认组及 --{evidence,portfolio,projects,review,canvas,migration,layout,mixed,site}-only 各自执行，含 40 项布局检查。见 `work/w4-standard-*.log`。默认组首次创建打印页误用 Playwright 单页上下文而失败，原记录为 `work/w4-standard-default.log`。改用独立页面后默认组通过，见 `work/w4-print-default.log`。本机样例 HTML 验证八章、失败用例名和无脚本，再由无头 Edge 生成 A4 PDF，见 `work/w4-standard-sample.html` 和 `work/w4-standard-sample.pdf`。没有操作系统打印弹窗验收。
+- 未验证真实模型、客户 ERP、真实团队服务或独立用户环境。未增加任意文件导入、凭据传递、跨设备共享输入和后台绑定。下一项仍为 W4.UI 跨设备恢复与独立试用，待具备另一设备和独立试用者再记录结果。
+
+<a id="w4-journey"></a>
+
+## 2026-12-18 · W4.UI 多入口项目绑定与新旧前端往返，限定本机验证
+
+基于 dev/next 的 78479b3 工作区，Windows、Edge、临时用户数据。便携目录为 `work/TestOS-Local-1797550166343249500`，其中 TestOS.exe 的 SHA256 与本机 release 产物一致，为 `33CC7B92FCD84F1C71CA2AA7FC75209E811B3E8697D5D6586464396015E69B9F`。请保留同目录的运行时。未推送或部署。
+
+- [项目与版本](../packages/features/new-test.tsx)按标识关联，全部项目下的已保存版本标明项目名与短编号。回到原项目时核对工程目录，重新审查前不以当前扫描结果替换旧计划。桌面样例在改名、同名切换、刷新、归档和恢复后，从我的工作流预览、从测试任务重新批准并实跑。核对用例摘要、项目与目标、任务、版本、套件标识一致，运行标识不同，原失败记录未变。从问题中心载入原计划，模拟套件变化，预检阻止派发并可定位重新审查。截图为 `work/w4-reopen-version.png` 与 `work/w4-version-mismatch.png`。
+- [项目索引](../packages/platform/projects.ts)隔离损坏条目，保留可读失败，不从损坏的图重放。不完整节点和无定论结果不能计为通过。原存储未迁移。驱动中心分引擎读取清单，测试延迟 Node.js 清单时仍可做浏览器自检。初次混合回归等待自检超时，单独复跑通过，见 `work/w4-audit-mixed.log` 与 `work/w4-retry-mixed.log`。项目版本不可见的初次失败见 `work/w4-targeted-projects.log`。
+- [旧前端回读](../apps/desktop/check_previous.py)使用提交 55b3260 的桌面与 Web 前端。在隔离目录用相应版本的 apps/desktop 前端文件、apps/web、packages/{features,platform,i18n,ui} 和本机依赖构建桌面 dist 与 Web .next。将 TESTOS_PREVIOUS_UI 设为该目录 `work/w4-ui-baseline-55b3260` 的绝对路径，再运行下方 projects 和 Web 检查。Edge 同源切到旧版打开失败和已存工作流，逐项比较 proofs、flows、项目索引原文，切回新版后仍可回看失败，未重复派发。桌面使用本地工程与便携桥接，Web 使用模拟团队 API 与本机回环配对。没有降级安装真实旧 EXE 或线上服务。
+- 双端生产构建、桌面类型检查、`node scripts/check-shared-ui.cjs`、`node apps/desktop/check_project_index.cjs` 和三个 Python 界面检查脚本的 Ruff 通过。以仓库 .venv 的 Python 执行 `apps/desktop/check_web_models.py`，开启 TESTOS_RUN_GUI_INTEGRATION=1，PLAYWRIGHT_BROWSERS_PATH 指向 work/browsers。六个页面各覆盖深浅两种主题，Web 宽度 768、960、1366、1920，桌面 930、960、1366、1920，共 96 个布局组合，检查单标题和横向溢出，非逐像素验收。另有桌面 40 项布局检查。Web 记录见 `work/w4-release-web.log`。
+- 设置 K6_BIN 指向 work/tools/k6/k6-v2.4.0-windows-amd64/k6.exe、K6_NO_USAGE_REPORT=true。执行 `apps/desktop/check_ui.py <便携目录>` 默认组与 `--名称-only` 分组（projects、portfolio、migration、no-suite、layout、intent、review、planning、canvas、assistant、site、evidence、mixed、resources、drivers、background、inspection），另执行 `apps/desktop/check_native.py <便携目录>`。候选包 1797549566918175500 共 19 组通过，见 `work/w4-final-*.log`。调整导入按钮和版本行后，最终包复跑 projects（加强复跑身份断言）、native、migration、portfolio、layout、canvas 六组通过，见 `work/w4-release-*.log`。界面回归使用桌面 dist 和便携桥接，native 单独检查实际 EXE 启动与本机团队窗口。
+- 同轮早期包的 TESTOS_FLOW_PACKAGE 指向 work/TestOS-Local-1797548972603519300。pytest 范围为 tests/unit 下 test_{engine_packages,flow_worker,native_project,performance_series,project_center,project_index,project_review,regression_comparison,suite_resources,workflow_checks,workflow_sampling}.py 和 drivers/gui/tests 下 test_{ui_client,ui_tour,ui_inspect,guided}.py。130 项通过，有依赖告警，见 `work/w4-validation-pytest.log`。
+- NOT_RUN 包括真实团队跨设备与已部署旧客户端回退、独立用户试用、客户 ERP、真实模型和 WorkBuddy。本轮限定为本机回归。待环境负责人提供可回退的隔离团队环境及两版客户端，由独立试用者按 [ADR 0028](adr/0028-workflow-product.md) 复核原报告、项目归属和派发次数。W4.UI 仍开放。
+
+<a id="project-pages"></a>
+
+## 2026-12-18 · W4.UI 项目范围下的六个共享页面，限定本机验证
+
+按 [0033](adr/0033-project-pages.md) 更新 [项目上下文](../packages/features/project-space.tsx)、[共享视图](../packages/features/portfolio.tsx)、[界面样式](../packages/ui/portfolio.css)和[索引](../packages/platform/projects.ts)。顶栏切范围，侧栏选功能，移除重复页签和第二套运行列表。已选项目首页保留需求输入。项目卡片和列表、任务拓扑和版本操作、执行监视与日志、资产目录、问题优先级与证据抽屉、报告步骤分布与对比各有独立布局。原始运行详情和独立巡检归档仍可访问。桌面使用工程目录和本机证据，Web 使用团队资源和本机配对。界面状态只描述观测范围。
+
+- 环境为 Windows、Edge、本机便携包 work/TestOS-Local-1797533820714141200。启动 TestOS.exe，SHA256 为 A237E6A766DB985B3584C5E6284D2C7862D35ADB9BE2B9401B7AE900B90C01C3。截图索引位于 work/centers-1797533820714141200.html，共 23 张，依赖同目录 PNG。界面样例不用于客户结果。
+- 桌面 tsc、两个客户端生产构建、node scripts/check-shared-ui.cjs 和 node apps/desktop/check_project_index.cjs 通过。apps/desktop/check_web_models.py 使用模拟团队接口，核验两个客户端共享样式、六页 Web 浅色 960 和深色 1366、临时归属与项目切换、问题与报告、授权后的元数据分享。check_native.py 仅验证原生启动与本机回环团队窗口。
+- 使用 .venv/Scripts/python.exe apps/desktop/check_ui.py work/TestOS-Local-1797533820714141200 执行默认流程并逐个追加 --名称-only 运行 portfolio、projects、assistant、intent、layout、review、planning、canvas、migration、mixed、evidence、resources、site、no-suite、drivers。K6_BIN 指向 work/tools/k6/k6-v2.4.0-windows-amd64/k6.exe，K6_NO_USAGE_REPORT=true。默认流程与上述 15 组回归全部通过。Edge 加载同版桌面 dist，使用便携包桥接与临时用户目录。portfolio 覆盖 5 个合成项目、40 次运行、深浅主题、960 / 1366、单一标题、分组记忆、状态待核实、项目隔离、英文报告标题与打印媒体样式。projects 与 evidence 实跑样例，验证固定套件、证据定位、去重、同名项目、原始截图可解码。59 项相关 pytest 通过，范围同下方项目归属验证，有依赖弃用告警。
+- 发现并修复任务表头挤压、返回入口重复、失联详情状态矛盾和停止后未派发步骤无法恢复。旧导航自动化改为先进入相关抽屉，保留首次使用、原报告与计划编号、旧证据读取验证。
+- NOT_RUN 包括真实团队服务器、跨设备和旧客户端回退、客户 ERP、真实模型与 WorkBuddy、实际系统 PDF 输出和独立用户试用。保留 W4.UI 验收条件，本轮不发布。
+
+<a id="project-context"></a>
+
+## 2026-12-18 · W4.UI 项目归属与运行追溯，本地验证
+
+按 [0032](adr/0032-project-context.md) 实现[项目索引](../packages/platform/projects.ts)、[共享页面](../packages/features/project-space.tsx)、[工作流接入](../packages/features/new-test.tsx)、[团队摘要接口](../apps/api/src/testos_api/admin.py)和[租户存储](../packages/storage/src/testos_storage/project_index.py)。项目选择器位于顶栏。创建项目后登记对象，从对象旁新建测试，保存版本并确认执行。在问题中心查看原始记录，从报告载入复测。临时测试可在全部项目下的项目目录展开未归档，按任务手动归属。团队摘要需确认后单独分享。
+
+- Windows、Edge、work/TestOS-Local-1797527718323923200。两端生产构建、桌面 tsc、node scripts/check-shared-ui.cjs、apps/desktop/check_web_models.py 通过。双端既有深浅主题抽查，项目专页深色 960 / 1366 和模拟 Web 视图，截图 work/portfolio-960.png、work/portfolio-1366.png、work/portfolio-trace.png、work/portfolio-web.png。Web 使用模拟接口实测临时任务归档、概览、问题跳转、分享字段限制。
+- check_native.py 验证原生包启动与本机回环团队窗口。check_ui.py 在 Edge 加载同次构建界面、使用包内桥接和临时用户目录。逐项以 --名称-only 运行 assistant、projects、intent、layout、review、planning、canvas、migration、mixed、evidence、resources、site、no-suite、drivers。驱动用 K6_BIN 指向 work/tools/k6/k6-v2.4.0-windows-amd64/k6.exe，关闭使用统计。项目测试用内置样例实跑固定套件，执行中切到全部项目，再返回检查原归属、BLOCK、载入复测不自动执行、同名、改名、重载、归档与恢复。ERP 仅为隔离样例名称。
+- node apps/desktop/check_project_index.cjs 核验复测、缺证、复核后复发、作用域与摘要。pytest 执行 tests/unit 下 test_project_index、test_workflow_checks、test_workspace_assistant、test_project_center、test_project_review、test_regression_comparison 及 packages/contracts/tests/test_identity.py、packages/policy/tests/test_authorization.py，共 59 项通过。含 FastAPI 真实路由加模拟身份与审计接收器、SQLite 租户隔离与 0010 升降级。alembic heads 仅 0010_project_summaries。
+- 初次发现项目套件 BLOCK 漏记、临时任务关联误用运行编号、共享反馈缺独立状态标签、未选项目时助手覆盖计划上下文，均已修复并复测。驱动组首次缺 K6_BIN，补齐离线路径后重跑。
+- 正式环境 PostgreSQL 行级策略、真实团队与跨设备、真实模型、独立用户与旧版客户端回退为 NOT_RUN。部署前需备份并应用 0010 迁移。本机归属索引和笔记不随摘要同步。按 TASKS.md 继续 W4.UI 的入口一致性与回退，暂不推进其他阶段。
+
+<a id="project-preflight"></a>
+
+## 2026-12-17 · W4.UI 代码节点与预检，本地验证
+
+按 [0031](adr/0031-project-preflight.md) 实现[节点预检](../packages/features/new-test.tsx)、[检查方式](../packages/features/project-methods.tsx)、[桌面适配器](../apps/desktop/src/workflow-project.ts)与[只读检查](../apps/cli/src/testos_cli/project_checks.py)。Web 共享预检，但不读取本机项目。已有套件和文档示例仍需确认执行。新检查仅限静态语法或单参数整数比较，不支持通用业务推断。
+
+Windows、Edge、work/TestOS-Local-1797517561110436400。双端构建、桌面 tsc、node scripts/check-shared-ui.cjs、apps/desktop/check_web_models.py 和 check_native.py 通过。pytest 运行 tests/unit 下 test_workflow_checks、test_strength、test_project_center、test_project_review、test_native_project、test_desk_ai 共 25 项通过。apps/desktop/check_ui.py 对同次构建的页面与包内桥接使用临时用户目录，运行 --no-suite-only、--review-only、--planning-only、--canvas-only、--migration-only、--layout-only、--mixed-only、--evidence-only、--resources-only、--site-only、--assistant-only。原生窗口仅验证启动和回环团队窗口。首次旧示例因桥接变量遮蔽失败，首次规划检查在异步渲染前读取，均修正后复测。核图发现节点编号为 0，改按 ID 取画布序号并断言 01。
+
+--no-suite-only 默认为隔离样本。验证模型预览零外发、确认后只向回环模拟服务发需求和探针、无法沿用旧快照、重新扫描后明确授权回放文档示例。设置 TESTOS_REVIEW_TRIAL 指向原 TestOS-A3-Codex 试用项目时跳过模拟服务和样本写入，验证只选一次目录，3 个边界值中 10000 预期 false、实际 true，结果 BLOCK。仅语法 CHECKED，手工补样本同样找到反例。前后核对源码、README 与两份规则文件哈希一致。运行记录在隔离目录，截图 work/project-gap.png、work/project-gap-dark.png 和 work/project-counterexample.png。真实模型、生产部署、独立试用及跨端旧客户端回退为 NOT_RUN。下一项仍为 W4.UI 入口绑定与旧端回退验证。
+
+<a id="node-inspector"></a>
+
+## 2026-12-17 · W4.UI 节点库和统一属性面板，双端本地验证
+
+按 [0030](adr/0030-node-inspector.md) 落地[节点定义](../packages/platform/workflow.ts)、[画布和分组](../packages/features/workflow-canvas.tsx)、[共享属性面板](../packages/features/node-inspector.tsx)和[计划绑定](../packages/features/new-test.tsx)。支持按名称和执行方式搜索、最近使用、定位受保护报告、节点显示名、固定操作区、缺项提示、工作流级参数与选中节点的助手摘要。执行记录页只关联当前计划的当前运行，原历史仍在原入口。性能阶段和 SLO 来自已选场景，只读展示。未扩展执行权限、凭据传递或模型自动改写能力。
+
+Windows 本地双端构建、桌面 TypeScript 检查、node scripts/check-shared-ui.cjs、apps/desktop/check_web_models.py 通过。使用 Edge、隔离团队 API 和桌面响应，检查六种节点、正文滚动时操作栏位置、删除撤销、保护汇总、配对字段隔离、Agent 选中节点标题、固定场景和提交前确认。UI 节点检查 960×600 浅色、1280×800 和 1440×900 深色。截图为 work/node-library-desktop.png、work/nodes-web-960.png 和 work/node-performance-web.png，性能值为夹具。Node 本地对比确认增加别名不改变执行计划及规范化摘要。
+
+便携包 work/TestOS-Local-1797509329579859500 通过 apps/desktop/check_native.py 原生启动及回环团队窗口。apps/desktop/check_ui.py 以同次构建的桌面页面、Edge、包内桥接和临时目录执行 --canvas-only、--migration-only、--layout-only、--review-only、--resources-only、--evidence-only、--planning-only、--mixed-only。40 项布局检查覆盖四档窗口、两种主题和五处视图。实测发现的样式表默认未选，授权后加载。UI 证据覆盖 PASS、FAIL 和 INCONCLUSIVE。首次团队构建字段定位、旧资源按钮定位超时，改为经全局属性和发现后显式勾选的路径，再测通过。未调用真实模型，未部署或验真实团队环境，独立试用与旧端回退仍在 W4.UI 待验。
+
+<a id="driver-center"></a>
+
+## 2026-12-17 · W4.UI 驱动中心列表与详情抽屉，双端本地验证
+
+[共享驱动中心](../packages/features/driver-center.tsx)按执行位置展示真实状态。桌面本机和已配对的 Web 本机使用已安装、可用驱动、运行环境、更新及详情抽屉。项目测试入口和时限留在项目页。团队视图使用服务端连接与权限，独立于本机安装。Playwright 随应用更新，浏览器启动自检与引擎探测分开。k6 托管包通过本机离线清单安装，文件校验不证明负载执行成功。Node.js 归运行环境。日志仅限当前页面会话。Web 本机探测需配套支持 browser_info 的已配对 CLI，旧端不据此推断就绪。回退使用对应版本的前端和执行端，保留原包目录、计划、报告和证据。
+
+Windows 本地双端构建、node scripts/check-shared-ui.cjs、apps/desktop/check_web_models.py（Edge 深浅色、960/1280/1440、团队与原生适配器夹具）通过。首次类型检查发现可选字段问题，首次布局检查发现底栏相差 1 px，修正后复测通过。tests/unit/test_engine_packages.py 和 tests/unit/test_driver_registry.py 共 17 项通过。
+
+便携包 work/TestOS-Local-1797507348821693300 通过 check_native.py 启动检查。check_ui.py 用 Edge 和便携包桥接执行 --mixed-only、--background-only、--drivers-only。隔离目录实测浏览器启动、Node.js 离线安装和 k6 取消安装、安装、校验、停用、卸载。复测最后一项需将 K6_BIN 指向本地 k6.exe。截图保存在 work/driver-center-local.png 与 work/driver-center-drawer.png。未验证真实团队服务、线上部署、多版本现场升级或独立用户验收。后续仍按 TASKS.md 的 W4.UI 入口一致性和回退项推进。
+
+<a id="workflow-product"></a>
+
+## 2026-12-17 · W4.UI 共享工作流入口与驱动中心，本机范围验证
+
+按 [0028](adr/0028-workflow-product.md) 改造[共享入口](../packages/features/new-test.tsx)。首页会话的检查网站、代码审查、对应模板和采用草案进入同一编辑器。需用户明确选项目才扫描，静态检查与固定计划执行分开。网址填在 UI 节点，当前本机巡检仍受回环地址和配对限制。详细巡检作为可选独立调试保留，不计入工作流判定。现有团队浏览器业务计划与外部客户端仍有原生入口，未完成全渠道迁移。
+
+此前的[驱动中心](#driver-center)展示 Playwright 探测、k6 和 Node.js 包，项目运行依赖另列。旧停用项保留限制，用户可按类型确认清除，取消时保持原值。该操作不授予运行权限。旧版回退时已明确清除的偏好不会自动恢复。任务草稿和版本可选填非敏感需求编号，仅用于关联，不创建规则。工作流版本和前台本地运行索引增加可选任务、需求、项目计划关联，运行记录保存规范化步骤摘要和匹配的版本号。未匹配时标为运行快照。摘要不代替授权或执行指纹。旧记录字段缺失时按原有方式读取。回退只读旧记录，新版本不要交给忽略项目绑定字段的旧客户端执行。原失败与截图未改写。
+
+Windows 本机，便携包 work/TestOS-Local-1797505527685807400。两端 npm build、桌面 tsc、cargo release、node scripts/check-shared-ui.cjs、apps/desktop/check_native.py、check_web_models.py（含临时本机配对、归档截图和隔离团队 API）通过。check_ui.py 对该包运行 --migration-only、--review-only、--planning-only、--evidence-only、--mixed-only、--intent-only、--site-only、--inspection-only、--layout-only。覆盖旧格式夹具、迁移取消、未批准阻止、受阻下游、PASS / FAIL / INCONCLUSIVE、双主题四档窗口共 40 项布局。首次项目定位超时后缩小到按钮范围复测。证据 work/agent-project-review.png、work/flow-evidence.png、work/site-journey.png。规划参数用 --replay-plan 回放，未调用模型。
+
+pytest 范围为 tests/unit/test_flow_worker.py、test_engine_packages.py、test_driver_registry.py、drivers/gui/tests/test_guided.py、test_ui_client.py 和 packages/policy/tests/test_tools.py。首次启用集成有两项失败，指定仓库浏览器目录、便携包和 k6 绝对路径后 46 项通过，包含 Worker 版本和指纹漂移拒绝。另在临时 PostgreSQL 18 完成 tests/integration/test_driver_lifecycle.py 四项通过，实例已关闭。非全仓回归。
+
+下一项仍为跨入口完整计划与执行绑定核验、旧客户端回退演练。通用判据绑定按 [0029](adr/0029-verdict-bindings.md) 待实现。未验证独立用户、真实模型、ERP、生产环境或真实外部 Agent。
+
+<a id="guided-session"></a>
+
+### W4.UI 受控会话 · 2026-12-17 · Windows
+
+本节取代下方的关键词入口。见 [ADR 0027](adr/0027-guided-session.md)。Web 与桌面首页保留目标，侧栏可追加需求。用户可以确认发送草案、直接选择检查或手动编排。Web 本机浏览器任务需要配对，项目文件审查在桌面端。
+
+- 真实兼容模型共发出 5 次请求。前两次回复不完整，随后一次网站节点数量非法，拒绝执行。代码生成 suite，网站再次规划生成 ui 和窄屏参数。成功响应均未主动请求工具。工具观察循环以隔离模型响应验证。两条实际规划仅保留结构参数作本地回放，不含服务地址或密钥。
+- 运行 pytest drivers/gui/tests packages/policy/tests 及 tests/unit/test_project*.py，启用本机 Chromium，135 项通过。新增 test_guided.py 验证请求摘要隔离、最大轮数、重复调用拒绝、记录、越权输入与静态读取。
+- apps/desktop/check_ui.py 接便携包目录和 --site-only 或 --review-only，分别运行本地网站和内置项目。在有本次本机参数文件时追加 --replay-plan 复用结构参数，不执行云调用。测试通过 Edge 加载桌面构建并调用随包 Python 桥接，选目录用隔离夹具替代。内置项目预期一项 PASS、一项 BLOCK，总判定 BLOCK。保留首次误读统计字段的回归失败，已改为检查实际判定与分项计数。
+- 未进行外网探索、客户 ERP、真实外部 Agent 或独立用户试用。两条模型草案与隔离执行分段验证，不能证明任意需求理解或全自动验收。
+
+- 最终便携包本机验证。check_ui.py --intent-only 的 20 条输入均未触发目录选择、模型请求或测试执行，覆盖侧栏追加与无模型手动降级。批量复测初次错误地将离线回放标记用于无模型与助手测试，限制回放到两条指定路径后，--intent-only、--site-only、--review-only、--planning-only、--assistant-only 均通过。check_native.py 原生冒烟及 check_web_models.py 双主题、Web 角色和首页预填通过。
+
+<a id="w4siteentry"></a>
+
+### W4.UI 首页网站需求分流 · 2026-12-17
+
+原桌面 intent 在无项目时直接选目录，已有项目时进入仅提供模型建议的代码任务。现在首页显式网站目标优先打开共享 UiStudio，按规则预填网址、窄屏及主题选项，用户审核后才运行 Playwright。Web 需要操作权限和本机配对。远程入口只引导用户打开团队任务并选择已授权目标，不自动转发输入。尚不包含任意表单提交、完整业务验证或模型自主操作。
+
+Windows 构建后运行 python apps/desktop/check_ui.py <便携包目录> --site-only。在 Edge 加载桌面前端并调用便携包真实桥接程序，使用临时 HTTP 服务，验证无目录请求、未授权不访问、探索入口、选定 /orders 和筛选控件、重新确认执行及打开截图。python apps/desktop/check_web_models.py 使用模拟团队接口检查双端首页预填、配对差异与返回编辑。独立项目和真实模型仍待验。
+
+<a id="w4preflight"></a>
+
+### W4.UI 发布前验证 · 2026-12-17
+
+Windows 本地启用 Chromium、k6 和本机参考 ERP 后，pytest -q 通过 401 项，跳过 23 项。设置本机参考服务、TESTOS_RUN_INTEGRATION=1 和 TESTOS_FLOW_PACKAGE 后，tests/integration/test_k6_driver.py 与 tests/unit/test_flow_worker.py::test_closed_bridge_and_handoff 补跑 4 项通过。余下 19 项依赖隔离 PostgreSQL 或运行中的控制台。Ruff、mypy、Web 构建、共享组件检查、桌面打包、隔离 Hook 与双主题视觉检查通过。参考 ERP 曾超时，改用 HTTP/1.1 后复测通过。页脚圆角曾有像素差异，apps/desktop/check_web_models.py 统一光栅化方式后逐像素比较通过。
+
+[草稿 PR #3](https://github.com/zephastra/testos/pull/3) [首轮 CI](https://github.com/zephastra/testos/actions/runs/50009092181) 有三项失败。修正 Windows 专用 API 平台判断、终端颜色对错误提示断言的影响、浏览器图片依赖和 Compose 的共享 UI 构建路径后，代码提交 32823fc [复测六项通过](https://github.com/zephastra/testos/actions/runs/50010043384)。后续变更以 PR 最新检查为准。隔离样例和协议检查不能证明真实模型、外部客户端、客户 ERP 或独立试用通过。
+
+<a id="w4uiproof"></a>
+
+### 2026-12-17 · W4.UI · UI 验收断言
+
+[设计与兼容](adr/0026-ui-assertion.md)。Windows 便携包 work/TestOS-Local-1797493158953775600。Agent → AI 规划 → 确认需求 → 采用草案。也可直接在工作流选 UI 自动巡检 → 发现页面与控件 → 选择范围 → 添加验收断言 → 预览并执行。
+
+运行 python apps/desktop/check_ui.py work/TestOS-Local-1797493158953775600 --evidence-only。隔离站点先只访问入口，后批准 /orders 和 filters。两页两张截图，1 次交互，要求 ≥1 得到 PASS，要求 ≥2 得到 FAIL。不可达目标 0/1 页得到 INCONCLUSIVE。初版曾把导航异常误判为验收失败，已修正。截图 work/flow-evidence.png。最初脚本点击被日志遮挡，已先关闭面板。
+
+Web 生产构建、共享静态检查和 check_web_models.py 通过。驱动详情在浅深主题都曾出现页脚像素差异，增加字体加载及布局等待后原始像素断言复测通过，稳定性待观察。check_native.py 和 check_ui.py 的 40 项布局、侧栏回环模型、局部调试、画布、混合任务、后台和默认流程在本地验证。模拟服务成功响应后有 WinError 10054 日志。未用真实模型、独立客户网站、外部 Agent、ERP 或生产服务。下一项由项目负责人提供独立测试环境及试用者后复核 W4。
+
+<a id="w4assistplan"></a>
+
+### 2026-12-17 · W4.UI · Agent 起草和局部调试
+
+[设计与回退](adr/0025-agent-workflow.md)。顶栏 Agent 输入目标 → 用这段话起草测试 → 本机模板或确认调用工作流模型 → 采用草案 → 检查当前工作流。可定位缺项，选择节点预览调试。进度按已结束步骤计数，包含跳过和复核，不能视为通过率。
+
+Windows 便携包 work/TestOS-Local-1797491045244163100。node scripts/check-shared-ui.cjs、Web 生产构建、桌面构建、apps/desktop/check_web_models.py、check_native.py 及 check_ui.py 使用包目录通过。--planning-only 覆盖双缺项阻止、上游约束、局部调试和恢复完整预检，截图 work/agent-debug.png。--assistant-only 使用本机模拟模型核对确认、草案采用与窄屏参数。另跑 40 项布局、画布、混合执行和后台回归。浅色驱动弹窗像素比较曾失败，保留原断言复跑通过。本机 HTTP 服务在成功响应后出现 WinError 10054 连接重置日志，相关断言通过。未连接真实模型、ERP 或线上环境。下一项仍为独立试用，待负责人提供试用环境和试用者。
+
+<a id="w4agent"></a>
+
+### W4.UI · 2026-12-17 · 工作区助手
+
+[决策记录](adr/0024-workspace-agent.md)。顶栏 Agent 可查看回归计划、工作流、UI 巡检和运行报告的结构化摘要。回答依赖所附摘要，不能据此确认业务规则正确或截图内容。预览和确认分开，原有 AI 生成工作流保留。
+
+Windows / Python 3.12，本地 Web 与桌面前端构建、便携包、原生窗口、40 项布局、画布、混合执行、后台、首次运行及历史回放通过。运行 node scripts/check-shared-ui.cjs、python apps/desktop/check_web_models.py 和 python apps/desktop/check_ui.py <便携包目录> --assistant-only。Web 使用模拟 API 核对报告，桌面使用回环模型核对计划、确认前零调用、确认后一次、切页清空。截图 work/assistant-web.png（深色）和 work/assistant-local.png（浅色）。既有浅色驱动弹窗像素比较首次失败，等待动画后仍出现过差异，原断言复跑通过，稳定性待观察。
+
+pytest tests/unit/test_workspace_assistant.py tests/unit/test_ai_provider.py tests/unit/test_ai_diagnosis_repair.py tests/unit/test_desk_ai.py 共 15 项通过。早期 Windows 模拟服务出现连接重置和单轮证据不完整，修订测试 HTTP 响应长度及连接协议后另跑桌面 3 项通过。保留执行判定。未连接真实模型、线上租户或外部客户端。下一项为 W4 独立试用，待项目负责人提供独立使用环境及试用者，真实模型评估另待用户授权。
+
+<a id="w4drag"></a>
+
+### 2026-12-17 · W4.UI 节点拖动修复
+
+Windows 便携包 work/TestOS-Local-1797489263075114900。旧版正文拖动 54 px 实际为 0，标题向上拖动 155 px 仅移动 80 px。现允许从标题和正文拖动，连接点保留接线用途。按释放点提交，取消操作不记入历史。新增节点与保存校验共用两轴 ±8000 的画布范围。已有非负坐标仍可读取。旧客户端无法读取含负坐标的版本，如需回退请先在新版自动排列，另存并导出非负坐标版本。
+
+通过 node scripts/check-shared-ui.cjs、Web 生产构建、桌面打包、apps/desktop/check_web_models.py 双端拖动、Esc 和撤销，以及 check_ui.py --canvas-only 正文和标题位移、多选、缩放后移动、负坐标保存和复用。check_ui.py --layout-only 40 组通过，check_native.py 验证窗口启动。未部署，独立试用状态不变。
+
+<a id="w4canvas"></a>
+
+## 2026-12-17 · W4.UI 工作流画布
+
+Windows 本地包 `work/TestOS-Local-1797485420654739100`。入口为新建测试 → 自定义工作流。双击空白处搜索节点，拖动空白处平移，滚轮缩放，Shift 拖动框选，拖标题移动所选节点。拖输出到输入可切换依赖，拖到空白处可添加后继节点。可点击缩略图定位，拖动右侧面板左边界或聚焦后用方向键调宽。顶部预览并执行仍须确认。底部可打开 AI、执行日志和后台任务。步骤列表与画布共用数据，AI 采用前显示草案。节点库可把本地已存版本展开为副本，执行前核对所有目标和影响。
+
+- 构建和回归通过：node scripts/check-shared-ui.cjs、npm --prefix apps/web run build、apps/desktop/check_web_models.py。Edge 隔离页面和模拟团队接口，浅深主题、模板、循环拦截、撤销及版本恢复。截图 work/studio-graph-web-dark.png 和 work/studio-graph-desktop-dark.png。
+- 使用包目录作为参数执行 apps/desktop/check_native.py 及 check_ui.py 默认流程、--layout-only、--canvas-only、--mixed-only、--background-only。最初 960×540 检查发现内部溢出，约束画布视口后 40 组通过。新增测试将 SVG 图标路径排除后核对真实连线数量，验证拖线、框选、平移、缩放、插入副本和未确认禁止执行。混合任务验证阻断与跳过，后台巡检刷新后可读证据。截图 work/layout-editor-1280-dark.png、work/layout-scope-960-light.png。
+- 本地模板验证不替代真实模型、ERP、外部 Agent 与跨机验收。未重测 --resources-only 的既有 Windows HTTP 干扰。未发布。独立试用仍待安排。
+
+<a id="w4studio"></a>
+
+## 2026-12-17 · W4.UI 共享界面升级
+
+Windows 本地候选 `work/TestOS-Local-1797483581502666100`。按 ADR 0013，Web 与桌面共同导入 packages/ui/studio.css，首页和导航在 packages/features/layout.tsx。宽度至少 1180px 的常规页面展开导航，工作台保留窄栏。工作流区分节点类型、状态和缩放。运行报告最多预览 12 个简短值，不推断单位和通过条件，保留全部原始指标。桌面端单独展示本地用例和轮次，去掉重复的团队驱动按钮。未变更执行协议或持久数据。
+
+- 通过 node scripts/check-shared-ui.cjs、npm --prefix apps/web run build、apps/desktop/check_web_models.py。首次浅色驱动页脚像素断言失败，单独复跑无差异，关闭页脚按钮过渡后原断言连续通过。Web 使用隔离接口，未部署。
+- 以便携包目录为参数运行 apps/desktop/check_ui.py --layout-only（4 个窗口尺寸 × 双主题 × 5 个区域）、check_native.py 和 check_ui.py 默认流程。默认流程曾因驱动入口重复失败，去重后通过，包括样例阻断、历史回放、离线巡检、报告明细及英文切换。Edge 检查使用桌面构建与隔离桥接，原生仅验证启动及团队窗口。截图 work/layout-home-1280-dark.png、work/layout-editor-1280-light.png、work/report-desktop-dark.png。
+- 本轮未复验真实模型、ERP、外部 Agent 或原 Windows HTTP 响应干扰。独立试用待用户安排，保留原停止条件。
+
+<a id="w4mixed"></a>
+
+<a id="w4layout"></a>
+
+## 2026-12-17 · W4.UI 小窗口布局
+
+Windows · 便携包 work/TestOS-Local-1797481950570405200。共享导航按高度分配，短窗保留可访问名称和图标提示。共享工作流预览定位确认区。项目路径、解释器、回归清单与权限提示由桌面适配器提供。未改变授权或测试判定。
+
+- apps/desktop/check_ui.py <包目录> --layout-only 使用 Edge、桌面构建资源与隔离桥接，内置样例首页、项目、确认弹窗、画布、预览 × 960×540、1024×650、1280×720、1440×900 × 浅深主题。40 组通过，截图 work/layout-*.png。检查侧栏和主区溢出、弹窗边距与操作区、初始画布滚动和预览焦点，不覆盖任意复杂图。
+- 初次混用旧桌面资源时检测到导航间距差异。重建后 node scripts/check-shared-ui.cjs、Web build、apps/desktop/check_web_models.py 和 check_native.py 通过。原生窗口只做启动和团队切换检查。未做独立试用，既有 Windows HTTP 响应差异待复核。
+
+## 2026-12-17 · W4.UI 混合后台执行与公开项目
+
+用户要求先由开发者完成自测再交付。审计确认原画布仅支持无额外资源的 UI 后台任务，驱动安装依赖手工清单，模型缺少澄清入口。本轮复用现有计划、证据、驱动及调度器。[用户操作](test-drivers.md) · [授权及兼容性](adr/0023-workflow-editor.md)。未调整 ERP 环境及 WorkBuddy 暂缓决定。
+
+- Windows 本地候选包 TestOS-Local-1797439022586988600。Web 编译、共享 UI 结构和既有双主题检查通过，未覆盖每个新增面板的像素差异。桌面 --mixed-only 以真实桥接验证代码断言失败、下游跳过和两次执行明细。--background-only 验证离线安装、提交、重载和报告。带外部样式的 --resources-only 单列，不把普通页面结果当作资源页通过。
+- 真实默认模型处理一次虚构的订单列表需求，返回三个澄清问题以及 suite → ui → performance，依赖 []、[0]、[1]，UI 的 mobile、dark 为 true。未发送项目和凭据，未执行压测。首次构建重用了已有翻译键，已去重。旧隐私测试把系统提示中的普通单词误当票据，改为核对唯一测试票据值，仍检查密钥及请求内容。
+- 候选前一包 TestOS-Local-1797437960515009300 后台执行 work/project-pilot 中原始开源测试，未改源码。toolz 1.0.0 的 12 个文件各跑两次，每轮 180 条，PASS，证据 work/public-suite-b78f9c4ae4 下 run-e627ee75b25b4407aadc67e72651affb.json。more-itertools 10.5.0 在 Python 3.12 下两轮均为 test_more.py 2753 条 PASS，test_recipes.py 242 条已运行，存在按版本跳过项，文件 UNVERIFIED，整体 INCONCLUSIVE，证据 work/public-suite-03cf129964 下 run-41fa800e9add417fb65ea9f1eedf5c4e.json。未将跳过改成通过。
+- Swagger UI 5.17.14 使用原始发布资源和合成只读配置，未调用 /books。人为修改操作 ID 的阴性对照应 BLOCK 并跳过巡检。修复后 Windows 代码通过，四个显示组合均拦截额外脚本。原始 HTTP 对照 work/ui-independent/reports/comparison-069254679be24ea59519a3c0f4c24c80.json 中 184 字节变成 726，脚本从 2 变 4，安全策略不同，未归因到具体程序。隔离回放 4 次验证均通过，其余控件不在范围。加入 no-transform 及完整视口声明未解决，保留 mixed-c5f2adc3bd、mixed-84b1c4911f、mixed-eab229c1df/comparison.json。不能判为业务缺陷或完整通过。
+
+- 最终包沿用下节测试集合，新增项目权限与快照变化反例，134 项通过，无跳过，222.19 秒。原生窗口、--inspection-only、--mixed-only、--background-only 都通过。--resources-only 自动发现 /a.css 且经确认加载，因出现额外脚本导致 INCOMPLETE，保持原断言。静态检查包括 flow_worker、engine_store、ui_vision 的 mypy 和相应 Ruff。工作区未发布。
+- 最终包再跑 toolz 两轮，各 180 条通过，work/public-suite-3e9bcb2119 下 run-8587b906d5894b09907490b8afd51543.json。more-itertools 与其他检查同时执行时 test_more.py 有一次 15 秒超时，保留 work/public-suite-4e239d53cc。原计划原时限单独复测 work/public-suite-dc2a865123 下 run-21a51df329ce4f89ae0ef1414bb81460.json，test_more.py 两次各 2753 条 PASS，test_recipes.py 两次各执行 242 条，仍有版本条件跳过（tests/test_recipes.py 第 1072 行），保持 INCONCLUSIVE。项目验收与 TestOS 自身回归分别计数。
+
+### 同页交叉复核与停止条件
+
+2026-12-17 使用脚本 scripts/check-ui-app.py，同一份最终页面、Swagger UI 5.17.14 资源和 Playwright 1.65.3，证据均位于 work/ui-independent/reports。Windows 与 Ubuntu 各在自己的回环地址提供应用。未修改系统防护或跨来源授权。
+
+- Ubuntu (WSL) 使用候选包 modules 中的 Python 代码及 Linux Chromium，未运行 Windows 窗口程序。TESTOS_FLOW_PACKAGE 指向候选包，PYTHONPATH 指向其 modules，PLAYWRIGHT_BROWSERS_PATH 指向隔离的 Linux 缓存，使用 uv run --no-project --with playwright==1.65.3 --with pydantic --with pillow python -B -u scripts/check-ui-app.py。mixed-3bff907988/comparison.json 显示配置错误触发 BLOCK → SKIPPED，修复后新计划 PASS → OBSERVED。混合图只做页面观察。单独的控件实验 comparison-123043fc772d4e31b42140758ebe7d62.json 四组都收到 323 字节、2 个脚本标签，策略与原文相同。HTTP 和隔离组均有 4 次展开与恢复验证，未测其余控件。
+- Windows 原文复核时清空 TESTOS_FLOW_PACKAGE 以单独运行页面实验。comparison-ef50af60afe94038ad74a5ea6adf5257.json 四组都收到 865 字节、4 个脚本标签，内容安全策略不同，HTTP 为 INCOMPLETE，隔离组为 OBSERVED。另以 Chromium route.fetch 只读同一测试文档并解析标签，两个额外 src 指向 local.adguard.org，未访问该域。是环境改写线索，未证明具体写入进程。不能把 Linux 成功作为 Windows 验收。待环境维护者提供无改写的 Windows 环境或批准对专属测试环境的配置调整后复跑，要求字节、策略一致且无意外脚本，保持未授权请求拦截。当前暂不交付用户试用。
+
+<a id="w4background"></a>
+
+## 2026-12-16 · W4.UI 后台巡检、接管和真实模型
+
+Windows 11 本机，Python 3.12，最终便携包 TestOS-Local-1797435462648407400。[操作及停止恢复](test-drivers.md) · [并发协议和回退](adr/0023-workflow-editor.md)。以下更新取代下方同日早期记录中关于后台运行、模型和引擎范围的描述。
+
+最终关联回归 133 项通过，无跳过，耗时 331.36 秒。原生窗口、后台界面重载和巡检页面分别通过。复现时沿用下节的浏览器和 k6 环境，另将 TESTOS_FLOW_PACKAGE 设为打包目录的绝对路径。项目虚拟环境执行
+
+```powershell
+python -m pytest -p no:cacheprovider -q --tb=short tests/unit/test_flow_worker.py tests/unit/test_engine_packages.py drivers/gui/tests drivers/k6/tests tests/unit/test_performance_series.py tests/unit/test_agent_hook.py tests/unit/test_agent_status_mcp.py tests/unit/test_start.py tests/unit/test_native_project.py tests/unit/test_project_center.py tests/unit/test_project_review.py
+python apps/desktop/check_native.py $env:TESTOS_FLOW_PACKAGE
+python apps/desktop/check_ui.py $env:TESTOS_FLOW_PACKAGE --background-only
+python apps/desktop/check_ui.py $env:TESTOS_FLOW_PACKAGE --inspection-only
+```
+
+保留失败记录。Web 检查曾误选新增面板，改为定位历史结果。内嵌 pytest 脚本误引相对模块导致原生检查及 5 项回归失败，已纠正。接管夹具曾因等待两次进程启动而超过页面等待时间，改为在收到请求后直接调用相同控制函数暂停，未延长浏览器时限。真实 Node.js 卸载曾遇 Windows 共享冲突，现仅对错误 32 有限重试，每次复核摘要，持续占用时拒绝删除。
+
+- 同机两个隔离目录及配对 Web 执行器分别接管桌面端提交的两步巡检。提交进程先退出，第一步结束后暂停。核验报告摘要，第二步只执行一次。拒绝未启用的 Web 管理、旧版本状态与不同计划。模拟中断后保留 INCOMPLETE、下游 SKIPPED。未用两台物理机。待运维提供两个授权节点、支持原子硬链接的受信共享卷和同构本机站点后验证网络中断与接管。无跨机共享服务、重启自启动或混合工作流后台执行。
+- 通过 scripts/package-desk.py 打包，node scripts/check-shared-ui.cjs、Web 构建、apps/desktop/check_web_models.py、check_native.py、check_ui.py 分别使用 --inspection-only 与 --background-only 通过。后者用 Edge 加载桌面前端并调用包内真实桥接，验证未确认禁用、提交、重载、查询和查看结果。原生检查仅覆盖窗口和现有本机套件。Web 及桌面既有主题检查不代表所有新增面板逐像素验收。
+- Node.js 24.15.0 和 26.14.0 使用已安装文件的临时副本，在 tests/unit/test_flow_worker.py 验证切换、拒绝旧计划、回退后执行 node:test 和卸载。无外部下载。
+- 桌面默认模型经 ui_vision.vision 的 flow_provider、flow_plan 各一次，实际模型请求一次。虚构需求为先运行项目测试，再巡检移动与暗色界面，最后执行已批准性能回归。实得 suite、ui、performance，依赖 []、[0]、[1]，mobile 与 dark 均为 true。未发送截图、代码或客户数据，未执行模型建议的负载。该结果仅覆盖一个样本。
+
+<a id="w4execution"></a>
+
+## 2026-12-16 · W4.UI 双端调度、引擎和修复复测
+
+Windows 本机，Phase 4 继续开放。Web 与 EXE 使用同一调度逻辑，应用内导航可继续，停止派发后按原索引恢复可安全重新审批的未提交节点。退出程序后没有常驻队列。模型依赖和参数建议只用隔离响应验证，未调用真实模型。Web 本机引擎管理需执行器显式开启，项目 Hook 在 Web 只读。
+
+- 使用项目 Python 运行 `pytest tests/unit/test_engine_packages.py drivers/gui/tests drivers/k6/tests tests/unit/test_performance_series.py tests/unit/test_agent_hook.py tests/unit/test_agent_status_mcp.py tests/unit/test_start.py`。设置 PLAYWRIGHT_BROWSERS_PATH 指向 work/browsers、TESTOS_RUN_GUI_INTEGRATION=1、K6_BIN 指向本机 k6 2.4.0、K6_NO_USAGE_REPORT=true，109 通过，无跳过。首次版本探测未识别 Windows 文件名，登录夹具 HTTP/1.0 也曾失败。兼容版本输出并修复夹具响应长度和持久连接后通过。双版本回退使用模拟探测，真实二进制只验一个版本。
+- Web 构建、node scripts/check-shared-ui.cjs、apps/desktop 下 check_web_models.py、check_ui.py --inspection-only、check_native.py、check_agent_link.py 通过。Web 跨页检查修正了缺失的路由响应夹具。EXE 检查停派和恢复。以上不代表所有页面视觉一致或跨设备接管通过。
+- scripts/check-agent-tour.py 在本机合成页面的前两轮 repair-124b6908edbb、repair-cf022ab0e4c1 因传输、导航或截图不全保留 INCOMPLETE。改用 HTTP/1.1 后，本次 Codex 会话根据筛选器展开失败修复页面并提交一次信号。work/repair-46e833dd8f83/comparison.json 记录 cdccc395cff54c7db9b0e2745028d086 → dfe6d30e4d7042fb8dc999f3d305eca1，固定计划复测 NOT_REPRODUCED_IN_SCOPE，原报告复读一致。未验证独立客户端自动接收。用户暂缓 WorkBuddy，待试用者按[保存的入口](workbuddy-ui-trial.md)运行并保留客户端记录后复核。
+
+<a id="w4editor"></a>
+
+## 2026-12-16 · W4.UI 双端编辑器与项目接入
+
+Windows 开发机。见[设计与边界](adr/0023-workflow-editor.md)及 [TASKS](../TASKS.md)。本节取代旧记录中关于先等独立用户再编辑的顺序。
+
+- work/browsers，TESTOS_RUN_GUI_INTEGRATION=1，pytest drivers/gui/tests tests/unit/test_performance_series.py tests/unit/test_agent_hook.py tests/unit/test_agent_status_mcp.py tests/unit/test_start.py 共 93 项通过。模型替身验证需求或模型改变后拒绝、未知步骤拒绝。未连接外部模型。自动审批拒绝新增发送需求到团队服务的接口，该补丁未落地。无需模型的关键词匹配在设备内完成。
+- npm --prefix apps/web run build、node scripts/check-shared-ui.cjs 和 apps/desktop/check_web_models.py 通过。Edge 使用隔离登录、本地配对、模拟回归 API 验证确认前不提交、失败结果回显。旧性能对比曾被新增模拟数据干扰，已隔离并复跑。两端画布验证模板顺序、禁止循环、撤销、保存重开和明暗主题。截图 work/studio-start-web.png、work/studio-graph-desktop-dark.png。
+- scripts/package-desk.py 产物 work/TestOS-Local-1797429195553287800。用该目录作为参数运行 apps/desktop/check_ui.py --inspection-only、check_agent_link.py、check_native.py 均通过。浏览器自检、样例项目执行 BLOCK 后跳过下游、离线 REVIEW 与截图回看，见 work/workflow-block.png。两个临时 Git 项目直接调用便携包 Hook 验证失败、语法修复、复检和解绑，未使用真实开发客户端。
+- 未部署、未执行客户负载。工作流版本和索引仍是本机数据。下一项为驱动包生命周期与执行恢复。独立试用、客户 ERP、真实模型及原 Swagger UI 环境问题维持待验。
+
+<a id="w4integrity"></a>
+
+## 2026-12-16 · W4.UI.9 原始证据和 Web 配对
+
+Windows 开发机。[兼容性与恢复](adr/0022-ui-history.md)。drivers/gui/tests/test_ui_client.py 的 test_review 在修复前删除原始截图仍能启动复测。修复后缺失或损坏截图、反馈文件、清单、HTML 报告均拒绝且不消费信号，恢复后按原计划仅复测一次。使用真实 Chromium 和隔离页面，信号由测试写入。test_pair 检查其他记录不可直接访问、预览摘要不匹配及重复执行被拒绝。
+
+- work/browsers，TESTOS_RUN_GUI_INTEGRATION=1，pytest -p no:cacheprovider drivers/gui/tests tests/unit/test_performance_series.py 最终 73 项通过。Ruff 与 mypy 通过。尝试强制关闭连接时 test_pair 读取失败，已撤回。保留连接复用，只处理等候新请求行时的连接重置。apps/desktop/check_web_models.py 复跑通过，未再打印该异常。Web 使用模拟登录与真实回环配对。
+- 新包 work/TestOS-Local-1797421579606901900，check_ui.py --inspection-only 和 check_native.py 通过。未部署。清理了 13 个旧包的构建文件及缓存，历史路径仅作记录，保留原测试数据、改动样例与上一版可运行包。
+- 下一项仍为独立用户依据 docs/w4-ui-trial-card.md 试用。Swagger UI 的 HTTP 响应差异、真实视觉模型、开发客户端 UI 修复与 ERP 环境均待验。
+
+<a id="w4blocked"></a>
+
+## 2026-12-16 · W4.UI 巡检拦截与独立应用对照
+
+Windows 开发机，Swagger UI 5.17.14。原运行 658664b62bde4cb6a1708ce32debc4bd 保留。[复验步骤](ui-testing.md#http-check)与[兼容说明](adr/0019-ui-tour.md)。本次证据位于本机 work/ui-independent/reports/comparison-e6a2dc3659bf464b9c0d0592ab0636df.json，同编号目录及 isolated- 同编号目录各有 report.html 与 tour.json。
+
+- Chromium 桌面及移动视口各测亮暗两种主题。HTTP 四次主文档由预期 184 字节、2 个脚本标签变为收到 726 字节、4 个脚本标签，内容安全策略也有差异。每组拦截 2 次范围外脚本请求，HTTP 为 INCOMPLETE。无法据此归因到具体程序。
+- 隔离组 OBSERVED。两组均验证 4/12 个控件，其余未判定。样例服务未收到 /books 请求。未新增放行项，未验收业务接口。
+- 使用 work/browsers 和 TESTOS_RUN_GUI_INTEGRATION=1，pytest drivers/gui/tests tests/unit/test_performance_series.py 共 73 项通过。相关 Ruff、mypy、共享界面检查与 Web 构建通过。apps/desktop/check_web_models.py 在模拟登录环境通过，含受控脚本拦截提示、配对与报告回看，截图 work/ui-blocked-report.png。关闭连接时出现 Windows 10054 日志，未影响断言。
+- 新包 work/TestOS-Local-1797419966809714900 通过 apps/desktop/check_ui.py 的 --inspection-only 检查和 check_native.py 原生窗口检查。未覆盖安装。下一项仍是独立用户试用，另需环境维护者在响应未改写的环境复验 HTTP。真实视觉模型、Agent 与 ERP 未验。
+
+<a id="w4nodes"></a>
+
+## 2026-12-16 · W4.UI 节点交互、执行阶段与证据定位
+
+Windows 开发机。[操作说明](ui-testing.md) · [兼容性](adr/0021-workflow-views.md)。新建测试沿用星光，测试任务改清单。四步工作流支持展开详情、按实际阶段高亮、按环境统计未判定及解释未测原因。报告优先展示交互失败，点击后定位页面证据。截图采集在操作前。未增加节点编辑、跨驱动调度或自动业务验收。
+
+- work/browsers，TESTOS_RUN_GUI_INTEGRATION=1，pytest drivers/gui/tests 52 项通过，包含按页阶段顺序与报告阶段。Ruff、mypy、node scripts/check-shared-ui.cjs、npm --prefix apps/web run build 通过。
+- 同环境下 apps/desktop/check_web_models.py 使用隔离登录响应，Edge 与临时本机执行器实际配对，离线样例确认出现阶段高亮、切换到测试报告后恢复同一编号、定位 /orders 并读图。两端图标及亮暗主题检查通过。
+- scripts/package-desk.py 生成 work/TestOS-Local-1797413661829567700。以此目录运行 apps/desktop/check_ui.py 和 check_native.py 通过。截图 work/ui-flow-result.png、work/home-desktop-dark.png。未覆盖安装，未部署。
+- 下一项为独立用户按流程复核易用性。真实视觉模型、开发 Agent 实际修复和 ERP 验收条件维持原状。
+
+<a id="w4archive"></a>
+
+## 2026-12-16 · W4.UI 系统导航分组与巡检归档
+
+Windows 开发机。[边界与兼容性](adr/0022-ui-history.md) · [操作步骤](ui-testing.md)。双端按可见权限给系统工具加分隔线。桌面读取本机已保存的 UI 巡检，Web 限同一配对。执行中心和测试报告都可打开计划、覆盖、结果和截图。不包含未完成运行的实时恢复。
+
+- Web 构建、node scripts/check-shared-ui.cjs、apps/desktop/check_web_models.py 通过。Web 使用隔离响应，双端检查菜单位置、深浅主题，见 work/home-desktop-dark.png。
+- 仓库 work/browsers、TESTOS_RUN_GUI_INTEGRATION=1，pytest drivers/gui/tests/test_ui_client.py 两项通过，覆盖配对前记录不可枚举、恢复、原始失败与复测关联、错误摘要和计划损坏。两个执行器模块 mypy、Ruff 通过。
+- scripts/package-desk.py 生成 work/TestOS-Local-1797411985292783300。以此目录为参数运行 apps/desktop/check_ui.py 和 check_native.py 通过。离线样例刷新后从两个入口核对同一编号、原计划和截图，见 work/ui-history.png。原生窗口仅做冒烟检查。未上线，Web 端配对历史尚未做独立用户端到端验收。
+- 下一项仍为 W4.UI 全流程易用性验证，保留真实视觉、Agent 与 ERP 的原有验收条件。
+
+<a id="w4flow"></a>
+
+## 2026-12-16 · W4.UI 入口和只读计划（Windows 开发机）
+
+[产品方案](workflow-experience.md) · [映射决定](adr/0021-workflow-views.md) · [试用](ui-testing.md)。新版首页 → UI 测试，或新建测试 → UI 自动巡检。Web /new-test 保留角色与本机配对。两端导航复用已有模块，项目当前仍对应 Web 工作空间和桌面本地项目。执行中心复用运行列表，问题中心仅筛出待复核运行，巡检结果仍在本次面板与本机目录中。四步只读计划根据表单更新，未实现可编辑图、跨页面巡检历史、跨驱动编排和自动 AI 规划。
+
+- node scripts/check-shared-ui.cjs、npm --prefix apps/desktop run build、npm --prefix apps/web run build、Python 执行 apps/desktop/check_web_models.py 通过。Web 使用隔离响应。核验导航顺序、计划网址与追加窄屏、授权前禁用、两端亮暗主题。截图 work/ui45-{desktop,web}-{dark,light}.png。
+- 设置 PLAYWRIGHT_BROWSERS_PATH 指向 work/browsers、TESTOS_RUN_GUI_INTEGRATION=1，pytest drivers/gui/tests/test_ui_client.py 两项通过。默认浏览器路径首次返回 INCOMPLETE，保留记录。
+- scripts/package-desk.py 生成 work/TestOS-Local-1797410309093784600。以该目录为参数分别执行 apps/desktop/check_ui.py、check_native.py、check_personal.py 通过。首次原生自检超时，原生时限不变，顺序重跑通过。界面脚本首启和重载改为显式等待首页就绪，离线故障样例 REVIEW 与截图通过，见 work/ui45-installed.png、work/desk.png。个人模型检查使用本地替身。未替换已安装版本，未上线。
+- 下一项：让巡检结果跨页面可找回，关联原计划与失败证据，再做独立用户复测。W4.UI.8、W4.UI.9 及 ERP 条件保留。
+
+<a id="w4studio"></a>
+
+## 2026-12-16 · W4.UI 双端巡检与独立应用复核
+
+[试用步骤](ui-testing.md) · [共享面板](../packages/features/ui-studio.tsx) · [客户端验收](../drivers/gui/tests/test_ui_client.py) · [独立样本](../scripts/check-ui-app.py) · [决策](adr/0020-ui-client.md)
+
+Windows 开发机。Web 和桌面构建、共享组件检查、亮暗样式检查通过。work/TestOS-Setup-1797404089428419500.exe 安装、升级回滚自检及对应便携包的 check_ui、check_native、check_personal 通过。桌面巡检截图 work/ui45-installed.png。Web 构建页使用隔离登录响应，临时本地网络权限首次拒绝，授权后真实配对、运行与截图通过，见 work/ui45-paired.png。未部署网站。首次模拟模型因响应长度不明超时，修复本地替身后验证图片请求，未调用真实模型。
+
+pytest drivers/gui/tests tests/unit/test_performance_series.py 启用真实 Chromium 共 72 项通过，Ruff、mypy 191 个源文件通过。模型替身验证只发送指定图片、模型变化拒绝；自动化信号验证同范围复测与重复拒绝。真实模型待用户批准调用；真实 Codex、WorkBuddy 需分别在授权应用中修复并核验新旧报告。
+
+独立验证使用 npm install --prefix work/ui-independent --ignore-scripts swagger-ui-dist@5.17.14 后执行 scripts/check-ui-app.py。修正样例服务器的 UTF-8 声明后，HTTP 发行文件自动发现成功，四个环境均完成一个展开还原，12 个控件实例验证 4 个。work/ui-independent/reports/658664b62bde4cb6a1708ce32debc4bd 仍因跨来源拦截 INCOMPLETE。同目录加 isolated- 前缀的隔离报告使用相同静态文件，四次验证无告警。未访问业务接口，未对 ERP 发起流量。复杂业务流程、独立真实登录与外部 Agent 仍待验。
+
+
+<a id="w4uitour"></a>
+
+## 2026-12-16 · W4.UI.2–10 本地受控 UI 巡检
+
+[使用和复现](ui-testing.md) · [决策与兼容性](adr/0019-ui-tour.md) · [驱动](../drivers/gui/src/testos_gui/tour.py) · [规则](../packages/kernel/src/testos_kernel/ui_review.py) · [命令](../apps/cli/src/testos_cli/ui_tour.py) · [验收测试](../drivers/gui/tests/test_ui_tour.py)
+
+Windows 开发机，Playwright Chromium、Firefox 和 WebKit，1366×768、390×844 CSS 视口，亮暗主题，axe-core 4.10.3。每版 12 组、两个离线页面、24 个页面实例。每版初始控件共 36 个实例，验证 12 个折叠控件；其余 24 个导航链接只记录目标和遍历关系，没有点击验收。移动视口不是移动真机。无独立项目或 ERP 验收。
+
+| 版本 | 本机 work/ui-final/ 下运行目录 | 结果 |
+| --- | --- | --- |
+| 基准 | tour-6ae74921a21940878987abb221d0424e | OBSERVED，12 次已批准操作符合预期 |
+| 故障 | tour-342610c2467644f4afd600a53b605614 | REVIEW，12 次展开失败，24 页出现视觉变化，12 页有脚本异常 |
+| 恢复 | tour-4a54d0c2548b4917909c90ee5df459b5 | 同一计划及基准，原现象在本范围内未复现 |
+
+每个目录保留 report.html、plan.json、tour.json、agent.json、图片与 manifest.json。故障版报告 72 张图片在两种报告宽度下可解码且无横向溢出。首次基准暗色链接对比度不足，修正样例后重建基准。横向溢出未必改变可见像素，另加 60 px 标题错位才验证图像比较。初次模拟模型缺少下一步建议被拒，修正测试返回格式，保留越界引用拒绝测试。
+
+- .2–.5 限于精确登记的 GET 路径、初始状态与批准的原生折叠和弹窗。ui-1 包含 UI-001 至 UI-015 及控制台事件。复杂组件只生成待确认方法。未测不能作为通过。涵盖导航循环、深度、范围、缺引擎、遮挡、持续加载标记、弹窗和视觉证据损坏等，未逐条证明规则在不同真实项目上的误报率。
+- .6、.7、.10 已验证上述环境矩阵、截图及不可比路径。没有证明跨机器字体一致、登录态业务流程或移动真机能力。
+- .8 诊断仅处理聚合指标；通过模拟服务校验权限调用顺序、配额、最小输入和证据引用。真实服务由用户此前决定暂缓，待允许配置和调用后检查结果与证据一致性。未上传截图。
+- .9 只用测试替身写入修复信号，确认一次同范围复测与原失败保留。未启动编程 Agent。待独立客户端读取反馈、修改本地应用并触发复测，核对真实改动与两次记录。
+- 设置 TESTOS_RUN_GUI_INTEGRATION=1 和项目 PLAYWRIGHT_BROWSERS_PATH 后运行 python -m pytest drivers/gui/tests tests/unit/test_performance_series.py -q，70 项通过。Ruff 通过，mypy 187 个源文件通过。CLI 和本地 HTML 报告交付，未改桌面或 Web 页面。W4.3 仍等待 ERP 环境确认。
+
+<a id="w4ui1"></a>
+
+## 2026-12-16 · W4.UI.1 本机单页采集验证
+
+[用法与边界](ui-testing.md) · [命令](../apps/cli/src/testos_cli/ui_inspect.py) · [驱动](../drivers/gui/src/testos_gui/inspection.py) · [正反例](../drivers/gui/tests/test_ui_inspect.py)
+
+Windows、仓库 Python 环境、Playwright Chromium。设置 PLAYWRIGHT_BROWSERS_PATH 指向 work/browsers、TESTOS_RUN_GUI_INTEGRATION=1 后执行 python -m pytest drivers/gui/tests -q，34 项通过。Ruff 与 mypy 通过。内置样例 work/ui/ui-de40f619c2a64ecd85960108d13d0216/report.html 捕获脚本异常、控制台错误、404、损坏图片及横向溢出，REVIEW 符合预期。离线正常页无告警。回环测试验证预算、受限请求、连接中断、遮挡、内容最小化及证据校验。
+
+初跑发生连接重置、额外脚本请求及拦截次数偏差。测试服务器改用 HTTP/1.1 和明确响应长度，旧静态页限制脚本；本机观测到 local.adguard.org 脚本注入，未放宽运行授权。阴性对照使用离线文档，跨来源与写请求分别验证。事件不能等同缺陷计数。
+
+尚未验证独立应用、全站探索、业务判定、真实模型或客户端界面。下一项 W4.UI.2 在确认范围内建立导航与状态地图。ERP W4.3 按用户要求等待环境协调，未对 ERP 发起流量。
+
+<a id="w42"></a>
+
+## 2026-12-16 · W4.2 本地多轮性能对比通过
+
+Windows 本机 k6，2 VU，3 对交替执行，独立只读会话。6 次单次验收全部通过，订单查询各轮 P95 中位数从 27.14 ms 升到 126.79 ms，超过允许增幅 10%，HTTP 和流程失败率均为零，最终 BLOCK 符合注入延迟的预期。首次实验错误使用 VERIFIED 标签，已改为 LOCAL_FIXTURE 并重跑。以本地 work/w42/orders-4bf3671e49ae42aabfd727d6bbd2d32e/ 的 plan.json、comparison.json 和 report.html 为准。[复现方法](test-drivers.md) · [判定设计](adr/0017-performance-series.md)。
+
+[多轮专项](../tests/unit/test_performance_series.py)、回归比较、采样和内核共 59 项通过。Ruff、mypy、两端前端构建和共享界面检查通过。浏览器检查先出现同名文本定位歧义及驱动弹窗圆角像素差异，改为定位表格单元、单独核验圆角并对页脚逐像素比较后通过。Web 与桌面前端用固定样本检查导入、退化值、亮暗主题（work/w42-*.png）。未打包试用新 EXE，未调用真实模型，未运行外部流水线。
+
+W4.3 仍待环境负责人确认多会话授权、隔离账号、业务判据、负载上限和恢复方式。外部版本切换由流水线负责。
+
+<a id="w41"></a>
+
+## 2026-12-15 · W4.1 本地多步业务采样
+
+Windows、Python 3.12、k6 2.4.0。使用[只读会话用例](../drivers/k6/tests/test_session.py)和[测量判定用例](../tests/unit/test_workflow_sampling.py)。首次三组均计划 2 VU，实际参与流程的只有 1 VU，原检查把多轮不同 Cookie 当作充分证据。修正初始负载后，正常、身份错配和身份缺失三组均观察到 2 VU，正常组流程失败率 0，另两组为 100%，三组 HTTP 失败率均为 0。模拟缺少参与编号、参与人数不足或流程数不足时不作通过判定。
+
+[适配器 0.4.0](test-drivers.md) 新增可选门槛，经场景 API 配置，未改客户端表单。旧绑定按[兼容方案](adr/0016-workflow-sampling.md)处理。修正 uv 工作区误收非 Python 客户端与共享包的问题，离线锁文件检查、Ruff 和 mypy 均通过。
+
+本机记录在 work/w4-verify.txt（初始 3 项失败）、work/w4-fixed.txt（修正后 59 项通过）、work/w4-repeat.txt（扩展组两项无法创建临时目录）、work/w4-final.txt（使用常规 Windows 临时目录后 66 项通过）。复验时设置 K6_BIN、PLAYWRIGHT_BROWSERS_PATH、TESTOS_ERP_E2E=1 和 K6_NO_USAGE_REPORT=true，执行以下命令。
+
+```powershell
+uv run pytest drivers/k6/tests packages/kernel/tests packages/contracts/tests tests/unit/test_workflow_sampling.py tests/acceptance tests/unit/test_order_lab.py -q
+```
+
+当前仅验证本机流程参与度，没有测量独立账号数、同时在途请求或客户容量。下一项 W4.2 固定计划复跑与版本比较。W4.3 需要项目负责人确认授权环境、账号、负载、阈值和恢复方案。
+
+## 2026-12-15 · Phase 4 启动
+
+按用户决定暂缓 A3.3 和 A3.5，保留 Codex 项目，先做 W4.1 本地多步业务测量。以下为历史记录。
+
+<a id="a3-1215"></a>
+
+<a id="a34-disconnect"></a>
+
+## 2026-12-15 · A3.4 解绑通过，A3.5 本地回归通过，阶段保持开放
+
+Windows，Python 3.12.11。核对[第三轮真实检查](#a34-real)原编号后，对三个 A3 WorkBuddy 试用项目分别执行 testos disconnect。三处状态均为 DISCONNECTED，当前结论为空，项目配置无 TestOS 命令。原有三个 Stop 和一个 PostToolUse 调用均被拒绝。比较解绑前后文件摘要，六份历史记录、原始回执、报告、验收规则和实现均未改动。早期两轮未通过仍计入试用历史。
+
+### 本机验证范围
+
+- 默认 pytest 收集 343 项，313 项通过，30 项按环境跳过。按用例名称对照补跑记录，所有 343 项均有通过结果。保留 pytest-asyncio 和 Starlette 的弃用提醒。Ruff 全仓、mypy（177 个源文件）、Web 类型检查及生产构建均通过。
+- 使用独立 PostgreSQL 18 临时数据库并迁移到 head，配套 Chromium、k6 和仅监听回环地址的参考服务。按 CI 指定 TESTOS_DATABASE_URL、TESTOS_RUN_INTEGRATION、TESTOS_TARGET_URL、TESTOS_RUN_GUI_INTEGRATION、K6_BIN 和 PLAYWRIGHT_BROWSERS_PATH。pytest tests/integration drivers/gui/tests drivers/k6/tests/test_session.py 共 46 项通过，其中 27 项补齐默认跳过。开启 TESTOS_ERP_E2E 后 pytest tests/unit/test_order_lab.py 三项通过，新增一项，使用本机样例。
+- 两项 tests/e2e 首次在“保存场景”按钮禁用时超时。全新隔离环境需要先在临时租户登记本机执行节点、连接 k6、完成自检并启用。确认 READY 后，用临时账号、本机 API、Worker、Web 和参考服务开启 TESTOS_RUN_CONSOLE_E2E，原两项用例重跑通过。临时服务已关闭。未调用客户 ERP 或外部模型。
+- 本机未入库的日志位于 work 下，分别为 a3-full-1215.txt、a3-integration-1215.txt、a3-order-1215.txt、a3-e2e.txt（首次失败）、a3-e2e-ready.txt（复测）。
+
+### 尚缺的验收证据
+
+A3.3 的 Codex 试用项目目前只看到初始化的 manual / BLOCK。用户需在该项目的新会话审核 Hook 并触发一次[试用](agent-quickstart.md)。维护者核对原始失败、同会话提示、同策略复测、重复事件和解绑后再评审 A3.5。自动化协议用例和 WorkBuddy 结果不能替代这项验证。
+
+<a id="a34-real"></a>
+
+## 2026-12-15 · A3.4 WorkBuddy 桌面端真实编辑反馈通过，解绑待验
+
+Windows 独立试用，按[编辑反馈步骤](agent-quickstart.md#workbuddy-desktop)操作。客户端回复的两个编号与本地历史一致。18:36:33 首次编辑触发 PostToolUse，检查 `6ae2b7906afb46f499b5faade6d17a08` 为 BLOCK，输入 10000 分，预期 false，实际 true。18:36:40 第二次编辑触发 PostToolUse，检查 `3b697144e5474e4f986929250e848b7c` 为 PASS，failure_id 指向前次失败。两次策略指纹一致，快照不同。Git 仅显示 checkout.py 的参数重命名与比较符修复。结束事件命中重复记录，历史仍为一次手动初始化和两次自动检查。只读查询为 CURRENT / PASS，保留接入现场待解绑核验。
+
+仅确认本次固定规则的反馈、修复和复测。该样例已公开预期，不能推断独立缺陷发现率。Codex 真实会话及阶段评审仍待完成。
+
+<a id="a34-edit"></a>
+
+## 2026-12-15 · A3.4 编辑后立即反馈，真实会话待验
+
+WorkBuddy 桌面项目显式开启反馈后，在 Edit、Write 或 MultiEdit 完成时以 PostToolUse 追加反例和本次检查编号。Stop 保留兜底检查。CLI 与显式绑定项目的 MCP 状态工具返回 checked_at_event，可区分具体检查来源。旧项目未迁移，先前真实 BLOCK 编号保持不变。
+
+Windows 本机运行下文同一组八个测试文件，45 项通过。Ruff 相关检查和 mypy（177 个文件）通过。[新增协议用例](../tests/unit/test_agent_hook.py)覆盖事件筛选、重复 Stop、失败期间限一次提示、同策略关联复测、解绑保留其他 Hook。模拟事件无法证明桌面端把内容交给模型。
+
+[新版独立试用](agent-quickstart.md#workbuddy-desktop)初始只有 manual / BLOCK。用户在 WorkBuddy 新会话中触发后，由维护者对照模型回报的编号和实际检查历史。还需确认仅修改实现、同策略复测、未额外提示、重复事件及解绑。未完成前 A3.4 保持开放。
+
+<a id="a34-desktop-stop"></a>
+
+## 2026-12-15 · A3.4 桌面端对照触发成功，自动修复未通过
+
+Windows 上按[桌面端对照步骤](agent-quickstart.md#workbuddy-desktop)使用独立目录和 `.workbuddy/settings.local.json`。18:17:14 WorkBuddy 在回答结束时启动 TestOS。18:17:18 检查 `401d8b785bfe4197aeaf5206f1388314` 记录 workbuddy / BLOCK，输入 10000 分，预期 false，实际 true。客户端处理了失败原因，随后明确记录不继续对话。状态查询为 CURRENT，回执为 CHECKED，无修复或复测记录。未手动补跑、修改试用代码或解绑。
+
+此结果仅证明该次桌面会话触发和客户端收到反例。继续请求不等于模型已接收。维护者需验证客户端支持的反馈方式，再由用户在同一对话验证修复、按原规则复测和解绑。人工提示后的修复单列，不能计为自动继续。
+
+## 2026-12-15 · A3.4 首轮真实会话未通过
+
+WorkBuddy 已在目标目录重命名参数，保留原比较符。项目日志显示 Stop 执行了内置插件，未见 TestOS 命令。TestOS 只保留初始 manual / BLOCK，代码变更后状态为 STALE，无当前结论或客户端回执。尚不能断定原因是路径、权限还是客户端策略。
+
+新增[仅供隔离试用的目录对照](agent-quickstart.md#workbuddy-desktop)，默认配置不变。桌面版对照项目初始为 manual / BLOCK，待用户在新会话中触发，维护者复核回执和原始失败。Windows 下 test_agent_hook、test_start 和 test_agent_status_mcp 共 17 项通过，含模拟 Stop。A3.4 尚未验收。
+
+## 2026-12-15 · Phase 3 本地协议验证
+
+用户批准提前开始 A3，L2.8 的独立试用仍未完成。正式盲测和个人真实模型依旧待验。下方旧阶段判断均为当时记录。
+
+- A3.1 在 Windows、Python 3.12.11 下，CLI、Stop 和显式绑定项目的 MCP 共用当前状态与证据检查。首次 MCP 查询卡在 tools/call，限时复现后将 Git 的标准输入与协议管道隔离。原 SDK 客户端和独立 JSON-RPC 子进程均已复测通过。见 [状态查询用例](../tests/unit/test_agent_status_mcp.py)。
+- A3.2 使用隔离项目和模拟 Stop 消息，分别验证两种协议的失败提示、重复事件、失败编号关联、原记录缺失、更新代码、接入变更及解绑重连。另核验固定回归、补充样例及变异计划。重跑测试套件仍须经过原审批路径。详见 [接入测试](../tests/unit/test_agent_hook.py) 和 [证据有效期](adr/0015-agent-evidence.md)。
+- A3.3–4 两个全新试用项目初始均为 manual / BLOCK，没有收到客户端事件。旧试用目录只找到手动记录。用户需在真实客户端检查并启用项目配置，在独立会话中触发。维护者按[试用指南](agent-quickstart.md)核对反馈是否送达、是否需要人工继续、修复范围、相同策略下的复测编号、重复事件和解绑。不得提交会话原文。A3.5 等待两端证据。
+
+本次仅运行以下八组专项测试，42 项通过。Ruff 相关检查和 mypy（177 个源文件）通过。未运行全仓回归或生产环境测试。
+
+```powershell
+uv run pytest tests/unit/test_agent_hook.py tests/unit/test_agent_status_mcp.py tests/unit/test_start.py tests/unit/test_local_acceptance.py tests/unit/test_project_center.py tests/unit/test_project_review.py tests/unit/test_runtime_review.py tests/unit/test_static_review.py -q
+```
+
+<a id="l2-review-1215"></a>
+
+## 2026-12-15 · 进入 Phase 3 前复核
+
+**验收决定为保留 Phase 2。** L2.1–7 本机检查通过，L2.8 未取得独立试用记录。需要未参与开发者在无开发工具和密钥的干净 Windows x64 上使用 WebView2，记录从打开程序到可操作及看到报告的时间，分别对照 30 秒、3 分钟目标。还要解释样例、导入可信项目、复测和核对恢复。填写[空白表](l2-windows-trial.md)后评审。真实模型按用户选择暂缓。Phase 1 的独立盲测仍另列。
+
+- 候选 1797306878170879900，安装包 SHA256 为 03D9F2555E37C18AE423233B032065F028F78B0D02207EBA971B20D45AD026DF。仅本机，未签名、未提交发布。打包目录与源码 bridge.py 校验一致。
+- 原安装验证使用同一包模拟 prior 和 latest。这次另在临时目录调用 1797300364649880700 与新包各自的安装逻辑，核对主程序、运行桥接文件哈希与两个快捷方式的目标，运行 check_native.py 分别打开当前和上一版本及团队回环窗口。未操作真实开始菜单，未验证实际用户数据迁移。
+- 保留失败记录。原候选 1797305447162581200 和旧包从较深目录运行 --smoke 均返回 2。复现为 project_engine.save_scan 写入 scan 文件时 Windows 路径过长。常规存储路径下同一包 UI 与个人模型检查通过。新包仅对原生自检证据目录使用 Windows 扩展路径，保留授权和证据归属校验。重复深目录安装和自检成功，报告路径 264、271 字符。本项不证明任意项目或第三方工具支持超长路径。
+- check_ui.py 新增无账号、无模型的样例确认执行，验证 BLOCK、test_retry.py，刷新桌面前端后从历史核对相同报告和计划 ID。check_personal.py 以临时用户目录、最小 PATH 验证进度、凭据、确认、模拟规划与诊断及离线报告。本机桥接与识别耗时 1.53 秒，样例报告 8.97 秒，不计人类操作、安装或完整窗口启动时间。
+- 共享源码检查和跨端明暗主题检查通过。Ruff、全仓 mypy 177 个源文件、Rust 原生单测 1 项通过。单独对桥接做类型检查时缺内核类型路径，补全 MYPYPATH 后通过。默认 pytest 304 通过、30 跳过、1 警告。浏览器首次使用系统默认目录 5 项失败。指定仓库 work/browsers 及 work/tools/k6 内的配套版本，开启 TESTOS_RUN_GUI_INTEGRATION 和 TESTOS_ERP_E2E 后，浏览器、会话与本地订单用例 10 项通过，其中 1 项与默认组重叠。合计 313 项不同用例通过、21 项未跑，涉及独立数据库和本地登录服务等集成。
+
+<a id="shared-pages-1215"></a>
+
+## 2026-12-15 · Phase 2 公共页面与交互验收
+
+Windows x64 候选 1797305447162581200。安装包 SHA256 为 E6F296B3DE744ED57C09FB35F5B49486EBD03A403F6B842A4961F21AE606CE6D。[共享边界与复验命令](adr/0013-shared-ui.md) · [源码审计](../scripts/check-shared-ui.cjs) · [跨端回归](../apps/desktop/check_web_models.py)。
+
+- 扫描 Web 39、桌面 16 个 TypeScript 源文件，发现两端直接使用 22 个共同功能组件。折叠空白后未发现跨应用完全相同、长度至少 120 字符的 JSX 块。保留的同名样式类主要用于链接、按钮、提示、操作栏和平台菜单。这项检查无法识别所有语义重复。
+- 两端编译与构建通过。Edge 对照 40 处元素的明暗主题样式，验证命令搜索、最近项目与未选项目入口、任务、资产、驱动详情、运行历史、证据、模拟诊断、报告、主题、权限与设置。1100 像素宽度下验证助手拖动、键盘调宽、收起和恢复。修复了桌面项目卡片样式覆盖、窄屏助手被裁切、无计划时显示复测操作和诊断标题重复。
+- 首轮驱动样例缺少 settings，补全后重测。两端弹窗内容高度不同，直接截取按钮和对齐整数坐标均未能得到相同像素。保留自然布局截图，额外在相同弹窗尺寸下核对整个页脚，两种主题均通过。未做全页像素等同判定。
+- 本机临时安装、升级、回退、打包桥接、原生与团队窗口、离线报告和隔离模拟模型通过。样例报告单次 7.83 秒。未调用真实模型、未发布，未以 UI 验收代替独立试用。当前唯一待验入口仍为 L2.8，需独立试用者在干净 Windows 上记录首次启动和取得报告的用时及问题。
+
+<a id="shared-ui-1215"></a>
+
+## 2026-12-15 · Phase 2 共享界面复核
+
+Windows x64 本地候选 1797302842257587600，安装包 SHA256 为 77C2911FFB1062AEBECCCD7E09F9FB8859005C8D2633D4542065814AD29A53A7。[迁移边界与复验步骤](adr/0013-shared-ui.md)。
+
+- Web 生产构建、桌面类型检查与打包通过。Edge 对照两端构建，检查 13 类元素在两种主题下的计算样式、Web 设置权限与三档宽度。仅比较指定属性，未做整页像素等同性判定。首次脚本因浏览器上下文不能复用中断，改用显式上下文后完整通过。
+- 临时安装升级与回退、check_ui.py、check_native.py、check_personal.py 均通过。个人模型使用本机模拟服务，样例报告本机单次 7.50 秒。未调用真实模型，未更新线上版本。
+- 仍停留在 L2.8。待独立试用者在干净 Windows 上记录首次启动、首次报告用时与遇到的问题后再作阶段验收。
+
+## 2026-12-15 · L2.8 选测修复复核
+
+Windows x64 候选 1797300364649880700，安装包 SHA256 为 8CB1219CFAC4A3B07504A1D02C17465D1BDEAB74FFB370BC7498F22D6FDA91E7。[设计与回退](adr/0014-suite-resources.md) · [回归用例](../tests/unit/test_suite_resources.py)。
+
+- 用打包桥接选择项目 .venv 生成全仓计划，67 个入口，需求提取达到上限，未声称 67 个入口全部经 EXE 执行。在独立目录按新计划复制原两项及其声明文件并保留目录结构，使用仓库 testos.suite.json。支付验收 3 项、Agent Hook 6 项，两轮均通过并回读一致。此前失败保留在原记录中。
+- 本机证据在用户文档 Codex/TestOS-L28-1215/repair 下的 full-plan.json、isolated-plan.json、packaged-report.json 及 regression.txt。全仓 pytest 启用本地 Chromium、k6 会话和 ERP 示例，313 通过，21 跳过，1 警告。未启用独立数据库等集成。Ruff、mypy、桌面类型检查、桌面 UI、原生窗口与临时安装升级回退检查通过。
+- 真实模型依用户选择暂缓，仍须独立试用者在干净 Windows 完成 L2.8，未转段。
+
+## 2026-12-15 · L2.8 前置验证
+
+[本机复核与未判定项](local-validation-20261215.md) · 新候选 1797299383020846300 增加收集失败与缺失文件提示。启用本地驱动回归 304 通过、21 跳过。保留独立试用待验，暂缓真实模型及发布。
+
+## 2026-12-15 · L2 共用界面候选版
+
+Windows x64 构建 1797297988667407000。安装包 SHA256 为 1B4E7BA526B8748711D79D9C009DC4CAD1943C3B7D8E517FE94453E6A98C3517。共享组件与保留差异见 [ADR 0013](adr/0013-shared-ui.md)。
+
+Web 生产构建、桌面类型检查和打包、Ruff、mypy 通过。check_web_models.py 验证模拟权限及两端亮暗主题样式，Web 验证 390、820、960 像素布局。check_ui.py 验证本机模型及桌面操作，check_personal.py 的离线样例 7.99 秒生成预期阻断报告，check_native.py 和临时安装、升级及回退快捷方式检查通过。使用模拟服务，未验证真实计费模型或线上环境，未完成 L2.8。下一项仍由独立试用者在干净 Windows 机器完成 [试用记录](local-pilot.md)。
+
+
+## 2026-12-14 · Phase 2 本地候选版
+
+[唯一清单](../TASKS.md) L2.1–7 已做本机范围验证，L2.8 保持待验。详见[试用步骤](local-pilot.md)及[安装与数据边界](adr/0012-personal-desktop.md)。Phase 1 正式盲测暂存，未认定通过。
+
+Windows x64 构建 1797255168335273200，安装包 SHA256 为 3877F9AD2B9E1CD3794D2A49BE9DA00757EDDBBC0531493F1A2C9C8249A459F4。
+
+- 默认 pytest 294 通过、30 跳过。另设 TESTOS_ERP_E2E、TESTOS_RUN_GUI_INTEGRATION、K6_BIN 和浏览器路径，订单样例、浏览器和 k6 会话组 12 通过，与默认组有交集。Ruff、mypy、桌面类型检查通过。外部数据库等集成未运行。
+- 用打包目录作参数运行 apps/desktop/check_ui.py 和 check_native.py。Edge 自动化覆盖初次试跑、添加和删除模型、审批、报告和诊断入口。原生冒烟覆盖本机执行和模拟团队窗口。
+- apps/desktop/check_personal.py 在临时配置和仅含 System32 的 PATH 下验证离线 BLOCK 报告、进度读写及清理、配置切换、密钥保护、修改地址、预览过期、原文规划、无效证据拒绝及整数补测草稿。使用回环协议替身，未验证真实供应商、模型效果或此次生成草稿的执行。
+- 安装包 --verify 在临时目录以相同载荷模拟两版安装、重复运行和回退快捷方式。核对安装副本主程序哈希后再次运行 check_personal.py，启动桥接至扫描完成 1.11 秒，至样例报告 8.44 秒。无用户点击时间。未验证跨真实历史版本升级、全新系统、人工试用或签名分发。
+
+## 2026-12-14 · 公开项目验证收尾
+
+[公开项目报告](public-validation-20261214.md)记录一项真实异常和三项人为变异。日程原版与恢复版各 4/4 次阻断，修复对照 4/4 次通过。价格四组输入与四种版本共 16 个组合复跑一致。无正式独立增益结论。用户确认暂缺独立交接资源，正式 V1 等待交接。
+
+## 2026-12-14 · V1 公开样本接入复测
+
+Windows Python 3.12，沿用 [Scheduler 196832f](https://github.com/llazzaro/django-scheduler/tree/196832fc37d016163badddbd5646b302d61e592c) 和 [Oscar 4.0 官方价格测试](https://github.com/django-oscar/django-oscar/blob/4.0/tests/integration/core/test_prices.py)。外置环境由 --python 指定。项目中心分别重复通过 177 和 6 项。Oscar 发行包排除工厂辅助文件后没有可执行测试，单独运行的官方文件不代表整库。人工价格补测仍为 INCONCLUSIVE，现能定位 TypeError 与空值运算。详见[使用边界](project-center.md)。
+
+默认 pytest 294 通过、30 跳过，Ruff、mypy、桌面类型和界面回归通过。[新增测试](../tests/unit/test_native_project.py)覆盖环境变化、异常、跳过与模拟 AI 草稿。未验真实模型、外部数据库、双客户端、生产环境或独立盲测。
+
+## 2026-12-13 · 审计快照
+
+**审计当时为 Phase 1，V1 等待独立材料，未转段。** [唯一执行清单](../TASKS.md) · [本轮审计、能力账本与复核](audit-20261213.md) · [实验条件](benchmark.md)。本地默认 290 通过、30 跳过。ERP 组 3 通过，浏览器与 k6 组 9 通过，组间有交集。以下各试验数字按原验证范围保留。
+
+[本地 CLI 验收试验](adr/0011-independent-checks.md) · 新增需求匹配、AI 用例导入和一次修复复测。真实 Codex 合成试验两组各发现 2/2，正常样本各通过 1/1，新增发现 0。双客户端仅验证 Hook 协议，未完成真实客户端联调、TestOS 在线模型端到端或独立盲测。
+
+[Alpha 20261213](local-pilot.md) · [同站点会话](adr/0010-desktop-session.md)、首页快速执行、候选需求选择、人工交接与合成基准。默认 pytest 287 通过、30 跳过，临时 PostgreSQL 与 k6 组 16 通过、7 跳过，浏览器、AI 工作流和样例 ERP 组 33 通过，各组有交集。桌面交互、同窗切换与模拟会话传递通过。未验证真实线上账号、付费模型、独立 Agent 盲测、签名更新和跨机生产发布。
+
+[同窗与同步](adr/0009-desktop-sync.md) · 桌面同窗切换和离线草稿已本地验证。[隔离联调](../apps/desktop/check_cloud.py)覆盖三类资产、版本冲突、AI 任务列表、节点心跳、状态模型对比和错误回传拒绝。生产部署、真实模型和跨机器长时运行未验证。
+
+[桌面与团队工作空间](adr/0008-team-workspace.md) · 本地主页、应用栏和证据标签复用 Web 样式。团队功能在线使用。原生窗口验证见 [check_native.py](../apps/desktop/check_native.py)，不覆盖线上登录或服务端任务执行。
+
+[Windows 桌面端](adr/0007-tauri-desktop.md) · 本机 Tauri 原生检查覆盖订单重试、SQLite 链路、静态变异和退款对照。[Edge 界面检查](../apps/desktop/check_ui.py)覆盖执行确认、证据、历史与主题和语言切换。未验证真实模型、全新 Windows 环境或其他操作系统。
+
+2026-12-13 · 工作区快照 · [优先级](../ROADMAP.md) · [统一架构](architecture.md)
+
+“已验证”仅覆盖下表中的测试条件。历史设计中的完成时间和演示记录不代表生产能力。新增能力请同时更新验证入口和未覆盖项。
+
+| 能力 | 代码和验证入口 | 已有范围 | 下一处缺口 |
+| --- | --- | --- | --- |
+| 实测链路和智能补测 | [工作台](project-center.md)、[采集](../apps/cli/src/testos_cli/observations.py)、[补测与等待验证](../tests/unit/test_desk_ai.py) | Python 模块与 SQLite 授权、HTTP 尝试、Node 加载、单参数整数补测、显式等待一次复测 | 本地替身及外部生成用例导入已验证，真实客户端自主编辑和分布式归因尚未验证 |
+| 本地项目中心与回归 | [使用说明](project-center.md)、[选测](../apps/cli/src/testos_cli/project_impact.py)、[复测](../apps/cli/src/testos_cli/project_suite.py)、[测试](../tests/unit/test_project_center.py) | 项目索引、依赖链、Git 变更、历史风险、隔离副本重复执行、只读 Hook、待确认需求草案 | 仅静态依赖、有限文件数，未覆盖团队环境与完整模型评测 |
+| 运行时变异与修订 | [范围及试验](runtime-mutation.md)、[执行器](../apps/cli/src/testos_cli/runtime_review.py)、[跨语言测试](../tests/unit/test_runtime_review.py) | pytest、Node 24、受控补测草案、只读 Hook 与固定断言复测 | 仅本地 CLI，未测真实模型及客户端自动触发 |
+| 静态变异与判定来源 | [操作说明](project-review.md)、[变异内核](../packages/kernel/src/testos_kernel/mutation.py)、[回归用例](../tests/unit/test_static_review.py) | 单参数整数表达式、AI 原文定位、方法缺口提示、静态计划 Hook 复核 | 通用运行时变异、真实客户端与模型联调待验证 |
+| 从成对断言补测 | [提取器](../apps/cli/src/testos_cli/sequence_pairs.py)、[对照测试](../tests/unit/test_sequence_pairs.py)、[验证记录](project-review.md) | Python 序列与迭代器的边界一致性，固定回放，跟踪差异消失及重现 | 仅支持受限语法，外推差异需人工确认 |
+| 通用验收描述 | [共享契约](../packages/contracts/src/testos_contracts/verification.py)、[契约测试](../tests/unit/test_verification.py) | 本地计划描述和 Worker 报告共享五维字段 | 未合并调度器，旧报告不回填 |
+| 本地独立验收 | [适配器](../apps/cli/src/testos_cli/verification.py)、[验收入口](../apps/cli/src/testos_cli/accept.py)、[支付回归](../tests/unit/test_acceptance_plan.py) | ERP、支付回调、受限整数谓词，保留审批摘要和复测 | 新意图仍需接入匹配、预览和报告逻辑 |
+| ERP-017 | [场景](../examples/erp/README.md)、[真实回归](../tests/unit/test_order_lab.py) | 隔离订单、浏览器、HTTP、k6、SQL，对账和清理；P95 仅观察 | 参考业务，不能外推到客户 ERP 或性能达标 |
+| 性能与浏览器 | [Worker](../apps/worker/src/testos_worker/service.py)、[第三方驱动测试](../tests/unit/test_driver_registry.py) | 原生场景、绑定和判定保留，结果附范围描述 | 多用户登录协议和业务阈值需按目标验证 |
+| 有效性 | [整数规则内核](../packages/kernel/src/testos_kernel/strength.py) | 整数边界、比较符变异、反例 | 已有受限状态探索和变异试验，通用有效性与独立盲测待验 |
+| Agent 和 AI | [项目 Hook](../apps/cli/src/testos_cli/agent_hook.py)、[意图接口](../apps/api/src/testos_api/independent.py) | 受控调用、固定复测、反馈文件 | 真实双客户端闭环与独立增益未证明 |
+| 本地产品 | [启动菜单](../apps/cli/src/testos_cli/start.py)、[现有运行方式](local-runtime.md) | 开发环境可用，工作台有服务和数据库依赖 | 已有 Tauri 便携原型和离线示例，干净机器免开发环境及新手独立复测待验 |
+| 设备和团队接入 | [受限同步](adr/0009-desktop-sync.md) | 已试做同步和有限状态机节点 | 未验证通用物理设备、分布式压测或公开托管 |
+
+## Phase 1–4 首轮试验
+
+[操作说明、计分与边界](local-pilot.md) · [状态验证内核](../packages/kernel/src/testos_kernel/machines.py) · [校准实验](../apps/cli/src/testos_cli/model_lab.py) · [离线窗口](../apps/desktop/src/main.tsx) · [Hook 测试](../tests/unit/test_agent_hook.py) · [会话测试](../drivers/k6/tests/test_session.py)
+
+- 独立验收增加 JSON 状态模型，支持项目规则固定和原计划复测。六项合成缺陷的检出数与四步穷举相同。仍需独立盲测。
+- Windows 便携原型支持本地模型项目、内置示例、SQLite 历史。构建机上隔离启动已验证，陌生人和纯净虚拟机尚未验收。
+- 双客户端 Stop 协议子进程测试已覆盖模型变更、反馈、去重和解绑，未替代真实客户端。
+- k6 多步场景新增同一迭代内 JSON 身份一致性检查，真实回环服务已验证。未开展客户压力测试。
+
+## 陌生项目接入
+
+[试验结果与使用说明](project-review.md) · [扫描](../apps/cli/src/testos_cli/project_scan.py) · [执行](../apps/cli/src/testos_cli/project_engine.py) · [回归](../tests/unit/test_project_review.py)
+
+已接入普通文件夹、Python 文档样例与受限边界生成、固定复测、项目证据历史、两种只读反馈适配器。两个公开源码包共 137 条检查，136 条一致，1 条推断边界待确认。真实模型、实际双客户端会话和正式盲测未验收。
+
+## 本地复核
+
+在已安装工作区依赖的项目根目录执行：
+
+~~~powershell
+uv run --no-sync ruff check .
+uv run --no-sync mypy packages apps drivers testing
+uv run --no-sync pytest -q
+~~~
+
+已安装 Chromium、Playwright 和 k6 后单独打开真实 ERP 检查。默认仅使用本地 SQLite 和内存缓存，不设置外部数据库或缓存环境变量。
+
+~~~powershell
+$env:TESTOS_ERP_E2E = "1"
+try { uv run --no-sync pytest tests/unit/test_order_lab.py -q }
+finally { Remove-Item Env:TESTOS_ERP_E2E }
+~~~
+
+通过条件为基线通过、候选拦截、预置对照通过，库存依次为 92、83、92，账差为 0、89100、0 分，候选和对照共享计划且原始失败可读。运行环境不足的跳过项须单列。完整测试能力对照须按[实验设计](benchmark.md)另行执行。

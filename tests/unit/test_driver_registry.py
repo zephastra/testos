@@ -1,4 +1,5 @@
 import hashlib
+import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
 
@@ -139,7 +140,12 @@ def test_third_driver_uses_generic_worker_and_pinning(monkeypatch, tmp_path, fai
         service.execute(run.id)
         assert Driver.executions == 1
         assert run.outcome.value == "PASS"
-        assert (tmp_path / run.id / "report.json").is_file()
+        report = json.loads((tmp_path / run.id / "report.json").read_text(encoding="utf8"))
+        view = report["details"]["verification"]
+        assert view["gate"] == "PASS" and view["evidence_ref"] == run.id
+        assert view["plan"]["drivers"] == ["third"]
+        assert view["plan"]["metrics"] == ["http_req_failed"]
+        assert view["plan"]["plan_ref"] == run.config_hash
 
 
 @pytest.mark.parametrize(

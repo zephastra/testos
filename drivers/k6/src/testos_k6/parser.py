@@ -64,12 +64,17 @@ def parse_points(
         if payload.get("type") != "Point":
             continue
         data = payload.get("data", {})
+        tags = data.get("tags") or {}
+        dimension = (
+            tags.get("testos_vu") if payload["metric"] == "testos_workflow_failed"
+            else tags.get("operation")
+        )
         points.append(
             (
                 payload["metric"],
                 _timestamp(data["time"]),
                 float(data["value"]),
-                (data.get("tags") or {}).get("operation"),
+                dimension,
             )
         )
 
@@ -108,6 +113,16 @@ def parse_points(
         if workflows:
             metrics["workflow_failed.rate"] = sum(workflows) / len(workflows)
             metrics["workflow_completed.count"] = float(len(workflows))
+            if scenario.driver_options.get("min_participating_vus"):
+                participants = [
+                    tag for name, _, tag in window if name == "testos_workflow_failed"
+                ]
+                # A partial set of tags cannot establish per-VU coverage.
+                if all(
+                    isinstance(tag, str) and tag.isascii() and tag.isdecimal()
+                    and not tag.startswith("0") for tag in participants
+                ):
+                    metrics["workflow_participating_vus.count"] = float(len(set(participants)))
         for operation in operations:
             samples = [value for metric, value, tag in window if tag == operation.id
                        and metric == "testos_operation_result"]
@@ -119,6 +134,8 @@ def parse_points(
                 metrics[f"{name}.rate"] = sum(value > 0 for value in samples) / len(samples)
                 metrics[f"{name}.http_failed"] = float(samples.count(1))
                 metrics[f"{name}.assertion_failed"] = float(samples.count(2))
+                if scenario.driver_options.get("session_field"):
+                    metrics[f"{name}.session_failed"] = float(samples.count(3))
             if elapsed:
                 metrics[f"{name}.p95"] = _percentile(elapsed, 95)
 

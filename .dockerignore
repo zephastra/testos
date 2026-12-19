@@ -18,3 +18,10 @@ work/
 **/.workbuddy/
 **/*.sqlite*
 **/*.zip
+**/*.pfx
+**/*.p12
+**/*.key
+**/*.pem
+**/.npmrc
+apps/desktop/src-tauri/target/
+apps/desktop/dist/

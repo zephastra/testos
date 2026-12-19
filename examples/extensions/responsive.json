@@ -1,0 +1,22 @@
+{
+  "sdk": 1,
+  "id": "local.responsive",
+  "version": "1.0.0",
+  "name": "Responsive UI",
+  "recipes": [
+    {
+      "id": "mobile",
+      "name": "Mobile coverage",
+      "steps": [
+        {
+          "op": "browser",
+          "mobile": true
+        },
+        {
+          "op": "measure",
+          "field": "loaded"
+        }
+      ]
+    }
+  ]
+}

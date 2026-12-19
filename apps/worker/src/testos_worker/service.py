@@ -19,6 +19,7 @@ from testos_contracts import (
     Run,
     Validity,
 )
+from testos_contracts.verification import VerificationResult
 from testos_driver_sdk import DriverContext, DriverRegistry, discover_drivers
 from testos_evidence import FileSystemEvidenceStore
 from testos_policy import EgressPolicy, SchedulerQuotas, validate_target_authorization
@@ -334,6 +335,9 @@ class RunService:
                         "details": {
                             **(result.details if result else {}),
                             "data_lifecycle": data_lifecycle,
+                            "verification": VerificationResult.from_run(scenario, run).model_dump(
+                                mode="json"
+                            ),
                         },
                         "artifacts": artifacts,
                     }

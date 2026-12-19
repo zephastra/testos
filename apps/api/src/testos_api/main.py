@@ -10,6 +10,7 @@ from .account import router as account_router
 from .admin import router as admin_router
 from .ai_routes import router as ai_router
 from .assets import router as assets_router
+from .desktop import router as desktop_router
 from .driver_routes import router as driver_router
 from .impact import router as impact_router
 from .independent import router as independent_router
@@ -34,6 +35,7 @@ app.include_router(router)
 app.include_router(admin_router)
 app.include_router(assets_router)
 app.include_router(driver_router)
+app.include_router(desktop_router)
 app.include_router(account_router)
 app.include_router(ai_router)
 

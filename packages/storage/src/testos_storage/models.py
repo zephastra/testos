@@ -218,6 +218,18 @@ class ProjectModel(Base):
     )
 
 
+class ProjectSummaryModel(Base):
+    __tablename__ = "project_summaries"
+
+    tenant_id: Mapped[str] = mapped_column(String(128), primary_key=True)
+    created_by: Mapped[str] = mapped_column(String(128), primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(36), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(128), index=True)
+    metadata_only: Mapped[dict[str, Any]] = mapped_column(JSON)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True),
+        default=lambda: datetime.now(UTC))
+
+
 class SessionModel(Base):
     __tablename__ = "sessions"
 

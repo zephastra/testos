@@ -11,9 +11,10 @@ from testos_contracts import (
     TestCaseInput,
 )
 from testos_contracts.traceability import BrowserCaseCheck
-from testos_kernel import decide, evaluate_validity
+from testos_kernel import decide
 from testos_kernel.functional import decide_functional
 from testos_kernel.traceability import evaluate_linked_checks
+from testos_kernel.validity import performance_validity
 from testos_kernel.verdict import VerdictDecision
 
 
@@ -32,9 +33,7 @@ def performance_evaluator(
 ) -> Evaluation:
     if not isinstance(scenario, PerformanceScenario) or result.performance is None:
         raise ValueError("performance driver did not return performance observations")
-    validity = evaluate_validity(
-        result.performance, scenario.validity, min_samples=scenario.measurement.min_samples
-    )
+    validity = performance_validity(scenario, result.performance)
     verdict = decide(result.performance, scenario.slo, validity)
     linked = (
         evaluate_linked_checks(trace["snapshot"], result.performance, validity) if trace else []

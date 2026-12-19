@@ -1,6 +1,7 @@
+import math
 from dataclasses import dataclass
 
-from testos_contracts import RunObservations, Validity, ValidityPolicy
+from testos_contracts import PerformanceScenario, RunObservations, Validity, ValidityPolicy
 
 
 @dataclass(frozen=True)
@@ -13,13 +14,22 @@ def evaluate_validity(
     observations: RunObservations,
     policy: ValidityPolicy,
     min_samples: int,
+    *,
+    minimum_counts: dict[str, int] | None = None,
 ) -> ValidityResult:
     reasons: list[str] = []
 
     if observations.request_count < min_samples:
-        reasons.append(
-            f"insufficient samples: {observations.request_count} < {min_samples}"
-        )
+        reasons.append(f"insufficient samples: {observations.request_count} < {min_samples}")
+
+    for name, minimum in (minimum_counts or {}).items():
+        value = observations.metrics.get(name)
+        if type(minimum) is not int or minimum < 1:
+            reasons.append(f"invalid sample requirement: {name}")
+        elif value is None or not math.isfinite(value) or not float(value).is_integer():
+            reasons.append(f"missing or invalid sample count: {name}")
+        elif value < minimum:
+            reasons.append(f"insufficient {name}: {value:g} < {minimum}")
 
     if observations.steady_state_seconds is None or observations.steady_state_seconds <= 0:
         reasons.append("steady-state window is missing or empty")
@@ -68,3 +78,25 @@ def evaluate_validity(
     if reasons:
         return ValidityResult(Validity.INVALID, tuple(reasons))
     return ValidityResult(Validity.VALID, ())
+
+
+def performance_validity(
+    scenario: PerformanceScenario, observations: RunObservations
+) -> ValidityResult:
+    minimum_counts: dict[str, int] = {}
+    if scenario.executor == "k6":
+        for key, metric in (
+            ("min_workflows", "workflow_completed.count"),
+            ("min_participating_vus", "workflow_participating_vus.count"),
+        ):
+            requirement = scenario.driver_options.get(key)
+            if requirement is not None:
+                if type(requirement) is not int or requirement < 1:
+                    raise ValueError(f"invalid sampling requirement: {key}")
+                minimum_counts[metric] = requirement
+    return evaluate_validity(
+        observations,
+        scenario.validity,
+        min_samples=scenario.measurement.min_samples,
+        minimum_counts=minimum_counts,
+    )

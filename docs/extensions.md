@@ -1,0 +1,93 @@
+# TestOS 扩展 · 使用与开发手册
+
+[产品决策](adr/0041-local-extensions.md) · [实现与验证](implementation-status.md#w4-ext) · [SDK](../packages/platform/extension-sdk.ts) · [示例清单](../examples/extensions/responsive.json)
+
+## 从第一次使用开始
+
+1. 在新版客户端左侧进入「扩展中心」，点击「刷新市场」。在「探索市场」中找到 Assertion Toolkit，点「查看详情」打开右侧抽屉。点「安装」，核对包名、版本、影响和摘要后确认。安装不会访问测试目标。
+2. 在抽屉里选择「提取已验证控件数」并点击「使用模板」。关闭抽屉后可从「已安装」列表的「管理」重新打开。在已有工作流上追加步骤时，直接在画布「节点库」中展开「扩展模板」，也可点「浏览扩展模板」切换扩展包。选用后追加独立分支，汇入原报告，可以撤销。
+3. 选中 UI 自动巡检节点，填写获授权的本机 HTTP 页面。Web 端按原提示配对。需要验证交互时明确选择可用控件，仅加载页面时已验证控件数可能为零。
+4. 选中「提取巡检指标」检查字段。来源必须是一个 UI 自动巡检节点，断线或误连会阻止执行。预览并确认后才执行。可保存工作流版本。
+5. 打开运行报告，查看数值、来源运行编号、证据摘要。在「测试资产」选定项目后展开「扩展使用记录」，可以返回最近一次执行并查看受阻历史。载入原计划复测需要重新确认。
+
+「驱动中心」继续管理引擎和运行时。安装扩展不会下载引擎、授予网络权限或创建已批准的团队场景。桌面本机和各网页工作空间分别保存安装状态，不通过团队同步。文件选择、页面运行、模型发送等仍受原有权限约束。
+
+## 官方目录与离线使用
+
+点击「刷新市场」才请求[官方目录](https://testos.zephastra.com/registry/)。目录 #2 提供 5 个签名包，共 15 个模板。初次离线可用内置的 14 个模板。刷新失败时保留上次验证成功的目录，重开应用会重新校验缓存。已有 Browser Toolkit 1.0.0 时，在「更新」中查看并确认升级。首次直接安装 1.1.0 的用户没有可切换的上一版。详见[发布手册](../registry/README.md)。
+
+| 包 | 可复用模板 | 运行条件 |
+|---|---|---|
+| Browser Toolkit | 多视口与暗色巡检、窄屏适配检查、代码与页面联合检查、暗色页面控件核验（1.1.0） | 浏览器巡检，代码分支需要本地项目 |
+| Data Toolkit | 多页面数据巡检、代码边界样本、需求与代码检查、需求与业务回放 | 创建已连接的空输入，用户须补全并应用 |
+| Assertion Toolkit | 交互覆盖核验、提取已验证控件数、多视口采集缺口 | 仅本轮 ui.v1 证据；观察值没有通过判定 |
+| HTTP Toolkit | 本机 GET 响应检查、GET 与页面检查 | 仅桌面已支持的本机 k6 GET，小负载、2xx 与公开响应关键字；不支持任意远程请求 |
+| Performance Toolkit | 团队性能回归、业务回放与性能回归 | 选择团队已批准场景，核对构建和提交 |
+
+模板不复制账号、目标、授权、脚本或以前的判定。原有引擎、执行器、项目套件未改注册逻辑。一个包可以提供多个单节点预设和多步骤模板。选用后即展开为可编辑的内置节点，来源标识记录生成时的包、版本、配方及摘要。用户修改后的计划以最终审批快照为准。带输入和指标的流程限前台，后台不支持时不丢字段派发。
+
+## 编写第一个包
+
+离线包为 UTF-8 JSON，最大 32 KiB。无需账号或外部包服务器。使用 Node.js 22.18+ 或 24，在仓库根目录运行。命令拒绝覆盖已有文件，请为不同构建选择新文件名。
+
+```powershell
+node scripts/extension.mjs check examples/extensions/responsive.json
+node scripts/extension.mjs pack examples/extensions/responsive.json work/responsive.testos.json
+node scripts/extension.mjs verify work/responsive.testos.json
+```
+
+开发者页提供可直接安装的示例包。手工编辑清单后重新执行 pack。安装入口只接受封装后的文件。清单示例见 [responsive.json](../examples/extensions/responsive.json)。
+
+也可以在已安装工作区依赖的 Python 3.12 环境生成清单，然后走相同的校验和打包步骤。
+
+```python
+from pathlib import Path
+from testos_driver_sdk.extensions import Extension
+
+kit = Extension("local.mobile", "Mobile checks", "1.0.0")
+kit.add("inspect", "Check mobile",
+        {"op": "browser", "mobile": True},
+        {"op": "measure", "field": "loaded"})
+kit.write(Path("work/mobile.json"))
+```
+
+```powershell
+node scripts/extension.mjs pack work/mobile.json work/mobile.testos.json
+node scripts/extension.mjs verify work/mobile.testos.json
+```
+
+Python 只生成清单。打包器与 Web、桌面客户端使用完全相同的 TypeScript 校验器。只允许 SDK 1、local. 开头的包 ID、三段数字版本、1 至 16 个具有唯一 ID 的配方，每个配方 1 至 8 步。每个步骤只描述一个预设。自动生成汇总报告。
+
+| op | 生成的节点 | 可选配置 |
+|---|---|---|
+| browser | UI 自动巡检 | mobile、dark 布尔值，input 可为 dataset、target、requirement |
+| source | 代码测试 | input 可为 samples 或 requirement |
+| get | 本机 k6 GET | input 可为 target 或 requirement，目标及响应关键字留空 |
+| load | 团队性能回归 | input 可为 requirement |
+| replay | 业务回放 | input 可为 requirement |
+| assert | 现有 UI 验收断言 | 必须紧随 browser，不能在包中设门槛 |
+| measure | 提取巡检指标 | 必须紧随 browser，field 必填 |
+
+measure 可读取 registered、loaded、verified、failed、findings、gaps。数值只来自同轮上游，原始截图索引、采集状态或摘要不完整、样例和未完成结果保留为待复核。不能把缺失数据替换成零。成功读取会记录 metric.v1、来源、SHA-256 和数值；不会发出业务 PASS。不同版本的数值只在同项目、作用域、任务、可比计划和目标下作对照，不自动归因。
+
+## 管理、回退和恢复
+
+- 官方包由「刷新市场」获取，保留 ID 不能经本地文件安装。自制包通过「本地安装」导入同 ID 的更高版本。确认更新后保留上一版，可用「切换版本」在两者之间切换。停用状态随更新保留。重新安装同版或更低版本会被拒绝。若替换客户端内置的未签名版本，须同时维护 priorReleases。
+- 停用或卸载撤回模板入口，已保存的工作流仍独立可读。需要恢复模板时重新安装对应文件。每个范围至多 32 个包。更新只替换模板索引，原授权、项目、版本和证据均不迁移。
+- SHA-256 用于核对文件内容，无法证明作者身份。陌生包先审阅，未识别字段和脚本会被拒绝。存储损坏会停止加载扩展，保留原始记录。不要清空整个浏览器存储。恢复时须在备份后只还原对应范围的 .extensions.1 键并重新载入。
+- 助手可展示与草案匹配的已安装模板及相关内置包。只有选择附上页面摘要并确认后，才会将扩展的固定操作名随摘要发给模型，包内容、作者文本和安装清单不会作为工具注册。提议不能自行安装、发起运行或批准判据。
+- SDK 1 不支持外部可执行插件、任意代码、嵌套工作流、开放网络权限、第三方自行上架或自动更新。旧客户端遇到新节点不可回放时使用新版打开原始记录。
+
+## 验证
+
+```powershell
+node apps/desktop/check_extensions.cjs
+node scripts/check-registry.mjs
+node apps/desktop/check_workflow_inputs.cjs
+node apps/desktop/check_project_index.cjs
+node scripts/check-shared-ui.cjs
+npm --prefix apps/desktop run build
+npm --prefix apps/web run build
+```
+
+Windows 使用隔离便携目录作为 check_ui.py 的第一个参数，分别运行 --extensions-only 和 --assistant-only。双端联调使用 apps/desktop/check_web_models.py，真实账户、真实外部模型和 ERP 不属于这组检查。

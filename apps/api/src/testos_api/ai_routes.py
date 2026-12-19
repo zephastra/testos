@@ -1,7 +1,7 @@
 import hashlib
 import json
 from datetime import UTC, datetime, timedelta
-from typing import Annotated, Any, cast
+from typing import Annotated, Any, Literal, cast
 from urllib.parse import urlsplit
 
 import httpx
@@ -48,6 +48,7 @@ from .dependencies import get_access_context
 from .diagnosis import DiagnosisRequest, evidence_index, parse_diagnosis
 from .driver_routes import _check, _online, select_execution_binding
 from .driver_routes import _event as _driver_event
+from .regression_routes import SeriesInput, performance_comparison
 from .repair import LocatorApproval, LocatorChange, candidate_revision
 from .routes import _submit_run, read_report, read_scenario
 
@@ -530,6 +531,44 @@ def execute(task_id: str, payload: ExecutePlan, context: Context) -> Any:
         return run
 
 
+class WorkspaceQuestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    payload: dict[str, Any]
+    digest: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+@router.post("/assistant")
+def workspace_assistant(body: WorkspaceQuestion, context: Context) -> Any:
+    from testos_kernel.assistant import SYSTEM, parse_answer, prepare
+
+    _permission(context, Permission.SCENARIO_CREATE)
+    if context.principal_kind != PrincipalKind.HUMAN:
+        raise HTTPException(403, "仅支持登录用户")
+    try:
+        config, key = provider_credentials(context.tenant_id)
+        scope = json.dumps([context.tenant_id, context.principal_id, config["id"]])
+        preview = prepare(body.payload, config, scope)
+    except (InvalidToken, ValueError) as exc:
+        raise HTTPException(409, str(exc) or "请核对团队模型设置") from None
+    if body.digest is None:
+        return preview
+    if body.digest != preview["digest"]:
+        raise HTTPException(409, "内容或模型已改变，请重新确认")
+    try:
+        reserve_diagnosis(config, _event(context, "ai-provider", "ai.diagnosis_requested",
+                                         {"purpose": "workspace_assistant"}))
+    except ValueError as exc:
+        raise HTTPException(429, str(exc)) from None
+    try:
+        content, _ = completion(config, key, [
+            {"role": "system", "content": SYSTEM},
+            {"role": "user", "content": json.dumps(body.payload, ensure_ascii=False)},
+        ])
+        return parse_answer(content, body.payload)
+    except (ValueError, httpx.HTTPError):
+        raise HTTPException(502, "模型请求失败或引用无效，请检查模型连接与输出额度") from None
+
+
 @router.post("/runs/{run_id}/diagnose")
 def diagnose(run_id: str, payload: DiagnosisRequest, context: Context) -> Any:
     report = read_report(run_id, context)
@@ -540,6 +579,64 @@ def diagnose(run_id: str, payload: DiagnosisRequest, context: Context) -> Any:
         or state["outcome"] == "PASS"
     ):
         raise HTTPException(status_code=409, detail="仅支持诊断已结束且未通过的运行")
+    return _diagnose_evidence(run_id,payload.language,context,evidence)
+
+
+class UIObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid",strict=True)
+    rule: str = Field(pattern=r"^(UI-0(0[1-9]|1[0-5])|CONSOLE)$")
+    value: int = Field(ge=1,le=2147483647)
+    view: Literal["desktop","mobile"]
+    theme: Literal["light","dark"]
+    engine: Literal["chromium","firefox","webkit"]
+
+
+class UIDiagnosis(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    items: list[UIObservation] = Field(min_length=1,max_length=24)
+    language: Literal["zh","en"] = "zh"
+
+
+@router.post("/ui/diagnose")
+def diagnose_ui(payload: UIDiagnosis,context: Context) -> Any:
+    from testos_kernel.ui_review import RULES
+
+    _permission(context,Permission.SCENARIO_CREATE)
+    evidence = {f"metric-{i}": {**item.model_dump(),"meaning":RULES[item.rule]}
+                for i,item in enumerate(payload.items,1) if item.rule in RULES}
+    if len(evidence)!=len(payload.items):
+        raise HTTPException(422,"Unsupported UI rule")
+    local_id = "ui-" + hashlib.sha256(payload.model_dump_json().encode()).hexdigest()[:32]
+    return _diagnose_evidence(local_id,payload.language,context,evidence,ui=True)
+
+
+class SeriesDiagnosis(SeriesInput):
+    language: Literal["zh", "en"] = "zh"
+
+
+@router.post("/regressions/{identifier}/diagnose-performance")
+def diagnose_performance(identifier: str, payload: SeriesDiagnosis, context: Context) -> Any:
+    series = performance_comparison(identifier, payload, context)
+    if not series["comparable"] or not series["regressions"]:
+        raise HTTPException(409, "No verified performance regression to diagnose")
+    evidence = {
+        f"metric-{i}": {k: m[k] for k in ("mode", "before", "after", "change", "limit", "status")}
+        for i, m in enumerate(series["metrics"], 1)
+    }
+    return _diagnose_evidence(
+        payload.baseline_run_id, payload.language, context, evidence, series=True
+    )
+
+
+def _diagnose_evidence(
+    run_id: str,
+    locale: str,
+    context: Context,
+    evidence: dict[str, dict[str, Any]],
+    *,
+    series: bool = False,
+    ui: bool = False,
+) -> Any:
     try:
         configuration, key = provider_credentials(context.tenant_id)
     except ValueError:
@@ -557,7 +654,7 @@ def diagnose(run_id: str, payload: DiagnosisRequest, context: Context) -> Any:
     except ValueError as exc:
         raise HTTPException(status_code=429, detail=str(exc)) from None
 
-    language = "English" if payload.language == "en" else "Simplified Chinese"
+    language = "English" if locale == "en" else "Simplified Chinese"
     instructions = (
         f"Write in {language}. Return JSON with findings, gaps and next_checks. "
         "Each finding has observation, hypothesis and evidence_ids (the exact supplied IDs). "
@@ -572,7 +669,25 @@ def diagnose(run_id: str, payload: DiagnosisRequest, context: Context) -> Any:
         "Do not change the verdict or suggest reducing acceptance criteria. "
         "gaps and next_checks are arrays of strings."
     )
+    if series:
+        instructions = (
+            f"Write in {language}. Return JSON with findings, gaps and next_checks. "
+            "Each finding needs observation, hypothesis and evidence_ids citing metric IDs. "
+            "All values are medians across runs. Relative is latency in ms with fractional change. "
+            "Absolute means error-rate difference. Distinguish measured changes "
+            "from hypotheses. No logs or causal evidence were provided. Suggest checks to isolate "
+            "causes. Keep verdicts fixed. gaps and next_checks are string arrays."
+        )
     try:
+        if ui:
+            instructions = (
+                f"Write in {language}. Return JSON findings, gaps and next_checks. "
+                "Each finding needs observation, hypothesis and evidence_ids citing supplied "
+                "metric IDs. Include at least one next check. UI events may overlap. "
+                "UI-008 is overflow in CSS pixels, UI-015 counts changed pixels. "
+                "These are unverified local observations. No screenshot, URL or text supplied. "
+                "Distinguish observations from hypotheses. Never decide release or change checks."
+            )
         content, usage = completion(
             configuration,
             key,

@@ -1,0 +1,137 @@
+"""Evidence-based review of local UI observations. No release decision."""
+
+from typing import Any
+
+Record = dict[str, Any]
+RULESET = "ui-1"
+RULES = {
+    "UI-001": "页面可能无内容",
+    "UI-002": "未处理脚本异常",
+    "UI-003": "资源或传输异常",
+    "UI-004": "导航或采集未完成",
+    "UI-005": "控件中心被遮挡",
+    "UI-006": "控件超出横向视口",
+    "UI-007": "文字可能截断",
+    "UI-008": "文档横向溢出",
+    "UI-009": "展开或收起未达到确认预期",
+    "UI-010": "原生弹窗按 Escape 后未关闭",
+    "UI-011": "图片未正常解码",
+    "UI-012": "可访问性规则未通过",
+    "UI-013": "两次采样均有可见加载标记",
+    "UI-014": "仅窄屏溢出",
+    "UI-015": "视觉变化待确认",
+    "CONSOLE": "控制台错误",
+}
+METHODS = {
+    "summary": "确认初始折叠，展开后可见，再收起并恢复",
+    "a": "确认目标在授权路径内，验证可达性",
+    "input": "根据类型确认空值、边界和合法值",
+    "select": "确认默认选项、切换和恢复",
+    "textarea": "确认长度边界、换行与持久化",
+    "button": "确认副作用和业务结果后再点击",
+}
+
+
+def review(runs: list[Record], pages: int) -> Record:
+    findings: list[Record] = []
+    gaps: list[Record] = []
+    cases: list[Record] = []
+    totals = {
+        "registered": pages * len(runs),
+        "loaded": 0,
+        "discovered": 0,
+        "operated": 0,
+        "verified": 0,
+        "failed": 0,
+    }
+    desktop = {}
+    for run in runs:
+        for n in run["nodes"]:
+            if "-desktop-" in run["profile"] and not n["gaps"]:
+                desktop[n["key"]] = n["metrics"].get("overflow_px")
+    for run in runs:
+        for page in run["unreached"]:
+            gaps.append({"key": run["profile"], "reason": f"unreached:p{page}"})
+        if run.get("unavailable"):
+            gaps.append({"key": run["profile"], "reason": "browser_or_run_unavailable"})
+        for node in run["nodes"]:
+            key = node["key"]
+            m = node["metrics"]
+            c = node["counts"]
+            state = node["state"]
+            totals["loaded"] += int(node["navigation"] == "loaded")
+            totals["discovered"] += state.get("total", 0)
+            totals["operated"] += node["actions_executed"]
+            totals["verified"] += node["assertions_verified"]
+            totals["failed"] += sum(x["result"] == "FAIL" for x in state.get("checks", []))
+            for reason in node["gaps"]:
+                gap: Record = {"key": key, "reason": reason}
+                resources = node.get("blocked_resources", {}).get(reason)
+                if resources:
+                    gap["resources"] = resources
+                gaps.append(gap)
+            checks = {x["id"]: x for x in state.get("checks", [])}
+            for i, (tag, identifier, _link, disabled, opened) in enumerate(state.get("items", [])):
+                check = checks.get(identifier, {})
+                cases.append(
+                    {
+                        "key": key,
+                        "ordinal": i,
+                        "control": tag,
+                        "method": "打开指定对话框并按 Escape 关闭"
+                        if check.get("kind") == "dialog"
+                        else "展开后收起并确认状态恢复"
+                        if check.get("kind") == "aria"
+                        else METHODS.get(tag, "确认可见状态与交互预期"),
+                        "risk": "approved_toggle" if check else "needs_confirmation",
+                        "result": check.get("result", "UNTESTED"),
+                        "reason": (
+                            "disabled"
+                            if disabled
+                            else "precondition"
+                            if opened
+                            else "approval_or_oracle_required"
+                        )
+                        if not check
+                        else check.get("result"),
+                    }
+                )
+            measures = {
+                "UI-001": int(state.get("blank", False)),
+                "UI-002": c.get("page_error", 0),
+                "UI-003": c.get("http_error", 0) + c.get("transport_error", 0),
+                "UI-004": int(node["navigation"] != "loaded"),
+                "UI-005": m.get("covered_centers", 0),
+                "UI-006": state.get("outside", 0),
+                "UI-007": state.get("clipped", 0),
+                "UI-008": m.get("overflow_px", 0),
+                "UI-009": sum(
+                    x["result"] == "FAIL" and not (x.get("kind") == "dialog" and x.get("opened"))
+                    for x in checks.values()
+                ),
+                "UI-010": sum(
+                    x.get("kind") == "dialog" and x.get("closed") is False for x in checks.values()
+                ),
+                "UI-013": state.get("busy_after_800ms", 0),
+                "UI-011": m.get("broken_images", 0),
+                "UI-012": sum(v for _, v in state.get("axe", {}).get("violations", [])),
+                "UI-014": int(
+                    not node["gaps"]
+                    and bool(m.get("overflow_px"))
+                    and "-mobile-" in key
+                    and desktop.get(key.replace("-mobile-", "-desktop-")) == 0
+                ),
+                "UI-015": node.get("visual", {}).get("pixels", 0),
+                "CONSOLE": c.get("console_error", 0),
+            }
+            for rule, value in measures.items():
+                if value:
+                    findings.append({"key": key, "rule": rule, "value": value})
+    return {
+        "ruleset": RULESET,
+        "findings": findings,
+        "coverage": totals,
+        "gaps": gaps,
+        "cases": cases,
+        "status": "INCOMPLETE" if gaps else "REVIEW" if findings else "OBSERVED",
+    }

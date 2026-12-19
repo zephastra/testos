@@ -21,15 +21,19 @@ pytestmark = pytest.mark.skipif(
 @contextmanager
 def target() -> Iterator[str]:
     class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
         def do_GET(self) -> None:
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
-            self.end_headers()
+            self.send_header("Content-Security-Policy", "script-src 'none'")
             html = (
                 b"<h1>Hello TestOS</h1>"
                 if self.path != "/blocked"
                 else b'<img src="http://127.0.0.1:1/unauthorized">'
             )
+            self.send_header("Content-Length", str(len(html)))
+            self.end_headers()
             self.wfile.write(html)
 
         def log_message(self, format: str, *args: object) -> None:

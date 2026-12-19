@@ -82,3 +82,15 @@ class IntegrationClient:
                 + "/result",
             ),
         )
+
+    def performance_comparison(
+        self, identifier: str, baseline_run_id: str, repository: str
+    ) -> dict[str, Any]:
+        return cast(
+            dict[str, Any],
+            self.request(
+                "POST",
+                "/regressions/" + quote(identifier, safe="") + "/performance-comparison",
+                {"baseline_run_id": baseline_run_id, "repository": repository},
+            ),
+        )

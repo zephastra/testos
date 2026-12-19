@@ -1,0 +1,230 @@
+/* The top layer keeps a decision above drawers, overlays and the workflow canvas. */
+[data-decision-host] {
+  display: contents;
+}
+body:has(.os-decision[open]),
+.os-shell:has(.os-decision[open]) .os-main {
+  overflow: hidden;
+}
+dialog.os-decision {
+  box-sizing: border-box;
+  position: fixed;
+  inset: 0;
+  margin: auto;
+  padding: 0;
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  width: min(460px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100dvh - 32px);
+  border-radius: 16px;
+  box-shadow:
+    0 24px 90px #03091850,
+    0 4px 15px #03091816;
+  font: inherit;
+  overflow: hidden;
+}
+.os-decision::backdrop {
+  background: rgb(4 9 20 / 48%);
+  backdrop-filter: blur(5px);
+}
+.os-decision form {
+  display: flex;
+  flex-direction: column;
+  max-height: calc(100dvh - 36px);
+  gap: 0;
+  margin: 0;
+}
+.os-decision header,
+.os-decision footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 18px 22px;
+  flex: none;
+}
+.os-decision header {
+  padding-bottom: 0;
+}
+.os-decision header span,
+.os-decision .decision-close {
+  width: 34px;
+  height: 34px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 10px;
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+.os-decision header h2 {
+  font-size: 17px;
+  line-height: 1.45;
+  margin: 0;
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+.os-decision .decision-close {
+  background: transparent;
+  color: var(--muted);
+  border: none;
+  margin-left: auto;
+  cursor: pointer;
+}
+.os-decision .decision-close:hover {
+  color: var(--text);
+  background: var(--surface-soft);
+}
+.os-decision .decision-content {
+  padding: 20px 22px 24px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  font-size: 14px;
+  line-height: 1.7;
+}
+.os-decision p {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  color: var(--text);
+}
+.os-decision label {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-weight: 500;
+  margin-bottom: 8px;
+}
+.os-decision label small {
+  font:
+    12px ui-monospace,
+    monospace;
+  white-space: nowrap;
+}
+.os-decision .decision-input {
+  box-sizing: border-box;
+  display: block;
+  color: var(--text);
+  background: var(--surface-soft);
+  padding: 10px 12px;
+  min-height: 44px;
+  width: 100%;
+  line-height: 1.5;
+  font-size: 15px;
+  border-radius: 9px;
+  border: 1px solid var(--border-strong);
+  resize: vertical;
+}
+.os-decision .decision-input:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px var(--primary-soft);
+}
+.os-decision footer {
+  border-top: 1px solid var(--border);
+  background: var(--surface-soft);
+  justify-content: flex-end;
+  padding-block: 14px;
+  flex-wrap: wrap;
+}
+.os-decision footer button.button {
+  min-height: 36px;
+  min-width: 80px;
+  font-size: 13px;
+  gap: 6px;
+}
+.os-decision[data-danger="true"] header span {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+.os-decision[data-danger="true"] footer .button.decision-accept {
+  background: #be2346;
+  color: white;
+  border-color: transparent;
+}
+.os-decision[data-danger="true"] footer .button.decision-accept:hover {
+  background: #a81b3b;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .os-decision[open] {
+    animation: os-enter 0.16s ease-out;
+  }
+}
+@media (max-height: 365px) {
+  .os-decision header,
+  .os-decision footer,
+  .os-decision .decision-content {
+    padding: 8px 14px;
+  }
+}
+@media print {
+  [data-decision-host] {
+    display: none !important;
+  }
+}
+.os-shell .decision-file {
+  display: inline-flex;
+  cursor: pointer;
+  align-items: center;
+  position: relative;
+  margin-top: 8px;
+  background: var(--surface-soft);
+  border-radius: 8px;
+  padding: 8px 14px;
+  border: 1px solid var(--border-strong);
+  color: var(--text);
+  font-weight: 600;
+  font-size: 13px;
+}
+.os-shell .decision-file:hover {
+  color: var(--primary);
+  border-color: var(--primary);
+}
+.os-shell .decision-file:focus-within {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.os-shell .decision-file:has(:disabled) {
+  opacity: 0.5;
+  cursor: default;
+}
+.os-shell .decision-file input[type="file"] {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  cursor: inherit;
+}
+.os-shell
+  :is(.pc, .wf, .desk, .modal, .card)
+  select:not([multiple]):not([size]) {
+  appearance: none;
+  background-image:
+    linear-gradient(45deg, transparent 50%, var(--muted) 50%),
+    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
+  background-repeat: no-repeat;
+  background-position:
+    right 15px center,
+    right 10px center;
+  background-size: 5px 5px;
+  padding-inline-end: 30px;
+}
+.os-shell
+  :is(.pc, .wf, .desk, .modal, .card)
+  :is(input[type="checkbox"], input[type="radio"]) {
+  accent-color: var(--action, var(--primary));
+  cursor: pointer;
+  vertical-align: middle;
+}
+@media (forced-colors: active) {
+  .os-shell
+    :is(.pc, .wf, .desk, .modal, .card)
+    select:not([multiple]):not([size]) {
+    appearance: auto;
+    background-image: none;
+  }
+}

@@ -8,7 +8,7 @@ from .runner import K6Runner
 
 class K6Driver:
     name = "k6"
-    version = "0.1.0"
+    version = "0.4.0"
 
     def __init__(self, runner: K6Runner | None = None) -> None:
         self.runner = runner or K6Runner()

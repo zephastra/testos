@@ -49,6 +49,10 @@ def list_assets(tenant_id: str, kind: str, *, latest: bool = True) -> list[TestA
         return records
 
 
+class AssetConflict(ValueError):
+    """The local copy is based on a different cloud version."""
+
+
 def save_asset(
     tenant_id: str,
     kind: str,
@@ -56,6 +60,7 @@ def save_asset(
     content: dict[str, Any],
     principal_id: str,
     event: AuditEvent,
+    expected_version: int | None = None,
 ) -> TestAsset:
     with tenant_scope(tenant_id), SessionLocal() as session:
         session.execute(
@@ -72,6 +77,10 @@ def save_asset(
             .order_by(TestAssetModel.version.desc())
             .limit(1)
         )
+        if expected_version is not None and expected_version != (
+            previous.version if previous else 0
+        ):
+            raise AssetConflict("Asset changed; review both versions")
         model = TestAssetModel(
             tenant_id=tenant_id,
             kind=kind,

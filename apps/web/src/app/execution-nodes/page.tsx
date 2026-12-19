@@ -1,4 +1,5 @@
 "use client";
+import { askConfirm } from "@testos/ui/decision";
 import { translate as tr, useLocale } from "@/lib/i18n";
 import Link from "next/link";
 import { useState } from "react";
@@ -26,7 +27,7 @@ export default function NodesPage() {
     finally {
         setBusy(false);
     } }
-    async function detach(node: ExecutionNode) { if (!window.confirm(tr("解除 {0} 与当前空间的接入关系？历史记录保留，机器继续运行。", [node.name])))
+    async function detach(node: ExecutionNode) { if (!await askConfirm(tr("解除 {0} 与当前空间的接入关系？历史记录保留，机器继续运行。", [node.name]), tr("解除接入"), true))
         return; setBusy(true); try {
         await request(`/execution-nodes/${encodeURIComponent(node.id)}`, session?.access_token, { method: "DELETE" });
         reload();

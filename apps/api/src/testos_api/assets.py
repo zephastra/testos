@@ -22,7 +22,13 @@ from testos_contracts.traceability import BrowserCaseCheck
 from testos_kernel.traceability import project_coverage
 from testos_policy import authorize
 from testos_storage import append_audit_event, get_run
-from testos_storage.traceability import get_asset, list_assets, list_run_traces, save_asset
+from testos_storage.traceability import (
+    AssetConflict,
+    get_asset,
+    list_assets,
+    list_run_traces,
+    save_asset,
+)
 
 from .dependencies import get_access_context
 
@@ -69,7 +75,7 @@ def _list(context: AccessContext, kind: str, latest: bool) -> list[TestAsset]:
     return list(list_assets(context.tenant_id, kind, latest=latest))
 
 
-def _save(context: AccessContext, kind: str, payload: Any) -> TestAsset:
+def _save(context: AccessContext, kind: str, payload: Any, base: int | None = None) -> TestAsset:
     resource = _resource(context, kind, payload.id)
     _require(context, Permission.SCENARIO_CREATE, resource)
     if (
@@ -107,7 +113,23 @@ def _save(context: AccessContext, kind: str, payload: Any) -> TestAsset:
         payload.model_dump(mode="json"),
         context.principal_id,
         event,
+        expected_version=base,
     )
+
+
+@router.post("/desktop/assets/{base_version}", response_model=TestAsset)
+def publish(
+    base_version: int,
+    payload: RequirementInput | DatasetInput | TestCaseInput,
+    context: Annotated[AccessContext, Depends(get_access_context)],
+) -> TestAsset:
+    kind = {RequirementInput: "requirement", DatasetInput: "dataset", TestCaseInput: "test_case"}[
+        type(payload)
+    ]
+    try:
+        return _save(context, kind, payload, base_version)
+    except AssetConflict as exc:
+        raise HTTPException(409, "Cloud version changed; review both versions") from exc
 
 
 @router.get("/requirements", response_model=list[TestAsset])

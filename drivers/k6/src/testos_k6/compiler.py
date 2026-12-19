@@ -22,7 +22,12 @@ def compile_scenario(scenario: PerformanceScenario) -> str:
     }
 
     if operations:
-        options["startVUs"] = scenario.stages[0].target
+        vu_tag = (
+            ", {testos_vu: String(__VU)}"
+            if scenario.driver_options.get("min_participating_vus") else ""
+        )
+        # With the stages shortcut k6 reads the initial count from top-level vus.
+        options["vus"] = scenario.stages[0].target
         steps = [
             {"id": operation.id, "url": url, "contains": operation.contains}
             for operation, url in zip(operations, operation_urls(scenario, operations), strict=True)
@@ -33,10 +38,12 @@ import {{ Gauge, Rate }} from 'k6/metrics';
 
 export const options = {json.dumps(options, indent=2)};
 const steps = {json.dumps(steps)};
+const sessionField = {json.dumps(scenario.driver_options.get("session_field"))};
 const operationResult = new Gauge('testos_operation_result');
 const workflowFailed = new Rate('testos_workflow_failed');
 
 export default function () {{
+  let identity;
   for (let index = 0; index < steps.length; index++) {{
     const step = steps[index];
     const response = http.get(step.url, {{
@@ -44,13 +51,26 @@ export default function () {{
     }});
     const statusOk = response.status >= 200 && response.status < 300;
     const assertionOk = statusOk && String(response.body || '').includes(step.contains);
-    operationResult.add(assertionOk ? 0 : statusOk ? 2 : 1, {{ operation: step.id }});
-    if (!assertionOk || index === steps.length - 1) {{
-      workflowFailed.add(!assertionOk);
+    let consistent = true;
+    if (assertionOk && sessionField) {{
+      try {{
+        const obj = response.json();
+        const value = obj[sessionField];
+        consistent = Object.prototype.hasOwnProperty.call(obj, sessionField)
+          && ((typeof value === 'string' && value.trim().length > 0)
+            || Number.isSafeInteger(value));
+        if (index === 0) identity = value;
+        else consistent = consistent && value === identity;
+      }} catch (_) {{ consistent = false; }}
+    }}
+    const result = !statusOk ? 1 : !assertionOk ? 2 : !consistent ? 3 : 0;
+    operationResult.add(result, {{ operation: step.id }});
+    if (result !== 0 || index === steps.length - 1) {{
+      workflowFailed.add(result !== 0{vu_tag});
     }}
     // Space request starts within each VU, including the next iteration.
     sleep(1);
-    if (!assertionOk) {{
+    if (result !== 0) {{
       break;
     }}
   }}

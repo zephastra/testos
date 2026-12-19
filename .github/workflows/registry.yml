@@ -1,0 +1,26 @@
+name: Publish signed TestOS catalog
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, dev/next]
+    paths:
+      - 'registry/**'
+      - 'scripts/*registry*'
+      - 'packages/platform/extension-sdk.ts'
+      - '.github/workflows/registry.yml'
+permissions:
+  contents: read
+jobs:
+  catalog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: node scripts/registry.mjs build registry dist/registry
+      - run: node scripts/check-registry.mjs
+      - uses: actions/upload-artifact@v4
+        with:
+          name: testos-registry
+          path: dist/registry
