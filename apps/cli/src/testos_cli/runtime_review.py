@@ -1,6 +1,7 @@
 """Bounded runtime mutation in disposable trusted project copies."""
 
 import ast
+import base64
 import hashlib
 import json
 import os
@@ -180,6 +181,41 @@ def load(root: Path, key: str, *, updating: bool = False) -> tuple[Record, dict[
     return plan, files
 
 
+# Node can synthesize a passing subtest named after a file with no tests.
+# Count completed leaf tests, never TAP text printed by the application.
+NODE_REPORTER = r"""
+import {resolve} from 'node:path';
+export default async function* report(events) {
+    const ran = [], failed = [];
+    let counts, incomplete = false;
+    for await (const {type, data} of events) {
+        if (type === 'test:summary') counts = data.counts;
+        if (type !== 'test:pass' && type !== 'test:fail') continue;
+        if (data.details?.type === 'suite') {
+            if (type === 'test:fail' && data.details.error?.failureType !== 'subtestsFailed')
+                incomplete = true;
+            continue;
+        }
+        if (data.skip || data.todo) continue;
+        if (!data.file || data.details?.type !== 'test' ||
+            (data.line === 1 && resolve(data.name) === resolve(data.file))) {
+            incomplete = true;
+            continue;
+        }
+        ran.push(data.name);
+        if (type === 'test:fail') {
+            if (data.details.error?.cause?.code === 'ERR_ASSERTION') failed.push(data.name);
+            else incomplete = true;
+        }
+    }
+    const pending = !!(counts?.skipped || counts?.todo || counts?.cancelled);
+    incomplete ||= !counts || counts.tests !== ran.length || counts.failed !== failed.length ||
+        counts.passed !== ran.length - failed.length;
+    yield JSON.stringify([ran,failed,incomplete,pending]);
+}
+"""
+
+
 PYTEST = r"""
 import sys,json
 from pathlib import Path
@@ -196,7 +232,12 @@ class Evidence:
             self.collection_failed=True
             self.errors+=1
     def pytest_runtest_makereport(self,item,call):
-        if call.when=="call" and call.excinfo and call.excinfo.errisinstance(AssertionError):
+        if call.when!="call" or not call.excinfo:
+            return
+        # A missing expected exception is reported as pytest.Failed, not AssertionError.
+        missing_exception = (call.excinfo.type is pytest.fail.Exception and
+                             str(call.excinfo.value).startswith("DID NOT RAISE "))
+        if call.excinfo.errisinstance(AssertionError) or missing_exception:
             self.failed.append(item.nodeid)
     def pytest_runtest_logreport(self,report):
         if report.when=="call" and not report.skipped:
@@ -262,7 +303,15 @@ def trial(plan: Record, files: dict[str, bytes], site: Record | None) -> Record:
                 raise ValueError("Node.js package changed. Review a new plan.")
             if not node:
                 return {"status": "NO_NODE"}
-            cmd = [node, "--test", "--test-isolation=none", "--test-reporter=tap", *tests]
+            reporter = base64.b64encode(NODE_REPORTER.encode()).decode("ascii")
+            cmd = [
+                node,
+                "--test",
+                "--test-isolation=none",
+                "--test-reporter=data:text/javascript;base64," + reporter,
+                "--test-reporter-destination=.proof",
+                *tests,
+            ]
         try:
             with (work / ".log").open("wb") as log:
                 proc = subprocess.run(
@@ -292,11 +341,19 @@ def trial(plan: Record, files: dict[str, bytes], site: Record | None) -> Record:
                     for s in json.loads(path.read_text(encoding="utf8"))["result"]
                 }
                 seen = uri in urls
-                with (work / ".log").open("rb") as stream:
-                    text = stream.read(500000).decode(errors="replace")
-                ran = re.findall(r"^(?:not )?ok \d+ - (.+)$", text, re.M)
-                failed = re.findall(r"^not ok \d+ - (.+)$", text, re.M)
-                errors = len(failed) != text.count("ERR_ASSERTION") or "# skipped 0" not in text
+                proof = work / ".proof"
+                if not proof.is_file() or not 0 < proof.stat().st_size <= 500000:
+                    return dict(status="UNVERIFIED", reason="node:test 未取得完整执行证据")
+                ran, failed, errors, pending = json.loads(proof.read_bytes())
+                if pending or not ran:
+                    return dict(
+                        status="UNVERIFIED",
+                        loaded=seen,
+                        tests=len(ran),
+                        reason="node:test 存在跳过、待实现或取消的测试"
+                        if pending
+                        else "node:test 未确认有测试执行，请检查入口及框架",
+                    )
             info: Record = {}
             if plan.get("observe"):
                 if python:

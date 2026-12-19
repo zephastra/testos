@@ -44,7 +44,7 @@ import {
 import {useProjects} from "./project-space";
 import {useTaskProject} from "./task-project";
 import {activeRuns as jobs,snapshot,localURL,statusOf,type RecordLog,type Saved} from "@testos/platform/projects";
-import {ProjectMethods} from "./project-methods";
+import {nodeEntryGap, ProjectMethods} from "./project-methods";
 import { NodeInspector, ScenarioDetails } from "./node-inspector";
 import {initialLoad,quickSummary,quickGap,QuickSettings} from "./quick-settings";
 import {LooseEditor,newInput,type LooseInput} from "./loose-input";
@@ -865,6 +865,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
     if (k === "suite" && !suite) {
       if (!host.reviewProject) return tr("本地代码审查需使用桌面端。");
       if (!project) return tr(host.projectName?"请先审查当前项目":"请先选择项目目录");
+      if (project.summary.unmatchedNode) return nodeEntryGap(project);
       if (project.summary.tests) return tr("已有测试未能生成执行计划。请查看扫描详情。");
       if (project.checks?.saved) return tr("未发现测试文件。已找到独立规则，可核对并生成边界检查。");
       if (project.summary.checked || project.document) return tr("项目已识别，请选择源码分析或其他可用检查。");
@@ -1041,6 +1042,8 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
       if(!host.reviewProject)return issue("DESKTOP_ONLY",gap,"需要桌面端","查看说明");
       if(requiredSuite && requiredSuite!==suite?.id)return issue("PLAN_CHANGED",gap,"计划已变更","重新审查");
       if(!project)return issue("NO_PROJECT",gap,host.projectName?"待审查":"未选项目",host.projectName?"审查当前项目":"选择项目");
+      if(project.summary.unmatchedNode)
+        return issue("NO_EXECUTABLE_TESTS",gap,"未匹配入口","查看说明");
       if(!project.summary.tests&&project.summary.checked&&!project.checks?.saved)
         return issue("NO_EXECUTABLE_TESTS",tr("项目已识别，请选择源码分析或其他可用检查。"),"可分析","选择检查方式");
       if(!project.summary.checked && !project.document)return issue("NO_SUPPORTED_FILES",gap,"缺少测试","更换项目");

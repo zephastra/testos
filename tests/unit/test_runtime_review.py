@@ -69,6 +69,55 @@ def test_node_runtime(root, lang):
     assert result["counts"]["DETECTED"] == 1, result
 
 
+@pytest.mark.parametrize(
+    ("body", "status", "count"),
+    [
+        ("module.exports = 42", "UNVERIFIED", 0),
+        ("test.todo('later')", "UNVERIFIED", 0),
+        ("test('ok',()=>{}); test.todo('later')", "UNVERIFIED", 1),
+        ("test.skip('later',()=>{})", "UNVERIFIED", 0),
+        ("describe('suite',()=>{})", "UNVERIFIED", 0),
+        ("describe('suite',()=>it('one',()=>assert.ok(true)))", "PASS", 1),
+        ("describe('suite',()=>it('one',()=>assert.ok(false)))", "ASSERTION", 1),
+        ("test('bad',()=>{throw Error('no data')})", "UNVERIFIED", 1),
+    ],
+)
+def test_node_requires_completed_cases(body, status, count):
+    from testos_cli.engine_store import node_selection
+    from testos_cli.runtime_review import trial
+
+    node, pin = node_selection()
+    if (
+        not node
+        or int(subprocess.check_output([node, "-p", "process.versions.node.split('.')[0]"])) < 24
+    ):
+        pytest.skip("Requires Node 24")
+    name = "test/helper.cjs"
+    code = "const {test,describe,it}=require('node:test'),assert=require('node:assert');\n"
+    plan = dict(source=name, test=name, driver="node:test", supplement=None, managed_node=pin)
+    result = trial(plan, {name: (code + body).encode()}, None)
+    assert result["status"] == status and result["tests"] == count, result
+
+
+@pytest.mark.parametrize(
+    ("body", "status"),
+    [
+        ("with pytest.raises(StopIteration):\n        next(iter([]), None)", "ASSERTION"),
+        ("with pytest.raises(StopIteration):\n        next(iter([]))", "PASS"),
+        ("pytest.skip('not available')", "UNVERIFIED"),
+        ("raise RuntimeError('environment')", "UNVERIFIED"),
+        ("pytest.fail('no data')", "UNVERIFIED"),
+    ],
+)
+def test_expected_exception_evidence(body, status):
+    from testos_cli.runtime_review import trial
+
+    name = "test_control.py"
+    code = "import pytest\ndef test_case():\n    " + body
+    plan = dict(source=name, test=name, driver="pytest", supplement=None)
+    assert trial(plan, {name: code.encode()}, None)["status"] == status
+
+
 def test_boundaries(root):
     assert points("def f(值): return 1 < 值 <= 5", True)[1]["original"] == "<="
     assert not points("/*\nif (x > 1)\n*/", False)

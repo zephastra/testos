@@ -181,6 +181,7 @@ def inspect(
         "runtime": suite.get("runtime"),
         "drivers": sorted({c["driver"] for c in suite["cases"]}),
         "test_files": sum(len(c.get("tests", [c["test"]])) for c in suite["cases"]),
+        "unmatched_node": suite["unmatched_node"],
         "id": fingerprint(suite),
         "path": str(persist(root, suite)),
         "cases": len(suite["cases"]),

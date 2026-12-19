@@ -48,6 +48,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         if "--site-only" in sys.argv:
             assert req["op"] not in ("pick", "inspect", "advice"), req["op"]
         if req["op"] == "pick":
+            if "--framework-only" in sys.argv:
+                return str(trial)
             if {"--ports-only", "--typed-only", "--no-suite-only", "--ux-only"} & set(sys.argv):
                 return str(trial)
             return str(folder / "project-example")
@@ -858,6 +860,35 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         assert logs() == [original_log, first_run] and operations.count("suite") == 2
         print("Project identity, matching plan bindings, drift rejection and original failure OK")
         browser.close()
+        sys.exit(0)
+    if "--framework-only" in sys.argv:
+        sample = os.getenv("TESTOS_FRAMEWORK_TRIAL")
+        trial = Path(sample).resolve() if sample else Path(temp) / "JestProject"
+        if not sample:
+            (trial / "test").mkdir(parents=True)
+            (trial / "package.json").write_text('{"scripts":{"test":"jest"}}')
+            (trial / "test/helper.js").write_text("module.exports = 42")
+            (trial / "test/cart.spec.js").write_text("it('cart',()=>expect(1).toBe(1))")
+        page.set_default_timeout(25000)
+        page.locator(".os-rail").get_by_text("新建测试", exact=True).click()
+        page.locator(".wf-tile").filter(has_text="代码测试").click()
+        click("预览并执行")
+        audit = page.locator(".flow-audit")
+        audit.locator('[data-code="NO_PROJECT"]').click()
+        panel = page.locator(".flow-inspector")
+        panel.locator(".project-path").wait_for()
+        assert "jest" in panel.inner_text() and "纳入回放 0" in panel.inner_text()
+        assert not panel.get_by_text("运行已有测试", exact=True).count()
+        assert "未匹配入口" in page.locator(".wf-node[data-kind=suite]").inner_text()
+        for theme in ("dark", "light"):
+            page.locator(".os-theme select").select_option(theme, force=True)
+            page.locator(f'html[data-theme="{theme}"]').wait_for()
+            page.screenshot(path=f"work/w4walk-framework-{theme}.png", animations="disabled")
+        click("预览并执行")
+        assert "node:test" in audit.inner_text() and "jest" in audit.inner_text()
+        assert not page.locator(".wf-review input").count()
+        assert "suite" not in operations
+        print("Unsupported framework explained before execution, no runner started")
         sys.exit(0)
     if "--no-suite-only" in sys.argv:
         import hashlib

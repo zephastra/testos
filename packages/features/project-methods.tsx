@@ -20,6 +20,14 @@ import type {
 
 type Plan = NonNullable<StudioHost["suite"]>;
 const btn = "button button-secondary";
+
+export function nodeEntryGap(p: ProjectRead) {
+  if (!p.summary.unmatchedNode) return "";
+  const tools = p.summary.frameworks?.join(", ");
+  return (tools ? tr("项目包含") + " " + tools + " · " : "") +
+    p.summary.unmatchedNode + " " +
+    tr("个候选文件未确认使用 node:test，已排除。请用原项目的测试命令核对这些文件。");
+}
 type Props = {
   project: ProjectRead;
   suggestPlan: () => void;
@@ -127,9 +135,11 @@ export function ProjectMethods({
           {inventory?.fastapi ? "Python · FastAPI" : tr("项目分析")}
         </strong>
         <small>
-          {tr("扫描文件")} {p.files} · {tr("语法检查")} {p.summary.checked} ·{" "}
-          {tr("测试文件")} {p.summary.tests}
+          {tr("扫描文件")} {p.files} · {tr("Python / JSON 语法")} {p.summary.checked} ·{" "}
+          {tr("候选测试文件")} {p.summary.tests}
+          {p.summary.runnable !== undefined && <> · {tr("纳入回放")} {p.summary.runnable}</>}
         </small>
+        {!!p.summary.unmatchedNode && <small className="node-issue">{nodeEntryGap(p)}</small>}
         {inventory && (
           <details>
             <summary>
@@ -156,7 +166,7 @@ export function ProjectMethods({
             ))}
           </details>
         )}
-        {!p.suite && (
+        {!p.suite && !p.summary.unmatchedNode && (
           <small>
             {p.summary.tests
               ? tr("已有测试未能生成执行计划。请查看扫描详情。")
@@ -242,17 +252,7 @@ export function ProjectMethods({
             </button>
           )}
         </div>
-      ) : (
-        !p.suite &&
-        !plan &&
-        !p.summary.checked && (
-          <p className="node-issue">
-            {p.summary.tests
-              ? tr("已有测试未能生成执行计划。请查看扫描详情。")
-              : tr("没有可回放的自动化测试。源码分析无需测试文件。")}
-          </p>
-        )
-      )}
+      ) : null}
       <strong>{tr("测试方式")}</strong>
       {!imported && p.prepare && !!p.summary.checked && !!plan && (
         <button

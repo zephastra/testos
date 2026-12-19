@@ -79,6 +79,25 @@ def test_unstable(repo, monkeypatch):
     assert result["gate"] == "INCONCLUSIVE" and result["cases"][0]["unstable"]
 
 
+def test_jest_candidates_are_not_node_suites(tmp_path, monkeypatch):
+    monkeypatch.setenv("TESTOS_PROJECT_HOME", str(tmp_path / "records"))
+    root = tmp_path / "web"
+    tests = root / "test"
+    tests.mkdir(parents=True)
+    (root / "package.json").write_text('{"scripts":{"test":"jest"}}')
+    (tests / "helper.js").write_text("module.exports = 42")
+    (tests / "cart.spec.js").write_text("it('cart',()=>expect(1).toBe(1))")
+    data = inspect(root)
+    assert "jest" in data["tools"]
+    assert len(data["tests"]) == data["suite"]["unmatched_node"] == 2
+    assert data["suite"]["cases"] == 0
+    assert len(data["suite"]["gaps"]) == 2
+    (tests / "check.cjs").write_text("require('node:test')('case',()=>{})")
+    mixed = inspect(root)["suite"]
+    assert mixed["cases"] == 1 and mixed["unmatched_node"] == 2
+    assert mixed["gaps"] == data["suite"]["gaps"]
+
+
 def test_typescript(tmp_path, monkeypatch):
     monkeypatch.setenv("TESTOS_PROJECT_HOME", str(tmp_path / "records"))
     root = tmp_path / "web"

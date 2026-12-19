@@ -143,7 +143,7 @@ export type ProjectRead = {
   document?:StudioHost["suite"];
   name:string; root:string; files:number; incomplete:boolean; limits:string[]; gaps:string[];
   summary:{checked:number;total:number;issues:{file:string;line:number|null;kind:string}[];
-    missing:string[];tests:number;audit:string};
+    missing:string[];tests:number;audit:string;runnable?:number;unmatchedNode?:number;frameworks?:string[]};
   suite?:StudioHost["suite"];
 };
 export type StudioHost = {

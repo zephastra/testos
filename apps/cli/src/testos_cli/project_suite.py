@@ -17,11 +17,18 @@ from .project_scan import SUITE_CONFIG, fingerprint, scan, suite_options
 
 Record = dict[str, Any]
 
+# A test directory also contains setup files and fixtures. Do not schedule those
+# or a different framework's specs as standalone Node test programs.
+NODE_IMPORT = re.compile(
+    rb"""\b(?:from\s*|(?:import|require)\s*\(\s*)['"]node:test['"]"""
+)
+
 
 def prepare(row: Record, files: dict[str, bytes]) -> Record:
     impact = row["impact"]
     graph = impact["dependencies"]
     gaps = []
+    unmatched_node = 0
     cases: list[Record] = []
     selected = set(impact["selected"])
     node_pin = node_selection()[1] if any(
@@ -45,6 +52,10 @@ def prepare(row: Record, files: dict[str, bytes]) -> Record:
         )
         if not driver or test not in files or test.startswith("-") or "::" in test:
             gaps.append(test)
+            continue
+        if driver == "node:test" and not NODE_IMPORT.search(files[test]):
+            unmatched_node += 1
+            gaps.append("未确认 node:test 入口 · " + test)
             continue
         if test.endswith(("/__init__.py", "/conftest.py")):
             continue
@@ -101,6 +112,7 @@ def prepare(row: Record, files: dict[str, bytes]) -> Record:
         "base": impact["base"],
         "snapshot": row["snapshot"],
         "cases": sorted(cases, key=lambda c: c["test"]),
+        "unmatched_node": unmatched_node,
         "test_hashes": {
             t: hashlib.sha256(files[t]).hexdigest() for t in row["tests"] if t in files
         },

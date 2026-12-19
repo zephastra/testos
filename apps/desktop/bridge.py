@@ -280,7 +280,9 @@ def dispatch(req: Record) -> Any:
                 missing = data["missing_signals"][:20]
                 reads = Reads(history_file().parent, {"review_files": lambda: review_files(files),
                     "discover_tests": lambda: {"missing": missing,
-                        "tests":center["suite"]["test_files"]}})
+                        "tests":len(center["tests"]), "runnable":center["suite"]["test_files"],
+                        "unmatchedNode":center["suite"]["unmatched_node"],
+                        "frameworks":[t for t in center["tools"] if t in ("jest", "vitest")]}})
                 center["review"] = {**reads.read("review_files"), **reads.read("discover_tests"),
                                     "audit":reads.id}
             return center
