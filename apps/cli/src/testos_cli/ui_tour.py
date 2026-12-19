@@ -179,8 +179,9 @@ def execute(
                 "profile_page": node["key"],
                 "approved_action": c["id"],
                 "kind": c["kind"],
-                "expected": {"opened": True, "closed": True},
-                "actual": {"opened": c.get("opened"), "closed": c.get("closed")},
+                "expected": c.get("expected", {"opened": True, "closed": True}),
+                "actual": c.get("actual", {"opened": c.get("opened"), "closed": c.get("closed")}),
+                "fresh_state": node["state"].get("fresh_state"),
             }
             for run in runs
             for node in run["nodes"]

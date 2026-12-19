@@ -35,7 +35,7 @@ type Props = {
   extract: () => void;
   createPlan: () => void;
   plan?: Plan;
-  choose: (plan: Plan) => void;
+  choose: (plan: Plan | undefined) => void;
   refresh: () => void;
   replace: () => void;
   prepare: () => void;
@@ -56,6 +56,9 @@ export function ProjectMethods({
 }: Props) {
   const [error, fail] = useState("");
   const [target, setTarget] = useState(0);
+  const [logicIndex, pickLogic] = useState(0);
+  const [raw, setRaw] = useState("");
+  const logic = p.checks?.logic?.[logicIndex];
   const requirementRef = inputs?.find(
     (r) => r.kind === "requirement",
   )?.description;
@@ -70,6 +73,7 @@ export function ProjectMethods({
   const selected = p.checks?.targets[target],
     saved = p.checks?.saved;
   function reset() {
+    if (plan?.method === "logic") choose(undefined);
     stage(undefined);
     setExamples([]);
     setValues({});
@@ -103,10 +107,12 @@ export function ProjectMethods({
     });
   }
   const method = plan?.method ?? (plan ? "suite" : "");
+  const numeric = selected?.result==="integer";
+  const mismatch=!!imported && (typeof imported[0].expected==="number")!==numeric;
   const samples =
     selected?.probes.flatMap((input) =>
-      values[input]
-        ? [{ input, expected: values[input] === "true", basis: requirement }]
+      values[input] && (!numeric || /^-?\d+$/.test(values[input]) && Math.abs(Number(values[input]))<=1e15+1)
+        ? [{ input, expected: numeric ? Number(values[input]) : values[input] === "true", basis: requirement }]
         : [],
     ) ?? [];
   return (
@@ -227,7 +233,7 @@ export function ProjectMethods({
       )}
       {!p.suite && !plan && !!p.summary.checked && !saved && !imported ? (
         <div className="source-recommend">
-          <strong>{tr("仅做语法检查")}</strong>
+          <strong>{tr(logic?"无测试文件也能检查函数":"仅做语法检查")}</strong>
           <small>
             {tr("无需测试文件。语法检查不执行代码，也不能验证业务正确性。")}
           </small>
@@ -341,7 +347,7 @@ export function ProjectMethods({
         >
           <summary>{tr("根据需求补充边界样本")}</summary>
           <small>
-            {tr("适用于单参数 Python 整数比较。补充样本仅用于寻找反例。")}
+            {tr("支持单参数 Python 整数比较、加减和乘法。样本仅用于寻找反例。")}
           </small>
           <label>
             {tr("目标函数")}
@@ -354,7 +360,7 @@ export function ProjectMethods({
             >
               {p.checks.targets.map((fn, i) => (
                 <option key={i} value={i}>
-                  {fn.source} · {fn.function}
+                  {fn.source} · {fn.function} → {fn.result==="integer"?"int":"bool"}
                 </option>
               ))}
             </select>
@@ -395,7 +401,7 @@ export function ProjectMethods({
           </label>
           {!!requirement.trim() && (
             <>
-              {p.suggest && !imported && (
+              {p.suggest && !imported && !numeric && (
                 <>
                   {preview && (
                     <div className="project-rule">
@@ -441,7 +447,8 @@ export function ProjectMethods({
                   {selected.probes.map((v) => (
                     <label className="project-probe" key={v}>
                       {v}
-                      <select
+                      {numeric ? <input type="text" placeholder={tr("整数预期")} value={values[v]||""}
+                        onChange={e=>setValues({...values,[v]:e.target.value})}/> : <select
                         value={values[v] || ""}
                         onChange={(e) =>
                           setValues({ ...values, [v]: e.target.value })
@@ -450,15 +457,15 @@ export function ProjectMethods({
                         <option value="">{tr("预期")}</option>
                         <option>true</option>
                         <option>false</option>
-                      </select>
+                      </select>}
                     </label>
                   ))}
                 </>
               )}
+              {mismatch && <p role="alert">{tr("样本预期类型与目标函数不匹配")}</p>}
               <button
                 className={btn}
-                disabled={
-                  !imported &&
+                disabled={mismatch || !imported &&
                   !examples.length &&
                   samples.length !== selected.probes.length
                 }
@@ -479,6 +486,36 @@ export function ProjectMethods({
               </button>
             </>
           )}
+        </details>
+      )}
+      {logic && !dataRef && p.prepare && (
+        <details className="wf-logic">
+          <summary>{tr("函数逻辑检查")} · {p.checks?.logic?.length}</summary>
+          <small>{tr("仅解释受支持的表达式，不运行项目。请按独立需求填写预期。")}</small>
+          <label>{tr("目标函数")}
+            <select value={logicIndex} onChange={e=>{pickLogic(Number(e.target.value));setRaw("");reset()}}>
+              {p.checks?.logic?.map((t,i)=><option key={i} value={i}>
+                {t.source} · {t.function}({t.params.join(", ")})
+              </option>)}
+            </select>
+          </label>
+          <small>{logic.language} · {tr(logic.language==="Python"?"可用整数、布尔值、字符串、数组和对象":"仅限整数参数的单个比较或算术表达式")}</small>
+          <label>{tr("测试需求")}
+            <textarea value={requirement} maxLength={1000} readOnly={!!requirementRef}
+              onChange={e=>{write(e.target.value);reset()}}/>
+          </label>
+          <label>{tr("公开样本")} · JSON
+            <textarea className="wf-logic-cases" spellCheck={false} maxLength={8192} value={raw}
+              placeholder={JSON.stringify([{args:logic.params.map((_,i)=>i+1),expected:true}])}
+              onChange={e=>{setRaw(e.target.value);reset()}}/>
+          </label>
+          <small>{tr("range 可选，按参数下标、起点、终点展开，同一预期，最多 32 组。")}</small>
+          <code>{JSON.stringify({args:logic.params.map(()=>0),range:[0,1,3],expected:true})}</code>
+          <small>{tr("仅使用公开样本。数据将保存在计划中，请勿导入敏感信息。")}</small>
+          <button className={btn} disabled={!requirement.trim()||!raw.trim()}
+            onClick={()=>usePlan({method:"logic",target:logic,requirement,raw})}>
+            {tr("核对并采用逻辑样本")}
+          </button>
         </details>
       )}
       {error && <p role="alert">{error}</p>}

@@ -117,8 +117,8 @@ export type Asset = {
   name: string;
   detail: string;
 };
-export type CheckTarget={source:string;function:string;probes:number[]};
-export type CheckExample={input:number;expected:boolean;basis:string};
+export type CheckTarget={source:string;function:string;probes:number[];result?:"integer"};
+export type CheckExample={input:number;expected:boolean|number;basis:string};
 export type ProjectChecks={
   projectKey:string;
   inventory?:{fastapi:boolean;total:number;routes:{method:string;file:string;line:number;path:string|null}[];http:{file:string}[]};
@@ -126,11 +126,13 @@ export type ProjectChecks={
   snapshot:string;
   saved?:{source:string;probes:number[];rule:{function:string;criterion:string;comparison:string;threshold:number}} | null;
   targets:CheckTarget[];
+  logic?:{source:string;function:string;params:string[];language:string}[];
   rules:{source:string;line:number;text:string}[];
 };
 export type LocalCheck=
   | {method:"syntax"}
   | {method:"analysis"}
+  | {method:"logic";target:NonNullable<ProjectChecks["logic"]>[number];requirement:string;raw:string}
   | {method:"saved";saved:NonNullable<ProjectChecks["saved"]>}
   | {method:"examples";target:CheckTarget;requirement:string;cases:CheckExample[]};
 export type CasePreview={model:string;endpoint:string;payload:unknown;digest:string};
@@ -160,7 +162,7 @@ export type StudioHost = {
   intent: () => void;
   navigate: (page: string) => void;
   suite?: {
-    method?:"syntax"|"saved"|"examples"|"document"|"analysis";
+    method?:"syntax"|"saved"|"examples"|"document"|"analysis"|"logic";
     examples?:{samples:string;requirement:string};
     title: string;
     id: string;
@@ -286,18 +288,47 @@ export function parseSteps(input: unknown): Step[] {
           !/^\/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*\/?)?$/.test(p)))
         throw Error("Invalid page path");
       const selected = new Set<string>();
+      let operations = 0;
       for (const value of actions) {
-        if (typeof value !== "string" || value.length>512) throw Error("Invalid interaction");
+        if (typeof value !== "string" || value.length>640) throw Error("Invalid interaction");
         const t = JSON.parse(value);
         const key = (v:unknown)=>typeof v==="string" && /^[a-zA-Z0-9_-]{1,60}$/.test(v);
-        if (!t || t.path !== path || !key(t.test_id) || selected.has(t.test_id) ||
-            Object.keys(t).some(k=>!["path","test_id","dialog_id","aria_digest","ordinal"].includes(k)) ||
+        if (!t || ![path,...pages].includes(t.path) || !key(t.test_id) ||
+            selected.has(t.path+":"+t.test_id)) throw Error("Invalid interaction");
+        if ("ordinal" in t) {
+          const slot=t.path+"#"+t.ordinal;
+          if(!Number.isInteger(t.ordinal)||t.ordinal<0||t.ordinal>=500||selected.has(slot))
+            throw Error("Invalid control position");
+          selected.add(slot);
+        }
+        if ("kind" in t) {
+          if ("watch" in t){
+            const w=t.watch;
+            if(t.kind!=="button"||t.cents!=null||!w||Object.keys(w).some(k=>!["slot","digest","relation","value"].includes(k))||
+               !Number.isInteger(w.slot)||w.slot<0||w.slot>=100||typeof w.digest!=="string"||!/^[a-f0-9]{64}$/.test(w.digest)||
+               !["changed","increase","decrease","equals","delta"].includes(w.relation)||
+               (["delta","equals"].includes(w.relation)?typeof w.value!=="string"||
+                 !/^-?(0|[1-9][0-9]{0,8})(\.[0-9]{1,6})?$/.test(w.value)||w.relation==="delta"&&Number(w.value)===0:w.value!=null))
+              throw Error("Invalid result observation");
+          }
+          if (Object.keys(t).some(k=>!["path","test_id","ordinal","digest","kind","repeat","expect","cents","watch"].includes(k)) ||
+              !["text","textarea","search","email","checkbox","select","button"].includes(t.kind) ||
+              !("ordinal" in t) || t.test_id!==t.kind+"-"+t.ordinal ||
+              typeof t.digest!=="string" || !/^[a-f0-9]{64}$/.test(t.digest) ||
+              !Number.isInteger(t.repeat) || t.repeat<1 || t.repeat>5 ||
+              (t.cents!=null && (!Number.isInteger(t.cents)||t.cents<1||t.cents>999999999)) ||
+              (t.kind==="button" ? !["change","disabled"].includes(t.expect)
+                : t.expect!=="restore" || t.repeat!==1 || t.cents!=null))
+            throw Error("Invalid local action");
+        } else if (Object.keys(t).some(k=>!["path","test_id","dialog_id","aria_digest","ordinal"].includes(k)) ||
             ("dialog_id" in t && !key(t.dialog_id)) ||
             (("aria_digest" in t || "ordinal" in t) &&
              (t.dialog_id || !Number.isInteger(t.ordinal) || t.ordinal<0 || t.ordinal>=500 ||
                typeof t.aria_digest!=="string" || !/^[a-f0-9]{64}$/.test(t.aria_digest))))
           throw Error("Invalid interaction");
-        selected.add(t.test_id);
+        selected.add(t.path+":"+t.test_id);
+        operations+=t.repeat??1;
+        if (operations>12) throw Error("Interaction budget exceeded");
       }
       if (pages.length) extra.pages = pages;
       if (actions.length) extra.actions = actions;
@@ -341,7 +372,7 @@ export function order(input: Step[]): Step[] {
 // Never promote a partial rerun to a complete workflow. Re-execute its prerequisites.
 export function executionPlan(input: Step[], target?: string): Step[] {
   const all = order(input).map(({alias: _alias, ...step}) => step);
-  for(const n of all)if(n.kind==="metric" &&
+  for(const n of all)if((n.kind==="metric"||n.kind==="assertion") &&
     (n.after.length!==1 || !all.some(a=>a.id===n.after[0]&&a.kind==="ui")))
     throw Error("请连接一个 UI 巡检输出");
   if (!target) return all;
@@ -389,7 +420,8 @@ export function extractMetric(source:Proof|undefined,field:Metric):Proof {
   const unknown:Proof={state:"review",note:"INCONCLUSIVE"};
   if(!source?.id || source.state!=="done" || !source.hash || !/^[a-f0-9]{64}$/.test(source.hash) ||
     v?.type!=="ui.v1" || v.sample!==false || !metrics.includes(field) ||
-    !metrics.every(k=>Number.isSafeInteger(v[k])&&v[k]>=0) || v.registered<1 ||
+    ![...metrics.map(k=>v[k]),v.expected].every(n=>Number.isSafeInteger(n)&&n>=0) ||
+    v.registered<1 || v.verified<v.expected ||
     v.loaded!==v.registered || v.gaps || !Array.isArray(v.images) || v.images.length!==v.registered ||
     v.images.some(i=>!i?.key || !/^[a-f0-9]{64}$/.test(i.sha256)) ||
     new Set(v.images.map(i=>i.key)).size!==v.registered) return unknown;
@@ -408,10 +440,10 @@ export function assessUI(source: Proof | undefined, minimum: number): Proof {
     detail: "UI · "+data.loaded+"/"+data.registered+" · findings "+data.findings+
       " · verified "+data.verified+"/"+Math.max(minimum,data.expected)+" · gaps "+data.gaps};
   // A navigation error is a collection gap, not evidence of a UI acceptance failure.
-  if (data.sample || !data.registered || data.loaded!==data.registered ||
+  if (data.sample!==false || !Array.isArray(data.images) || !data.registered || data.loaded!==data.registered ||
       data.gaps || data.images.length!==data.registered ||
-      new Set(data.images.map(i=>i.key)).size!==data.registered ||
-      data.images.some(i=>!i.key || !/^[a-f0-9]{64}$/.test(i.sha256)))
+      new Set(data.images.map(i=>i?.key)).size!==data.registered ||
+      data.images.some(i=>!i?.key || !/^[a-f0-9]{64}$/.test(i.sha256)))
     return {...unknown,...evidence};
   if (data.findings || data.failed)
     return {...evidence,state:"blocked",verdict:"FAIL",note:"FAIL"};
@@ -419,4 +451,32 @@ export function assessUI(source: Proof | undefined, minimum: number): Proof {
   return data.verified < minimum
     ? {...evidence,state:"blocked",verdict:"FAIL",note:"FAIL"}
     : {...evidence,state:"done",verdict:"PASS",note:"PASS"};
+}
+
+// Discovery is valid only for this exact local target and reviewed scope.
+export function discoveryScope(n:Step) {
+  return JSON.stringify([n.id,n.url,n.sample,n.pages??[],resourcePaths(n.resources)]);
+}
+
+// Impact is for the review screen only. No evidence is replayed from the previous run.
+export function changedSteps(before:Step[], after:Step[], resetSuite=false, resetScenario=false) {
+  const keys=(items:Step[])=>new Map<string,string|symbol>(items.map(n=>{
+    try {
+      const {x:_x,y:_y,alias:_alias,id,after,...config}=parseSteps([n])[0];
+      return [id,JSON.stringify([config,[...after].sort()])] as const;
+    } catch {
+      // Unparseable drafts never match a previous execution.
+      return [n.id,Symbol()] as const;
+    }
+  }));
+  const left=keys(before),right=keys(after);
+  const dirty=new Set(after.filter(n=>left.get(n.id)!==right.get(n.id) ||
+    (resetSuite&&n.kind==="suite") ||
+    (resetScenario&&!n.quick&&(n.kind==="regression"||n.kind==="performance"))).map(n=>n.id));
+  for(let i=0;i<after.length;i++){
+    const size=dirty.size;
+    for(const n of after)if(n.after.some(id=>dirty.has(id)))dirty.add(n.id);
+    if(size===dirty.size)break;
+  }
+  return dirty;
 }

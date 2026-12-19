@@ -77,15 +77,26 @@ def gap_text(gap: Record) -> str:
         "blocked_path": "资源路径未获批准",
         "blocked_method": "非 GET 请求已拦截",
         "blocked_navigation": "额外导航已拦截",
+        "blocked_interaction": "试操作请求已拦截",
+        "amount_already_visible": "操作前已显示预期金额，无法判断变化",
+        "control_changed": "控件已变化，需重新确认",
+        "result_unavailable": "观察目标缺失、已变化或数值格式不明确",
+        "restore_failed": "恢复初始状态失败",
+        "precondition": "操作前置条件不满足",
     }
     types = {
-        "script": "脚本", "stylesheet": "样式表", "image": "图片", "font": "字体",
-        "fetch": "Fetch", "xhr": "XHR", "document": "文档", "other": "其他",
+        "script": "脚本",
+        "stylesheet": "样式表",
+        "image": "图片",
+        "font": "字体",
+        "fetch": "Fetch",
+        "xhr": "XHR",
+        "document": "文档",
+        "other": "其他",
     }
     reason = gap["reason"]
     details = "、".join(
-        f"{types.get(kind, '其他')} × {count}"
-        for kind, count in gap.get("resources", {}).items()
+        f"{types.get(kind, '其他')} × {count}" for kind, count in gap.get("resources", {}).items()
     )
     return " · ".join(filter(None, [labels.get(reason, ""), details, reason]))
 
@@ -109,7 +120,55 @@ def render(data: Record) -> str:
                 f'src="{key}{suffix}.png">{label}</a>'
                 for suffix, label in labels
             )
-        return f"<article><b>{key}</b><p>{issues or '未见规则告警'}</p><div>{pics}</div></article>"
+        state = node["state"]
+        steps = ""
+        for check in state.get("checks", []):
+            if check.get("reason") == "prior_step":
+                steps += "<li>前一步未通过，已跳过 · UNTESTED</li>"
+            if "expected" not in check:
+                continue
+            expected, actual = check["expected"], check["actual"]
+            goal = {"change": "页面变化", "disabled": "最终禁用", "restore": "试填或切换后还原"}
+            facts = [f"执行 {actual['completed']}/{expected['repeat']}", goal[expected["state"]]]
+            if expected.get("cents"):
+                facts.append(f"新出现金额 {expected['cents'] / 100:.2f}")
+            if watch := expected.get("watch"):
+                facts.append(
+                    f"观察结果 #{watch['slot'] + 1} · {watch['relation']} "
+                    + str(watch.get("value") or "")
+                )
+                facts.append(
+                    {True: "满足预期", False: "未满足预期", None: "未判定"}[actual.get("matched")]
+                )
+            for field, label in (
+                ("changed", "发生变化"),
+                ("disabled", "已禁用"),
+                ("amount_visible", "金额可见"),
+                ("valid", "合法值已接受"),
+                ("required_empty", "空值被拒绝"),
+                ("restored", "已还原"),
+            ):
+                if field in actual:
+                    facts.append(label + (" ✓" if actual[field] else " ×"))
+            steps += (
+                "<li>"
+                + escape(
+                    " · ".join(
+                        [f"#{check['ordinal'] + 1} {check['kind']}", *facts, check["result"]]
+                    )
+                )
+                + "</li>"
+            )
+        if "fresh_state" in state:
+            steps += (
+                "<li>"
+                + ("新会话与初始页面一致" if state["fresh_state"] else "未能核对初始状态")
+                + "</li>"
+            )
+        return (
+            f"<article><b>{key}</b><p>{issues or '未见规则告警'}</p>"
+            f"<ol>{steps}</ol><div>{pics}</div></article>"
+        )
 
     rows = "".join(panel(n) for r in data["runs"] for n in r["nodes"])
     edges = "".join(
@@ -119,9 +178,7 @@ def render(data: Record) -> str:
         for r in data["runs"]
         for e in r["edges"]
     )
-    gaps = "".join(
-        f"<li>{escape(g['key'])} · {escape(gap_text(g))}</li>" for g in data["gaps"]
-    )
+    gaps = "".join(f"<li>{escape(g['key'])} · {escape(gap_text(g))}</li>" for g in data["gaps"])
     if any(g["reason"] == "blocked_origin" for g in data["gaps"]):
         gaps += (
             "<li>页面加载成功仍可能缺少依赖。请核对站点依赖和本机响应是否发生变化，"

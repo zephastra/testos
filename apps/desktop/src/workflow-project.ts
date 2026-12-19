@@ -10,6 +10,11 @@ import { call } from "./desktopRuntime";
 
 import { sampleKey } from "@testos/platform/sample-data";
 function scope(check: LocalCheck) {
+  if (check.method === "logic")
+    return [tr("函数逻辑检查")+" · "+check.target.source+" · "+check.target.function+
+      "("+check.target.params.join(", ")+")",check.requirement,check.raw,
+      tr("range 可选，按参数下标、起点、终点展开，同一预期，最多 32 组。"),
+      tr("仅解释受支持的表达式，不运行项目。请按独立需求填写预期。")].join("\n");
   if (check.method === "analysis")
     return tr("语法、Python 静态提示与路由声明。不会运行源码或调用接口。");
   if (check.method === "syntax")
@@ -105,6 +110,7 @@ export async function readProject(
         action: "preview",
       });
       const label = tr(
+        check.method === "logic" ? "函数逻辑检查" :
         check.method === "analysis"
           ? "源码分析"
           : check.method === "syntax"
@@ -115,6 +121,7 @@ export async function readProject(
       );
       return {
         id: key,
+        ...(check.method==="logic"?{examples:{samples:"",requirement:check.requirement}}:{}),
         ...(check.method === "examples"
           ? {
               examples: {
@@ -180,6 +187,21 @@ export async function readProject(
                   v.line,
               ),
             );
+          } else if (check.method === "logic") {
+            if (!r.logic || !r.rows.length) throw Error("INCONCLUSIVE");
+            const stats=r.logic;
+            const misses=r.rows.filter((row:any)=>row.result==="MISMATCH");
+            const unknown=r.rows.filter((row:any)=>row.result==="UNVERIFIED");
+            lines.push(check.target.function+" · "+tr("公开样本")+" "+r.rows.length+
+              " · "+tr("反例")+" "+misses.length+" · "+tr("未验证")+" "+unknown.length,
+              tr("已观察分支")+" "+stats.observed+"/"+stats.branches,
+              tr("检出的变异")+" "+(stats.killed??0)+"/"+stats.mutations+
+              " · "+tr("未检出的变异")+" "+(stats.survived??0)+
+              " · "+tr("未验证")+" "+(stats.mutations-(stats.killed??0)-(stats.survived??0)),
+              ...[...misses,...unknown].slice(0,5).map((c:any)=>tr("输入")+" "+JSON.stringify(c.input)+
+                " · "+tr("预期")+" "+JSON.stringify(c.expected)+" · "+tr("实际")+" "+
+                (c.result==="UNVERIFIED"?tr("未验证"):JSON.stringify(c.actual))));
+            if(!blocked)lines.push(tr("样本未发现反例，不能据此判定业务通过。"));
           } else if (check.method !== "syntax")
             lines.push(
               tr("边界样本") +

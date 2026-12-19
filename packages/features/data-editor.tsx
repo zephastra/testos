@@ -45,10 +45,10 @@ export function DataEditor({
       )}
       <TableImport kind="samples" change={change} />
       <small>
-        {tr("仅支持 1–12 行不重复的整数 input 和布尔 expected")} · {count}/12
+        {tr("请输入 1–12 行不重复的整数 input，expected 统一为整数或布尔值")} · {count}/12
       </small>
       <small>
-        {tr("仅用于单参数整数比较。公开样本将保存在计划中，请勿导入敏感数据。")}
+        {tr("仅使用公开样本。数据将保存在计划中，请勿导入敏感信息。")}
       </small>
       {error && <small role="alert">{error}</small>}
     </>

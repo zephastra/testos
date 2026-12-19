@@ -6,6 +6,7 @@ const bundle = buildSync({
   stdin: {
     contents: `
 export * from "./inputs";
+export * from "./agent-plan";
 export * from "./sample-data";
 export * from "./table-import";
 export * from "./workflow";
@@ -21,7 +22,26 @@ export * from "./report";
 const api = { exports: {} };
 new Function("module", "exports", bundle.outputFiles[0].text)(api, api.exports);
 const {parseTable,projectTable,requirementCandidates}=api.exports;
+{
+  const check = {path:"/orders",kind:"button",ordinal:0,test_id:"button-0",digest:"a".repeat(64),
+    repeat:2,expect:"disabled",cents:100002};
+  const plan = (list) => api.exports.parseSteps([{kind:"ui",id:"a".repeat(36),after:[],x:0,y:0,
+    url:"http://127.0.0.1/",pages:["/orders"],ref:"",dark:false,mobile:false,sample:false,
+    actions:list.map(t=>JSON.stringify(t))}]);
+  assert.deepEqual(plan([check])[0].actions,[JSON.stringify(check)]);
+  for(const patch of [{kind:"password"},{path:"/other"},{ordinal:1},{repeat:6},{script:"no"},
+    {digest:"invalid"},{expect:"restore"},{cents:0}]) assert.throws(()=>plan([{...check,...patch}]));
+  assert.throws(()=>plan([check,check]));
+  const watch={slot:1,digest:"b".repeat(64),relation:"delta",value:"-2"};
+  const observed={...check,cents:undefined,watch};
+  assert.equal(plan([observed])[0].actions.length,1);
+  for(const patch of [{slot:-1},{value:"0"},{value:"text"},{selector:"*"}])
+    assert.throws(()=>plan([{...observed,watch:{...watch,...patch}}]));
+}
 const opt={kind:"samples",field:1,expected:2,count:2,start:1};
+assert.deepEqual(JSON.parse(projectTable(parseTable("x,a,b\nz,3,12\nz,4,16","csv"),opt)),
+  [{input:3,expected:12},{input:4,expected:16}]);
+assert.throws(()=>api.exports.readSamples("input,expected\n1,0\n2,true"));
 const table=parseTable('Note,A,B\r\n"foo,\n""bar""",99,false\r\nx,101,TRUE\r\n','csv');
 assert.deepEqual(JSON.parse(projectTable(table,opt)),[{input:99,expected:false},{input:101,expected:true}]);
 assert.equal(projectTable(parseTable('path\tlabel\n/orders\tA\n/cart\tB',"tsv"),
@@ -148,3 +168,69 @@ assert.deepEqual(
 console.log(
   "Shared inputs, source mismatch, unsupported kinds, stale scope, secrets and report categories OK",
 );
+
+{
+  const {graphContext,applyProposal,chain,localAttachment,proofSummary} = api.exports;
+  const plan = chain(["ui","suite"]);
+  plan[0].mobile = true;
+  plan[0].alias = "Private label";
+  plan[0].url = "http://127.0.0.1:5000/hidden";
+  const old = JSON.stringify(plan);
+  const anonymous = graphContext(plan);
+  assert.deepEqual(anonymous, {steps:["ui","suite"],nodes:[{after:[],mobile:true,dark:false},{after:[0]}]});
+  const revised = applyProposal(plan, {steps:["ui","suite","regression"],nodes:[
+    {after:[],dark:true},{after:[0]},{after:[0,1]}]});
+  assert.equal(JSON.stringify(plan),old);
+  assert.equal(revised[0].url,plan[0].url);
+  assert.equal(revised[0].alias,plan[0].alias);
+  assert.equal(revised[0].mobile && revised[0].dark,true);
+  assert.deepEqual(revised[2].after,plan.slice(0,2).map(n=>n.id));
+  assert.throws(()=>applyProposal(plan,{steps:["ui"]}));
+  for(const nodes of [[{after:[]},{after:[]}],[{after:[1]},{after:[0]}],
+      [{after:[],ref:"x"},{after:[0]}],[{after:[],mobile:false},{after:[0]}],
+      [{after:[]},{after:[0,0]}],[{after:[]},{after:[0],mobile:true}]])
+    assert.throws(()=>applyProposal(plan,{steps:anonymous.steps,nodes}));
+  assert.throws(()=>graphContext(chain(["ui","assertion"])));
+  assert.equal(localAttachment("input,expected\n1,true")[0].count,1);
+  assert.deepEqual(localAttachment("input,expected\n1,true\n1,false"),[]);
+  assert.deepEqual(localAttachment("Must pass\ntoken=must hide").map(v=>v.value),["Must pass"]);
+  assert.equal(proofSummary(undefined),"NOT_RUN");
+  assert.equal(proofSummary({state:"review",note:"hidden",detail:"hidden",id:"private",
+    verdict:"INCONCLUSIVE", output:{verified:2,expected:5,failed:1,gaps:2,findings:0,images:[]}}),
+    "review · INCONCLUSIVE · verified=2/5 failed=1 gaps=2 findings=0 images=0");
+  console.log("Anonymous plan edits, evidence and local attachment checks OK");
+}
+
+{
+  const {discoveryScope, changedSteps, assessUI, extractMetric, nextCheck, executionPlan} = api.exports;
+  const plan = chain(["ui","suite","assertion"]);
+  const [ui, suite, check, report] = plan;
+  ui.url = "http://127.0.0.1:8081/";
+  ui.sample = false;
+  suite.after = [];
+  check.after = [ui.id];
+  report.after = [suite.id, check.id];
+  const stored = executionPlan(plan);
+  const changed = patch => plan.map(n => n.id === ui.id ? {...n, ...patch} : n);
+  assert.equal(changedSteps(stored, changed({alias:"Page", x:99})).size, 0);
+  assert.deepEqual(changedSteps(stored, changed({mobile:!ui.mobile})), new Set([ui.id,check.id,report.id]));
+  assert.deepEqual(changedSteps(stored, plan, true), new Set([suite.id,report.id]));
+  for (const patch of [{pages:["/next"]},{resources:"/style.css"},{url:"https://other.invalid/"}])
+    assert.notEqual(discoveryScope(ui), discoveryScope({...ui,...patch}));
+  assert.throws(() => executionPlan(chain(["suite","assertion"])), /UI/);
+  const hash = "a".repeat(64);
+  const output = {type:"ui.v1",sample:false,registered:1,loaded:1,verified:1,expected:1,
+    failed:0,findings:0,gaps:0,images:[{key:"page",sha256:hash}]};
+  const proof = {state:"done",id:"source",hash,output};
+  assert.equal(assessUI(proof,1).verdict,"PASS");
+  assert.equal(extractMetric(proof,"loaded").measurement.value,1);
+  for (const patch of [{sample:undefined},{sample:true},{expected:2},{images:[null]},
+      {images:undefined},{gaps:1},{loaded:0}]) {
+    const broken = {...proof,output:{...output,...patch}};
+    assert.equal(assessUI(broken,1).verdict,"INCONCLUSIVE");
+    assert.equal(extractMetric(broken,"loaded").measurement,undefined);
+  }
+  assert.match(nextCheck({...proof,business:"BLOCK"}),/复测/);
+  assert.equal(nextCheck(proof),"");
+  console.log("Discovery scope, dependency impact, evidence completeness and retest guidance OK");
+}

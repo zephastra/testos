@@ -1,8 +1,8 @@
 /** Only these public values can cross the boundary-example input. Never store file contents. */
-export type Sample = { input: number; expected: boolean };
+export type Sample = { input: number; expected: boolean|number };
 export function readSamples(raw: string): Sample[] {
   const error = () =>
-    new Error("仅支持 1–12 行不重复的整数 input 和布尔 expected");
+    new Error("请输入 1–12 行不重复的整数 input，expected 统一为整数或布尔值");
   if (raw.length > 8192) throw error();
   const text = raw.trim();
   let data: unknown;
@@ -22,20 +22,22 @@ export function readSamples(raw: string): Sample[] {
     const [header, ...rows] = text.split(/\r?\n/);
     if (header.trim() !== "input,expected") throw error();
     data = rows.map((row) => {
-      const m = /^(-?\d+),(true|false)$/i.exec(row.trim());
+      const m = /^(-?\d+),(true|false|-?\d+)$/i.exec(row.trim());
       if (!m) throw error();
-      return { input: Number(m[1]), expected: m[2].toLowerCase() === "true" };
+      return { input: Number(m[1]), expected: /^-?\d+$/.test(m[2]) ? Number(m[2]) : m[2].toLowerCase() === "true" };
     });
   }
   if (!Array.isArray(data) || !data.length || data.length > 12) throw error();
   const seen = new Set<number>();
+  const resultType=typeof data[0]?.expected;
   return data.map((v) => {
     if (
       !v ||
       Object.keys(v).length !== 2 ||
       !Number.isSafeInteger(v.input) ||
       Math.abs(v.input) > 1e15 + 1 ||
-      typeof v.expected !== "boolean" ||
+      typeof v.expected !== resultType ||
+      (resultType!=="boolean" && (!Number.isSafeInteger(v.expected)||Math.abs(v.expected)>1e15+1)) ||
       seen.has(v.input)
     )
       throw error();

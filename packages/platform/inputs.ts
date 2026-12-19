@@ -30,7 +30,7 @@ export const inputKindsFor = (node: Step) =>
 export const inputUsage: Record<InputKind,string> = {
   project: "锁定工程快照，运行前复核",
   requirement: "用于追溯和核对，不自动生成判定",
-  samples: "整数与布尔预期，核对采用后执行",
+  samples: "整数输入，预期为整数或布尔值，核对采用后执行",
   dataset: "增加同源巡检页面",
   target: "指定本次访问地址",
   criterion: "核对本轮 UI 证据",

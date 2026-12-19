@@ -1,5 +1,6 @@
 "use client";
 import { askConfirm, askText } from "@testos/ui/decision";
+import { VisualReview } from "./visual-review";
 import {
   createContext,
   useContext,
@@ -621,8 +622,13 @@ export function IssueList({ run,only }: { run?: Trace;only?:string }) {
   );
 }
 export function ProofImages({ticket,images}:{ticket:string;images:{key:string;sha256:string}[]}){
+  if(!images?.length)return null;
+  return <ImagePicker key={JSON.stringify([ticket,images])} ticket={ticket} images={images}/>;
+}
+function ImagePicker({ticket,images}:{ticket:string;images:{key:string;sha256:string}[]}){
   const c=useProjects();
-  const [src,show]=useState(""),[notice,warn]=useState(""),[busy,setBusy]=useState(false);
+  const [preview,show]=useState<{src:string;hints:unknown;send:(r:Record<string,unknown>)=>Promise<Record<string,any>>}>();
+  const [notice,warn]=useState(""),[busy,setBusy]=useState(false);
   const [chosen,pick]=useState(0);
   if(!c.port.evidence||!images?.length)return null;
   async function load(){
@@ -631,16 +637,20 @@ export function ProofImages({ticket,images}:{ticket:string;images:{key:string;sh
     if(c.web&&!code)return;
     warn("");setBusy(true);
     try{
-      const value=await c.port.evidence!({action:"image",ticket,key:img.key,sha:img.sha256},code||"")
+      const send=(r:Record<string,unknown>)=>c.port.evidence!(r,code||"");
+      const value=await send({action:"image",ticket,key:img.key,sha:img.sha256,hints:true})
       if(typeof value.image!=="string"||!value.image.startsWith("data:image/png;base64,"))throw Error()
-      show(value.image)
+      show({src:value.image,hints:value.hints,send})
     }catch{warn(tr("无法核对原始记录"))}finally{setBusy(false)}
   }
   return <div className="pc-images"><div className="px-actions">
-    {images.length>1&&<select disabled={busy} aria-label={tr("证据截图")} value={chosen} onChange={e=>{show("");warn("");pick(Number(e.target.value))}}>
+    {images.length>1&&<select disabled={busy} aria-label={tr("证据截图")} value={chosen} onChange={e=>{show(undefined);warn("");pick(Number(e.target.value))}}>
       {images.map((item,i)=><option key={i} value={i}>{item.key}</option>)}</select>}
-    <button disabled={busy} className={btn} onClick={()=>src?show(""):void load()}>{tr(src?"关闭":"查看截图")}</button>
-  </div>{notice&&<p role="status">{notice}</p>}{src&&<img src={src} alt={images[chosen].key}/>}</div>
+    <button disabled={busy} className={btn} onClick={()=>preview?show(undefined):void load()}>{tr(preview?"关闭":"查看截图")}</button>
+  </div>{notice&&<p role="status">{notice}</p>}{preview&&<>
+    <img src={preview.src} alt={images[chosen].key}/>
+    <VisualReview send={preview.send} image={{ticket,key:images[chosen].key,sha:images[chosen].sha256,hints:preview.hints}}/>
+  </>}</div>
 }
 export function TracePanel({ row }: { row: Trace }) {
   const c = useProjects(),

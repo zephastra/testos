@@ -1,4 +1,17 @@
 /* Full-height workflow workspace. Only inspectors and evidence scroll. */
+.flow-candidates .wf-route-list > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 0;
+  overflow-wrap: anywhere;
+}
+.wf-route-list > div > :last-child { flex-shrink: 0; }
+.wf-form-group { white-space: normal; overflow-wrap: anywhere; }
+.project-methods .wf-logic textarea { min-height: 88px; resize: vertical; }
+.project-methods .wf-logic label { display: grid; gap: 6px; margin-block: 10px; }
+.project-methods .wf-logic :is(select,textarea) { width: 100%; min-width: 0; }
 .os-shell:has(.flow-space) {
   --os-rail-width: 60px;
 }
@@ -411,6 +424,25 @@
 .flow-candidates details {border-bottom:var(--hairline);padding:8px 0;overflow-wrap:anywhere;}
 .flow-candidates summary {color:var(--primary);cursor:pointer;}
 .flow-candidates label {display:block;margin-top:7px;overflow-wrap:anywhere;}
+.wf-scope-choice[data-active=true] {background:var(--surface-soft);padding:6px 10px 10px;border:var(--hairline);border-radius:9px;margin-top:8px}
+.flow-candidates small,.wf-approved-actions small {display:block;line-height:1.5;margin-block:6px;overflow-wrap:anywhere}
+.wf-click-options {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 10px}
+.wf-watch {grid-column:1/-1; min-width:0}
+.wf-watch button,.wf-draft-controls button {max-width:100%;margin:6px 4px 0 0}
+.wf-draft-controls textarea {width:100%;min-height:70px}
+.wf-draft-controls ol {padding-inline-start:20px;line-height:1.6}
+.wf-label-discovery {display:grid;gap:8px;min-width:0}
+.wf-share-labels {min-width:0;max-width:100%;margin:10px 0;padding:10px;border:var(--hairline);border-radius:9px;background:var(--surface-soft)}
+.wf-share-labels legend {font-size:12px;font-weight:600;color:var(--primary)}
+.wf-label-discovery label,.wf-share-labels label {display:flex;align-items:flex-start;gap:8px;cursor:pointer}
+.wf-share-labels label {padding:8px 0;border-top:var(--hairline);margin-top:6px}
+.wf-share-labels span {min-width:0;overflow-wrap:anywhere}
+.wf-share-labels small {display:block}
+.wf-label-discovery input[type=checkbox],.wf-share-labels input[type=checkbox] {width:15px;height:15px;flex:none;margin:3px 0;accent-color:var(--primary)}
+.wf-click-options select,.wf-click-options input {display:block;width:100%;min-width:0;margin-top:5px}
+.wf-action-order {display:flex;gap:8px;margin-top:6px}
+.wf-action-order button {background:var(--surface);border:var(--hairline);border-radius:6px;color:var(--primary);padding:4px 10px;cursor:pointer}
+.wf-action-order button:disabled {opacity:.45;cursor:default}
 
 .flow-verdict b { font-family:monospace; color:var(--warning); }
 .flow-verdict b[data-result="FAIL"] { color:var(--danger); }

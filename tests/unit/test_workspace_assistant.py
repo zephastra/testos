@@ -69,3 +69,10 @@ def test_confirm_quota_and_binding(monkeypatch):
     with pytest.raises(HTTPException) as limited:
         api.workspace_assistant(body, ctx)
     assert limited.value.status_code == 429 and len(sent) == 1
+
+def test_optional_assistant_suggestions_are_advisory_only():
+    base = dict(answer="Read only", sources=[], next="Review")
+    for action in ("draft", "preflight", "execute", "approve", None, ["draft"]):
+        parsed = parse_answer(json.dumps(dict(base, suggestion=action)), REQUEST)
+        expected = dict(base, suggestion=action) if action in ("draft", "preflight") else base
+        assert parsed == expected

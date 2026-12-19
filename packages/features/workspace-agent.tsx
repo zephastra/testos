@@ -13,17 +13,27 @@ import {
 } from "lucide-react";
 import { translate as tr, useLocale } from "@testos/i18n";
 
-type PlanAction = "model" | "draft" | "preflight" | "debug";
-export type PlanRequest = { goal: string; scope: string; action: PlanAction };
+type PlanAction = "model" | "draft" | "preflight" | "debug" | "missing" | "evidence" | "explore" | "retest";
+type Options={thread?:string;nodeId?:string;run?:string;step?:number;profile?:string;folder?:string;url?:string;note?:string;entry?:"blank"|"templates"|"workflows"};
+export type PlanningSession={modelId:string;thread:string;goal:string;summary?:string;ready:boolean};
+export type PlanRequest = { options?:Options; goal: string; scope: string; action: PlanAction };
 export const PlanContext = createContext<{
   request?: PlanRequest;
   consume: () => void;
   open: () => void;
-  start: (goal: string, action?: PlanAction) => void;
+  start: (goal: string, action?: PlanAction, options?:Options) => void;
+  models?:AssistantHost["models"];
+  settings?:()=>void;
+  pick?:AssistantHost["pick"];
+  bind?:(next?:PlanningSession)=>void;
+  session?:PlanningSession;
+  selection?:{thread:string;id:string};
+  selectModel?:(id:string)=>void;
+  history:Map<string, Turn[]>;
 } | null>(null);
 
 export type AgentPage = {
-  workflow?: { ready: boolean; node?: string };
+  workflow?: { explore?:"page"|"project"; nodeId?:string;retry?:string; run?:string; missing?:boolean; ready: boolean; node?: string };
   id: string;
   title: string;
   facts: string[];
@@ -36,16 +46,18 @@ type Payload = {
   history: string[];
 };
 type Preview = { digest: string; model: string; endpoint: string };
-type Reply = { answer: string; sources: string[]; next: string };
+type Reply = { suggestion?:"draft"|"preflight"; answer: string; sources: string[]; next: string };
 export type AssistantHost = {
   scope: string;
   page: string;
   fallback?: AgentPage;
-  ask: (payload: Payload, digest?: string) => Promise<Preview | Reply>;
+  pick?:()=>Promise<string|undefined>;
+  models?:{items:{id:string;name?:string;model:string}[];active:string};
+  ask: (payload: Payload, digest?: string, profile?:string) => Promise<Preview | Reply>;
   settings?: () => void;
   newTest: () => void;
 };
-type Turn = Reply & { payload: Payload; model: string };
+export type Turn = Reply & { localRun?:string; payload: Payload; model: string };
 export const AgentContext = createContext<(value: AgentPage | null) => void>(
   () => {},
 );
@@ -104,6 +116,17 @@ export function AgentButton({
     </button>
   );
 }
+export function ModelPicker({id,onChange,disabled}:{id:string;onChange:(id:string)=>void;disabled?:boolean}){
+  const ctx=useContext(PlanContext), models=ctx?.models;
+  if(!models)return null;
+  if(!models.items.length)return <button type="button" className="model-choice" disabled={disabled} onClick={ctx?.settings}>{tr("配置模型")}</button>;
+  const current=models.items.find(m=>m.id===models.active);
+  return <select className="model-choice" aria-label={tr("会话模型")} value={id} disabled={disabled} onChange={e=>onChange(e.target.value)}>
+    <option value="">{tr("默认模型")} {current?.name||current?.model}</option>
+    {id&&!models.items.some(m=>m.id===id)&&<option value={id} disabled>{tr("模型不可用")}</option>}
+    {models.items.map(m=><option key={m.id} value={m.id}>{m.name||m.model}{m.name&&m.name!==m.model?" · "+m.model:""}</option>)}
+  </select>
+}
 export function AgentPanel({
   host,
   page,
@@ -121,7 +144,18 @@ export function AgentPanel({
   const [query, write] = useState("");
   const extensions=useExtensions();
   const available=[...new Set(extensions.choices.flatMap(c=>c.recipe.steps.map(p=>p.op)))].sort();
-  const [turns, save] = useState<Turn[]>([]);
+  const session=planning?.session;
+  const [localModel,switchModel]=useState("");
+  const profile=session?.modelId??localModel;
+  const [intent,setIntent]=useState("ask");
+  const key=JSON.stringify([host.scope,host.page,page.id,locale]);
+  const [turns, save] = useState<Turn[]>(()=>planning?.history.get(key)??[]);
+  useEffect(()=>{
+    const log=planning?.history;
+    if(!log)return;
+    if(!turns.length)log.delete(key);
+    else {log.set(key,turns);if(log.size>20)log.delete(log.keys().next().value!)}
+  },[turns,key]);
   const [pending, stage] = useState<Preview & { payload: Payload }>();
   const [busy, wait] = useState(false),
     [error, warn] = useState("");
@@ -130,7 +164,7 @@ export function AgentPanel({
   const [local, explain] = useState(false);
   const transcript = useRef<HTMLDivElement>(null);
   const seq = useRef(0);
-  const context = JSON.stringify(page.facts);
+  const context = JSON.stringify([page.workflow?.run,available,page.facts]);
   useEffect(() => {
     seq.current++;
     wait(false);
@@ -138,13 +172,11 @@ export function AgentPanel({
     warn("");
     remember(false);
     attach(false);
-    save([]);
-    write("");
     explain(false);
     return () => {
       seq.current++;
     };
-  }, [context, locale]);
+  }, [context, locale, profile]);
   useEffect(() => {
     const e = transcript.current;
     if (e && !hidden && (pending || turns.length || error))
@@ -162,6 +194,11 @@ export function AgentPanel({
   }
   async function submit() {
     if (busy || !query.trim()) return;
+    if(!pending&&intent!=="ask"&&planning){
+      if(session?.ready===false)return;
+      planning.start(query.trim(),intent==="model"?"model":"draft",{profile});
+      write("");setIntent("ask");return;
+    }
     const id = ++seq.current;
     wait(true);
     warn("");
@@ -182,7 +219,7 @@ export function AgentPanel({
         : [],
     };
     try {
-      let response = await host.ask(payload, pending?.digest);
+      let response = await host.ask(payload, pending?.digest,profile);
       let model=pending?.model;
       if (id !== seq.current) return;
       if (!pending && "digest" in response) {
@@ -191,7 +228,7 @@ export function AgentPanel({
           return;
         }
         model=response.model;
-        response=await host.ask(payload,response.digest);
+        response=await host.ask(payload,response.digest,profile);
         if(id!==seq.current)return;
       }
       if (
@@ -203,7 +240,7 @@ export function AgentPanel({
         throw Error(tr("无效的助手回复"));
       save((prev) => [
         ...prev.slice(-9),
-        { ...response, payload, model: model! },
+        { ...response, payload, model: model!, localRun:page.workflow?.run },
       ]);
       write("");
       stage(undefined);
@@ -283,12 +320,30 @@ export function AgentPanel({
           <strong>{page.title}</strong>
           <small>{tr("执行前确认")}</small>
         </div>
+        {session?.goal&&<div className="agent-thread">
+          <small>{tr("当前测试目标")}</small><p>{session.goal}</p>
+          {session.summary&&<p>{session.summary}</p>}
+        </div>}
         <p>{page.hint}</p>
         {page.workflow && planning && !pending && (
           <div className="agent-suggestions">
             <button disabled={busy || !page.workflow.ready} onClick={()=>planning.start("", "preflight")}>
               <ScanSearch size={15}/>{tr("检查当前工作流")}
             </button>
+            {page.workflow.explore&&<button disabled={busy||!page.workflow.ready}
+              onClick={()=>planning.start("","explore",{thread:session?.thread,nodeId:page.workflow?.nodeId})}>
+              <ScanSearch size={15}/>{tr(page.workflow.explore==="page"?"预览页面发现范围":"审查工程与测试入口")}
+            </button>}
+            {page.workflow.retry&&<button disabled={busy||!page.workflow.ready}
+              onClick={()=>planning.start("","retest",{thread:session?.thread,run:page.workflow?.retry})}>
+              <ChevronRight size={15}/>{tr("预览完整复测")}
+            </button>}
+            {page.workflow.missing && <button disabled={busy||!page.workflow.ready} onClick={()=>planning.start("","missing")}>
+              <ChevronRight size={15}/>{tr("定位首个缺项")}
+            </button>}
+            {page.workflow.run && <button disabled={busy||!page.workflow.ready} onClick={()=>planning.start("","evidence",{run:page.workflow?.run})}>
+              <ScanSearch size={15}/>{tr("查看本次执行证据")}
+            </button>}
             {page.workflow.node && <button disabled={busy || !page.workflow.ready} onClick={()=>planning.start("", "debug")}>
               <ChevronRight size={15}/>{tr("预览节点调试")} · {page.workflow.node}
             </button>}
@@ -319,7 +374,7 @@ export function AgentPanel({
               "请解释当前结果，哪些结论还不能确定？",
               "下一步应该怎么验证？",
             ].map((q) => (
-              <button disabled={busy} key={q} onClick={() => write(tr(q))}>
+              <button disabled={busy} key={q} onClick={() => {write(tr(q));setIntent("ask");attach(true)}}>
                 {tr(q)}
               </button>
             ))}
@@ -340,6 +395,13 @@ export function AgentPanel({
                 {t.sources.map((k) => (
                   <p key={k}>
                     {k} · {t.payload.facts[k]}
+                    {planning && page.workflow?.run && t.localRun===page.workflow.run &&
+                      /^#\d+ · /.test(t.payload.facts[k]) && !t.payload.facts[k].includes("NOT_RUN") &&
+                      page.facts.some(f=>f.slice(0,240)===t.payload.facts[k]) &&
+                      <button className="button button-secondary" disabled={busy||!!pending||!page.workflow.ready}
+                        onClick={()=>planning.start("","evidence",{run:t.localRun,step:parseInt(t.payload.facts[k].slice(1),10)})}>
+                        {tr("查看节点证据")}
+                      </button>}
                   </p>
                 ))}
               </details>
@@ -348,6 +410,10 @@ export function AgentPanel({
             )}
             <strong>{tr("下一步验证")}</strong>
             <p>{t.next}</p>
+            {planning&&t.suggestion==="draft"&&<button className="button button-secondary" disabled={busy||!!pending||session?.ready===false}
+              onClick={()=>planning.start(t.payload.question,"draft",{profile})}>{tr("将问题带入工作流")}</button>}
+            {planning&&page.workflow&&t.suggestion==="preflight"&&<button className="button button-secondary"
+              disabled={busy||!!pending||session?.ready===false} onClick={()=>planning.start("","preflight")}>{tr("检查当前工作流")}</button>}
           </article>
         ))}
         {pending && (
@@ -387,7 +453,7 @@ export function AgentPanel({
       >
         {!pending && (
           <>
-            <label>
+            {intent==="ask"&&<><label>
               <input
                 type="checkbox"
                 checked={include}
@@ -407,6 +473,7 @@ export function AgentPanel({
                 {tr("附上最近两轮")}
               </label>
             )}
+            </>}
             {available.length>0&&<button type="button" className="button button-secondary" onClick={()=>extensions.show()}>
               {tr("扩展模板")} · {extensions.choices.length}</button>}
             <textarea
@@ -415,22 +482,20 @@ export function AgentPanel({
               value={query}
               disabled={busy}
               aria-label={tr("向助手提问")}
-              placeholder={tr("问我关于计划、结果或下一步的问题…")}
+              placeholder={tr(intent==="ask"?"问我关于计划、结果或下一步的问题…":"描述希望创建或修改的测试…")}
+              onKeyDown={e=>{if(e.key==="Enter"&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();e.currentTarget.form?.requestSubmit()}}}
               onChange={(e) => write(e.target.value)}
             />
           </>
         )}
-        {!pending && planning && (
-          <div className="agent-choices">
-          <button type="button" className="agent-plan" disabled={busy || !query.trim() || page.workflow?.ready === false}
-            title={tr("将需求带入测试会话，不执行")}
-            onClick={() => planning.start(query.trim())}>
-            <Bot size={16}/>{tr("继续测试会话")}
-          </button>
-          <button type="button" aria-description={tr("使用默认模型 · 需求文字与能力摘要 · 最多 3 次调用")} title={tr("使用默认模型 · 需求文字与能力摘要 · 最多 3 次调用")} className="agent-model" disabled={busy || !query.trim() || page.workflow?.ready === false}
-            onClick={()=>planning.start(query.trim(),"model")}>{tr("AI 规划")}</button>
-          </div>
-        )}
+        {!pending&&<div className="agent-controls">
+          {planning&&<select aria-label={tr("助手模式")} value={intent} disabled={busy} onChange={e=>setIntent(e.target.value)}>
+            <option value="ask">{tr("询问助手")}</option>
+            <option value="model">{tr("起草工作流")}</option>
+            <option value="draft">{tr("补充需求")}</option>
+          </select>}
+          {intent!=="draft"&&<ModelPicker id={profile} disabled={busy} onChange={id=>session?planning?.selectModel?.(id):switchModel(id)}/>}
+        </div>}
         <footer>
           {pending ? (
             <button
@@ -444,14 +509,14 @@ export function AgentPanel({
           ) : (
             <small>
               <ShieldCheck size={14} />
-              {tr(include||follow?"先预览，再发送":"只发送本次提问")}
+              {tr(intent==="draft"?"仅在本机编辑":intent==="model"?"发送需求，预览后采用":include||follow?"先预览，再发送":"只发送本次提问")}
             </small>
           )}
           <button
             className="button button-primary"
-            disabled={busy || !query.trim()}
+            disabled={busy || !query.trim() || (intent!=="ask"&&session?.ready===false)}
           >
-            {busy ? tr("处理中") : pending ? tr("确认发送") : tr(include||follow?"预览问题":"发送")}
+            {busy ? tr("处理中") : pending ? tr("确认发送") : tr(intent==="draft"?"添加":intent==="ask"&&(include||follow)?"预览问题":"发送")}
             <ArrowUp size={15} />
           </button>
         </footer>

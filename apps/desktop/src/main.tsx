@@ -66,7 +66,8 @@ function App() {
       <Shell windowControls={<WindowControls/>}
         agent={remote?undefined:{
           scope:root||"local",page:String(tab),
-          ask:(payload,digest)=>call("workspace_ask",{payload,digest}),
+          models:ui.models, pick:()=>call("pick"),
+          ask:(payload,digest,profile)=>call("workspace_ask",{payload,digest,profile}),
           newTest:()=>{if(tab!==10) visit("new")},
           settings:()=>visit("settings"),
           fallback:tab===4&&ui.result?{

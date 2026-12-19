@@ -11,7 +11,7 @@ type Props = {
   node: Step;
   nodes: Step[];
   icon: ReactNode;
-  signal?: object;
+  signal?: {panel:string;evidence?:boolean};
   proof?: Proof;
   time?: string;
   partial?: boolean;
@@ -30,7 +30,7 @@ type Props = {
 const tabs = ["配置","输入输出","执行记录"];
 export function NodeInspector({configureInput,node,nodes,icon,proof,time,partial,issue,signal,close,settings,remove,disconnect,debug,ask,log,rename,status,children}:Props){
   const [tab,select]=useState(0);
-  useLayoutEffect(()=>select(0),[signal]);
+  useLayoutEffect(()=>select(signal?.evidence?2:0),[signal]);
   const spec=capabilities[node.kind];
   const label=(n:Step)=> (nodes.indexOf(n)+1)+" · "+(n.alias?.trim()||tr(capabilities[n.kind].title));
   const downstream=nodes.filter(n=>n.after.includes(node.id));

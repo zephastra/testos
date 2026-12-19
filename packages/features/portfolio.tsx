@@ -490,7 +490,7 @@ export function ProjectHome() {
             goal={goal}
             change={setGoal}
             hint={p.name}
-            limit={c.web ? 4000 : 1000}
+            limit={3000}
             start={() =>
               goal.trim() && planner
                 ? planner.start(goal.trim())

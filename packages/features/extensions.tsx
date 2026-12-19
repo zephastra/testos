@@ -797,6 +797,77 @@ const example = {
   ],
 };
 
+export function TemplateLibrary({close,personal}:{close:()=>void;personal:{id:string;name:string;route:string;time:string;use:()=>void}[]}){
+  const {choices,choose,show}=useExtensions();
+  const [market,update]=useState<Market>();
+  const [status,state]=useState("idle");
+  const [filter,search]=useState("");
+  const [tab,switchTab]=useState("official");
+  const project=useProjects();
+  const key="testos.templates.favorites."+project.key;
+  const [stars,favorite]=useState<string[]>(()=>{
+    try{const list=JSON.parse(localStorage.getItem(key)||"[]");return Array.isArray(list)?list:[]}catch{return []}
+  });
+  const revision=useRef(0);
+  useEffect(()=>{
+    const id=++revision.current;
+    void loadMarket().then(cache=>{if(id===revision.current)update(cache)});
+    return ()=>{revision.current++};
+  },[]);
+  async function sync(){
+    const id=++revision.current;
+    state("sync");
+    try{const result=await refreshMarket();if(id===revision.current){update(result);state("online")}}
+    catch{if(id===revision.current)state("offline")}
+  }
+  const available=market?.bundles.map(b=>b.manifest)??official;
+  const entries=available.flatMap(manifest=>manifest.recipes.map(recipe=>({manifest,recipe})));
+  const installed=choices.map(c=>({manifest:c.bundle.manifest,recipe:c.recipe}));
+  const list=tab==="installed"?installed:tab==="stars"?[...entries,...installed.filter(e=>!available.some(m=>m.id===e.manifest.id))]:entries;
+  const items=list.filter(({manifest:m,recipe:r})=>(tab!=="stars"||stars.includes(m.id+"/"+r.id))&&
+    [tr(r.name),m.name,routeOf(r)].join(" ").toLowerCase().includes(filter.trim().toLowerCase()));
+  return <section className="template-browser">
+    <div className="wf-bar">
+      <h2>{tr("模板库")}</h2>
+      <button className="button button-secondary" disabled={status==="sync"} onClick={()=>void sync()}>{tr("刷新官方模板")}</button>
+      <button className="button button-secondary" onClick={close} aria-label={tr("关闭模板库")}><X size={16}/></button>
+    </div>
+    <small role="status">{tr(status==="sync"?"正在验证目录":status==="offline"?"无法更新，保留本机目录":status==="online"?"官方签名":market?"已验证缓存":"内置目录")}</small>
+    <div className="wf-bar">
+      {["official","installed","personal","stars"].map((id,i)=><button key={id} className={"button "+(tab===id?"button-primary":"button-secondary")} onClick={()=>switchTab(id)}>{tr(["官方模板","已安装","我的模板","已收藏"][i])}</button>)}
+      <input type="search" aria-label={tr("搜索模板")} placeholder={tr("搜索模板")} value={filter} onChange={e=>search(e.target.value)}/>
+    </div>
+    {tab==="personal"?<>
+      <small>{tr("复用已保存的工作流结构，不复制目标、数据和执行授权。")}</small>
+      <div className="template-grid">
+        {!personal.length&&<p>{tr("保存工作流后，可在这里重新打开任一版本。")}</p>}
+        {personal.filter(p=>(p.name+" "+p.route).toLowerCase().includes(filter.trim().toLowerCase())).map(p=>
+          <article key={p.id}><small>{p.time}</small><strong>{p.name}</strong><p>{p.route}</p>
+            <button className="button button-secondary" onClick={p.use}>{tr("使用模板")}</button>
+          </article>)}
+      </div>
+    </>:<div className="template-grid">
+      {!items.length&&<p>{tr("暂无匹配模板")}</p>}
+      {items.map(({manifest:m,recipe:r})=>{
+        const id=m.id+"/"+r.id,star=stars.includes(id);
+        const choice=choices.find(c=>c.bundle.manifest.id===m.id&&c.recipe.id===r.id&&c.bundle.manifest.version===m.version);
+        return <article key={id}>
+          <small>{m.name} · v{m.version}</small>
+          <strong>{tr(r.name)}</strong>
+          <p>{routeOf(r)}</p>
+          <small>{[...new Set(r.steps.map(p=>capabilities[opKinds[p.op]].driver))].join(" · ")}</small>
+          <div className="wf-bar">
+            <button className="button button-secondary" aria-pressed={star} onClick={()=>{
+              const next=star?stars.filter(v=>v!==id):[...stars,id];
+              favorite(next);try{localStorage.setItem(key,JSON.stringify(next))}catch{/* session only */}
+            }}>{tr(star?"取消收藏":"收藏")}</button>
+            <button className="button button-primary" onClick={()=>{if(choice){choose(choice);close()}else show(m.id)}}>{tr(choice?"使用模板":"查看与安装")}</button>
+          </div>
+        </article>
+      })}
+    </div>}
+  </section>
+}
 export function ExtensionMenu({
   filter = "",
   compact = false,
@@ -847,6 +918,12 @@ export function Recommendations({
   properties?: { mobile?: boolean; dark?: boolean; after: number[] }[];
 }) {
   const { choices, choose, show } = useExtensions();
+  const [catalog,setCatalog]=useState(official);
+  useEffect(()=>{
+    let active=true;
+    void loadMarket().then(cache=>{if(active&&cache)setCatalog(cache.bundles.map(b=>b.manifest))});
+    return ()=>{active=false};
+  },[]);
   function matches(recipe: Recipe) {
     const list = recipe.steps.filter(
       (p) => p.op !== "assert" && p.op !== "measure",
@@ -868,7 +945,7 @@ export function Recommendations({
     );
   }
   const ready = choices.filter((c) => matches(c.recipe)).slice(0, 3);
-  const suggestions = official
+  const suggestions = catalog
     .filter(
       (m) =>
         m.recipes.some(matches) &&
@@ -903,7 +980,7 @@ export function Recommendations({
             <Blocks size={14} />
             <span>
               {m.name}
-              <small>{tr("查看扩展")}</small>
+              <small>{tr("查看扩展")} · {m.recipes.filter(matches).map(r=>routeOf(r)).join(" / ")}</small>
             </span>
           </button>
         ))}

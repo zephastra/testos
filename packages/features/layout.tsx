@@ -1,5 +1,5 @@
 "use client";
-import {PlanContext, type PlanRequest, AgentButton, AgentPanel, AgentContext, type AgentPage, type AssistantHost} from "./workspace-agent";
+import {PlanContext, type PlanRequest,type PlanningSession,type Turn, AgentButton, AgentPanel, AgentContext, type AgentPage, type AssistantHost} from "./workspace-agent";
 import { useEffect,useState,Fragment, type ReactNode, type ComponentType } from "react";
 import { ExtensionProvider } from "./extensions";
 import { CircleAlert, Clock3, Plus, Search, type LucideIcon } from "lucide-react";
@@ -57,9 +57,13 @@ export function Shell({
     | { kind: "web"; Link: ComponentType<LinkProps> }
     | { kind: "desktop"; visit: (id: string) => void };
 }) {
-  useLocale();
+  const {locale}=useLocale();
   const index=useProjects();
   if(agent&&index?.id)agent={...agent,scope:JSON.stringify([agent.scope,index.id]),fallback:undefined};
+  const [session,bind]=useState<PlanningSession>();
+  const [selection,selectModel]=useState<{thread:string;id:string}>();
+  const [history]=useState(()=>new Map<string,Turn[]>());
+  useEffect(()=>{history.clear();bind(undefined);selectModel(undefined)},[agent?.scope]);
   const [request, plan] = useState<PlanRequest>();
   useEffect(() => { plan(undefined); }, [agent?.scope]);
   useEffect(() => {
@@ -170,8 +174,10 @@ export function Shell({
           request: request?.scope === agent.scope ? request : undefined,
           consume: () => plan(undefined),
           open: () => {enable(true); setOpenAgent(true)},
-          start: (goal,action="draft") => {
-            plan({goal, action, scope: agent.scope});
+          session,bind,selection,history,models:agent.models,pick:agent.pick,settings:agent.settings,
+          selectModel:id=>{if(session)selectModel({thread:session.thread,id})},
+          start: (goal,action="draft",options) => {
+            plan({goal, action, options, scope: agent.scope});
             setOpenAgent(false);
             if (action==="draft" || action==="model") agent.newTest();
           },
@@ -179,7 +185,7 @@ export function Shell({
       <main className={wide ? "os-main os-main-workspace" : "os-main"}>
         <AgentContext.Provider value={register}>{children}</AgentContext.Provider>
       </main>
-      {agent&&started&&<AgentPanel key={JSON.stringify([agent.scope,agent.page,source.id])} page={source} host={agent} close={()=>setOpenAgent(false)} hidden={!openAgent}/>}
+      {agent&&started&&<AgentPanel key={JSON.stringify([agent.scope,agent.page,source.id,locale])} page={source} host={agent} close={()=>setOpenAgent(false)} hidden={!openAgent}/>}
       </PlanContext.Provider>
       </ExtensionProvider>
       <ProjectDialog/>

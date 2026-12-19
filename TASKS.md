@@ -6,6 +6,15 @@
 
 ## W4 专业测试
 
+- [x] W4.UI · [可审阅的工作流修订、本地输入与证据回查](docs/implementation-status.md#w4-guided-edit)。双端和隔离交互已检查，保留原有失败及未验项。
+- [x] W4.UI · [真实规划复查、授权发现、依赖与完整复测](docs/implementation-status.md#w4-discovery-retest)。原 6/8 保留，另获授权的 4/4 次复查符合预期。两个 Python 项目与 Vuex 本机复跑，保留跳过和不确定结论。W4.UI.8 仍待独立复核。
+
+- [x] W4.UI · [首页、工作流会话和模板交互](docs/implementation-status.md#w4-session)。多标签关闭、草稿恢复、桌面选模、助手上下文、签名模板和断网回退完成本机回归。付费模型未调用。W4.UI.8 独立复核继续待验。
+
+- [x] W4.UI · [指定结果观察与独立逻辑样本](docs/implementation-status.md#w4-reusable-observations)。已核对跨场景复用、区域错配、缺证、整数反例和旧计划兼容。控件顺序草案仅验证模拟模型，真实模型建议质量及人工复核仍归 W4.UI.8。
+
+- [x] W4.UI · [本机页面发现、授权交互与同页多步回归](docs/implementation-status.md#w4-local-exercises)。Vuex 库存对照复现与同计划复测、Django 必填输入恢复及缺证保护已验证。仅限浏览器端隔离状态。未验收真实账号、跨页面写入或服务端数据回滚。
+
 - [x] W4.UI · [dev/next 集成、主流程走查与公开项目复测](docs/implementation-status.md#w4-project-review)。修复测试候选与执行范围混淆、Node 空执行误报通过、pytest 预期异常缺失未被识别。独立用户和正式盲测仍待验。
 
 - [x] W4.EXT [官方签名扩展目录上线](docs/implementation-status.md#w4-market) · 真实 Windows 客户端验证两版安装、执行、回退和卸载后证据保留。本机 Web 连接线上目录并模拟断网。未升级生产工作区。
@@ -23,7 +32,7 @@
 - [x] W4.UI.5 [限定范围本地验证](docs/implementation-status.md#w4uitour) · 界面覆盖率和未测项。
 - [x] W4.UI.6 [限定范围本地验证](docs/implementation-status.md#w4uitour) · 多视口、多主题检查。
 - [x] W4.UI.7 [限定范围本地验证](docs/implementation-status.md#w4uitour) · 视觉基线与跨版本回归。
-- [ ] W4.UI.8 模型辅助诊断与复核。[聚合指标接口已验证](docs/implementation-status.md#w4uitour)，真实模型与人工复核待验。
+- [ ] W4.UI.8 模型辅助诊断与复核。[聚合指标](docs/implementation-status.md#w4uitour)、[匿名草案走查](docs/implementation-status.md#w4-ui-planner-check)、[原始漏选](docs/implementation-status.md#w4-label-check)、[观测记录复验与函数样本](docs/implementation-status.md#w4-seq)保留。[真实模型合成截图复核](docs/implementation-status.md#w4-visual-check)检出 1/2，漏报 1，两张正常图无误报。浏览器旁证另列。独立复核待有未参与开发的人选后用 work/w4-visual-46/review.html 继续。本轮额度 4/4，新增模型请求需另获授权。
 - [ ] W4.UI.9 Agent 反馈与固定计划复测。[本次 Codex 本机修复](docs/implementation-status.md#w4execution)已验证，WorkBuddy 按用户要求暂缓。
 - [x] W4.UI.10 [限定范围本地验证](docs/implementation-status.md#w4uitour) · 跨浏览器和移动视口验收。
 

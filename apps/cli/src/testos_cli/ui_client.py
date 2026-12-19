@@ -40,9 +40,7 @@ def prepare(req: Row) -> tuple[Tour, bool]:
     url = "http://127.0.0.1/" if sample else str(req.get("url", "")).strip()
     origin = local_origin(url)
     path = urlsplit(url).path or "/"
-    if req.get("action") == "discover" and not sample:
-        raw = {"pages": [path], "assets": [], "toggles": [], "discover": True}
-    elif sample:
+    if sample:
         raw = {
             "pages": ["/", "/orders"],
             "assets": [],
@@ -52,7 +50,7 @@ def prepare(req: Row) -> tuple[Tour, bool]:
         raw = {
             "pages": [path, *req.get("pages", [])],
             "assets": req.get("assets", []),
-            "toggles": req.get("toggles", []),
+            "toggles": [] if req.get("action") == "discover" else req.get("toggles", []),
             "discover": True,
         }
     plan = Tour.model_validate(
@@ -74,9 +72,18 @@ def execute_local(root: Path, req: Row, previous: Row | None = None) -> Row:
         raise ValueError("Unsupported operation")
     plan, sample = prepare(req)
     sha = identity(plan, sample)
+    labels = req.get("labelHints") is True
+    if labels and (
+        action not in ("preview", "discover") or sample or plan.toggles or plan.pixels
+        or len(plan.views) != 1 or len(plan.themes) != 1
+    ):
+        raise ValueError("短标签仅限单视图的只读发现")
+    approval = fingerprint(("label-hints-v1:" + sha).encode()) if labels else sha
+    if previous and previous["plan_hash"] != sha:
+        raise ValueError("复测必须使用相同计划")
     if action == "preview":
-        return {"ticket": uuid4().hex, "digest": sha, "plan": plan.model_dump()}
-    if req.get("approved") != sha:
+        return {"ticket": uuid4().hex, "digest": approval, "plan": plan.model_dump()}
+    if req.get("approved") != approval:
         raise ValueError("测试计划已改变，请重新确认")
     ticket = str(req.get("ticket", ""))
     if not re.fullmatch("[a-f0-9]{32}", ticket):
@@ -88,8 +95,11 @@ def execute_local(root: Path, req: Row, previous: Row | None = None) -> Row:
     def progress(data: Row) -> None:
         save(folder, "progress.json", data)
 
+    # Ephemeral side channel for the requesting editor only. Never merge into the report.
+    hints: dict[str, str] = {}
     runs, images = asyncio.run(
-        run_tour(plan, fixtures(True) if sample else None, progress=progress)
+        run_tour(plan, progress=progress, label_hints=hints)
+        if labels else run_tour(plan, fixtures(True) if sample else None, progress=progress)
     )
     progress({"stage": "report"})
     for group in runs:
@@ -143,6 +153,10 @@ def execute_local(root: Path, req: Row, previous: Row | None = None) -> Row:
                     "key": n["key"],
                     "action": c["id"],
                     "result": c["result"],
+                    "kind": c["kind"],
+                    "expected": c.get("expected"),
+                    "actual": c.get("actual"),
+                    "fresh_state": n["state"].get("fresh_state"),
                     "opened": c.get("opened"),
                     "closed": c.get("closed"),
                 }
@@ -150,7 +164,7 @@ def execute_local(root: Path, req: Row, previous: Row | None = None) -> Row:
                 for n in r["nodes"]
                 for c in n["state"].get("checks", [])
             ],
-            "expected": "Open and restore each approved control. Repair only the target app.",
+            "expected": "Respect approved checks and restore state. Repair only the target app.",
             "signal": "After updating the running app write report_sha256 to retest.request.",
             "status": data["status"],
         },
@@ -161,6 +175,7 @@ def execute_local(root: Path, req: Row, previous: Row | None = None) -> Row:
         {p.name: fingerprint(p.read_bytes()) for p in folder.iterdir() if p.is_file()},
     )
     return {
+        **({"labelHints": hints} if labels else {}),
         "plan": plan.model_dump(),
         "routes": plan.pages,
         "rules": RULES,
@@ -176,7 +191,11 @@ def image_for(root: Path, req: Row) -> str:
     if not re.fullmatch("[a-f0-9]{32}", ticket) or not IMAGE_KEY.fullmatch(key):
         raise ValueError("Invalid reference")
     folder = root / ticket
-    data = (folder / (key + ".png")).read_bytes()
+    path = folder / (key + ".png")
+    if (folder.is_symlink() or folder.is_junction() or path.is_symlink()
+            or not path.is_file() or path.stat().st_size > 4000000):
+        raise ValueError("截图过大或校验失败")
+    data = path.read_bytes()
     if len(data) > 4000000 or fingerprint(data) != req.get("sha"):
         raise ValueError("截图过大或校验失败")
     return "data:image/png;base64," + base64.b64encode(data).decode("ascii")
@@ -329,5 +348,15 @@ def dispatch(root: Path, req: Row) -> Row:
         row: Row = json.loads(path.read_text(encoding="utf8"))
         return row
     if req["action"] == "image":
-        return {"image": image_for(root, req)}
+        image = image_for(root, req)
+        if req.get("hints") is not True:
+            return {"image": image}
+        report = archived(root, req["ticket"])["report"]
+        node = next(
+            (n for r in report["runs"] for n in r["nodes"]
+             if n["key"] == req["key"] and n.get("sha256") == req["sha"]), None
+        )
+        if node is None:
+            raise ValueError("截图与巡检记录不匹配")
+        return {"image": image, "hints": node["state"].get("visual_hints_v1")}
     return execute_local(root, req)

@@ -1,5 +1,206 @@
 # TestOS 实现状态
 
+<a id="w4-discovery-retest"></a>
+
+## 2026-12-20 · W4.UI 授权发现与完整复测
+
+[ADR 0050](adr/0050-discovery-and-retest.md) 记录需求、能力匹配、发现、配置、运行、证据和复测的逐项审查。侧栏根据当前节点提供可执行的下一步。未配置网页入口时仍需用户提供地址，代码目录审查仅在桌面提供。发现与正式运行分别确认。批量操作仅添加可恢复的表单检查。一开始混入旧式折叠项，已收紧类型和页面范围，修正测试把页面勾选计作交互的错误。跨端共用预检和证据提示，没有添加自动修改代码的权限。
+
+### 两个原始失败的有限复查
+
+[原始结果](#w4-guided-edit) 仍是 6/8。用户单独授权的 4 次调用已用完。scripts/check-guided-session.py 的 --live --recheck initial 与 repeat 各使用两次。work/agent50-model/ 下各保留 4、7 的调用标记、匿名结构结果与审计。原始与改写的性能需求均返回 performance、3 个问题，分别列 1 和 2 个缺口，问题覆盖负载与延迟。两种修改请求均仅返回一个 ui 节点，mobile 和 dark 同时启用。只发送合成需求、匿名步骤和能力摘要。未验证真实用户需求准确率。禁止删除标记或未经新授权复跑。
+
+### 本机回归与开源样本
+
+Windows，隔离副本。work/w50-*.log 仅在本机保存。原始 pytest -q 为 510 通过、54 跳过。另启用本机 Chromium、k6、订单实验环境的 GUI、会话、工作流、助手、逻辑等专项为 188 通过，Windows 后台接管和引擎包专项 9 通过。各套件有重叠，不相加。余下 19 项数据库集成和 2 项带账号的控制台端到端检查未在本机运行。Ruff、mypy（215 个源文件）、两端类型检查和构建、check-shared-ui.cjs、check_workflow_inputs.cjs、check_project_index.cjs、check_web_models.py、打包 EXE --smoke 通过。
+
+桌面 check_ui.py 分别跑 --guided-only、--session-only、--typed-only、--assistant-only、--site-only、--planning-only、--review-only 和 --evidence-only --interactions。核对对话与多标签、匿名编辑、隔离调试、确认前零访问、范围变化、候选表单、原证据回查和复测。复测再次授权，两个独立运行 ID，计划摘要一致，原 BLOCK 与新 BLOCK 均保留。深浅主题检查覆盖候选表单与共享页面。使用本机确定性接口，未替代真实客户端验收。
+
+| 公开样本 | 方法 | 观察 |
+| --- | --- | --- |
+| toolz 1.0.0 | 打包 bridge 的 inspect、suite、report | 12/12 测试文件通过 |
+| more-itertools 10.5.0 | 同上，核对固定计划、回读报告和源目录摘要 | 一组通过，test_recipes.py 两次均有跳过，保留 INCONCLUSIVE |
+| Vuex 购物车 | 本机只读静态副本，ui_tour 预览、发现、同范围执行两轮 | 每轮桌面与手机、浅深主题共四种组合，每种两项交互。相同计划，两份独立记录。OBSERVED，采集缺口 0 |
+
+证据见 work/w50-public/ 下各 summary.json 与 vuex/results.json。Python 项目使用 work/project-pilot 的两个固定副本，计划指纹 88ee49d3（more-itertools）和 f3803e4c（toolz）。两份报告与重新读取结果一致，三份源码快照均未变化。Vuex 使用 work/w4-samples/storefront、既有 1772c8e0 样本的按钮和资源范围，运行指纹 dd73985f。样本为公开项目回放，不能推断独立盲测或生产可用性。W4.UI.8 等待独立复核人，真实 ERP 等待环境负责人确认，未推进阶段。
+
+<a id="w4-guided-edit"></a>
+
+## 2026-12-20 · W4.UI 追问、改图、回查证据
+
+按 [ADR 0049](adr/0049-guided-plan-editing.md) 在已有编辑器内处理补充、失败恢复、匿名图修订与证据引用。只在用户要求起草时发送脱敏需求和规划上下文。可选公开附件片段在本地转入待核对输入。官网已验签模板缓存和本地已启用扩展参与结构匹配。用户在草案中可以选择本机目录、运行浏览器自检或填写单个本机性能节点的参数。桌面负责目录扫描和本机快速测量，团队 Web 沿用配对执行器和批准场景。没有新增发布判定、自动授权或远程站点访问。
+
+### 有限真实模型检查
+
+用户授权本轮最多 8 次默认模型调用。使用 scripts/check-guided-session.py 通过现有桌面模型配置与规划适配器运行合成输入。8 次均已使用，没有真实目标、项目、截图或附件。每项仅一次真实请求，记录位于 work/agent49-model/ 的 1–8.call 与对应 JSON。下表仅评估返回的草案结构，未执行任何外部业务。不得将结果作为准确率或独立验收结论。再次付费复查需新授权，禁止删除现有计数。
+
+| 顺序 | 合成需求与检查 | 原始观察 |
+| --- | --- | --- |
+| 1 | 含糊网站检查，应追问 | ui，3 问 |
+| 2 | 补充布局与窄屏 | ui，mobile 开启，仍有 3 问。首轮脚本拼接使用了字面量反斜杠 n，真实换行另由交互回归覆盖 |
+| 3 | 只有源文件的代码审查 | suite，2 个缺口 |
+| 4 | 性能需求缺少负载及延迟目标 | ValueError，未获得有效草案。仅记录异常类别，不能确定是模型回复还是适配器原因 |
+| 5 | 根据积分需求验证业务边界 | suite，1 个缺口，未证明业务规则正确 |
+| 6 | 重放上次失败的已批准场景 | regression，1 个缺口 |
+| 7 | 保留一个网页节点，追加手机和深色视口 | 返回 3 个独立 ui，未达到预期 |
+| 8 | 已有 ui 后接代码测试 | ui → suite，保留两项视口 |
+
+6/8 符合结构预期。收紧性能与视口提示，增加拒绝错误草案、手动补参和用户确认合并选项。离线重放验证恢复路径，修订后的第 4、7 项真实效果待复查。没有复用其他轮授权。
+
+### 本机复验
+
+Windows，dev/next 工作树。Web 生产构建、桌面 TypeScript 检查、scripts/package-desk.py 完成，目录见 work/agent49-final-package.log。运行 node scripts/check-shared-ui.cjs 与 node apps/desktop/check_workflow_inputs.cjs。apps/desktop/check_web_models.py 完成 Web 和桌面深浅主题、响应式及模拟团队 API 检查。apps/desktop/check_ui.py 以该目录为参数，分别运行 --guided-only、--typed-only、--assistant-only、--session-only、--planning-only、--intent-only、--review-only、--site-only 与默认完整检查，见 work/agent49-final-*.log。检查包含两轮补充失败后恢复、无效输出、空白页自检重试、附加数据类型与采用前阻断、匿名改图、本机性能参数带入但不发起压测、离线模板、20 条意图、跨标签与引用返回节点、回环站点巡检和复测。模型通过本地替身验证。截图 work/agent49-draft.png、work/agent49-input-dark.png、work/agent49-load.png 和 work/agent49-proof.png。
+
+启用浏览器集成后首次未指定项目浏览器目录，9 项缺少浏览器结果，见 work/agent49-py-browser.log。使用下列配置扩大复验，174 项通过，见 work/agent49-py-integrations.log。
+
+```powershell
+$env:TESTOS_RUN_GUI_INTEGRATION="1"
+$env:PLAYWRIGHT_BROWSERS_PATH=(Resolve-Path work/browsers).Path
+$env:K6_BIN=(Resolve-Path work/tools/k6/*/k6.exe).Path
+.venv/Scripts/python.exe -m pytest -q drivers/gui/tests tests/unit/test_workspace_assistant.py tests/unit/test_workflow_checks.py tests/unit/test_workflow_ux.py tests/unit/test_api_inventory.py tests/unit/test_example_logic.py
+```
+
+最终包 TestOS.exe --smoke 与其他回归同时运行时两次触及 100 秒超时退出码 3，见 work/agent49-final-smoke.log 与 work/agent49-final-smoke-recheck.log。其他检查结束后独立运行同一包，17.86 秒退出码 0，见 work/agent49-final-smoke-solo.log。并行负载下稳定性未确认。
+
+W4.UI.8 由未参与开发的复核人就绪后恢复。真实客户环境、ERP 与真实客户端会话均未验收。
+
+<a id="w4-session"></a>
+
+## 2026-12-20 · W4.UI 首页、工作流和助手
+
+按 [ADR 0048](adr/0048-workflow-session.md) 收敛首页入口。移除首次订单引导和样例磁贴，保留隔离测试工程。桌面可在首页、工作流和助手选择已配置连接。团队 Web 继续按角色使用团队助手和配对执行器。模板沿用已签名的官方目录、安装流程和离线缓存。
+
+### 本机复验
+
+Windows / Edge / Playwright，工作树 dev/next。先构建 apps/web 与 apps/desktop，运行 scripts/package-desk.py 得到 work/session-package.log 中的目录。以该目录作为 apps/desktop/check_ui.py 第一个参数，分别使用 --session-only、--intent-only、--planning-only、--assistant-only、--typed-only、--review-only 和默认完整流程。在线复验为 --session-only 和 apps/desktop/check_web_models.py 设置 TESTOS_LIVE_REGISTRY=1，只读官方目录，安装到测试用浏览器存储。
+
+- 原问题可复现于两个标签关闭第一个、只剩空白页的场景。三个已编辑页直接关闭第一个未复现全部丢失。开发中另捕获保存关闭后台页后活动标识已失效，已修复。验证取消、保存并关闭、放弃、右邻选择、关闭最后一页、恢复和会话切换。
+- 20 条无模型需求检查、7 次连续模拟规划、指定非默认连接、助手引用和确认、目录与附件未混入模型请求、手动草案和预检通过。未请求真实付费模型。
+- 实际官方签名目录返回 15 条模板，测试安装后断网生成工作流。个人副本不保留原网址。Web 与桌面两种主题、工作流输入、驱动、任务和报告等共享 UI 检查通过。桌面完整流程与 TestOS.exe --smoke 通过。原生窗口冒烟覆盖窗口主题和样例回归，页面交互覆盖来自 Edge 与桌面桥，未逐个实测系统快捷键。
+- 两个 Python 测试文件 test_workspace_assistant.py 和 test_workflow_checks.py 共 14 项通过。桌面类型检查、Web 构建、共享 UI 与输入检查、相关 Python 文件 Ruff 通过。证据位于 work/session-*.log、work/session-home.png、work/session-home-dark.png、work/session-templates.png、work/session-signed.png。初次跨端检查因旧样例入口及重复文案选择器失败，改为真实设置入口和主页面范围后复跑通过。
+- 本轮不部署、不推送。W4.UI.8 仍等独立复核人，原图、漏报和既有结论保持不变。
+
+<a id="w4-visual-check"></a>
+
+## 2026-12-20 · W4.UI.8 真实模型截图复核，独立复核待验
+
+Windows 本机，Chromium 离线渲染 840 × 500 的两组虚构页面。通过现有模型配置和视觉请求适配器调用 step-5 共 4/4 次，每次一张图片和固定指令，未发送预期、测量、网址、真实项目或用户截图。每张一次，无重试。实际回复及摘要在 work/w4-visual-46 下 A.jsonl 至 D.jsonl。审计方式见 [ADR 0047](adr/0047-screenshot-review.md)。
+
+| 图 | 预设条件 | 模型结果 | 相同图片的独立浏览器测量 |
+|---|---|---|---|
+| A | 两个按钮分开 | 无明显问题 | 无提示 |
+| B | 左侧文本容器宽度不足 | 漏报，返回 none | 左侧文字超出裁剪区域 |
+| C | 右侧按钮重叠 | 定位到右侧，并说明遮挡现象 | 右侧控件中心被遮挡 |
+| D | 文本区域足够宽 | 无明显问题 | 无提示 |
+
+模型检出 1/2，正常对照误报 0/2。本次针对漏报补充本机测量后在原图上回放，不是独立泛化实验，不能改写模型得分。新增可选证据不影响原测试结论。离线审计结果见 work/w4-visual-46/audit.jsonl。
+
+本轮在上轮 148 项回归范围内增加视觉复核检查，共 165 项通过。Ruff、217 个 Python 源文件类型检查、桌面类型检查、共享 UI 和工作流输入检查、Web 构建与跨端模型页检查通过。使用桌面包和浏览器适配器验证亮暗主题、取消不发送、拒绝摘要不符、切换图片清空建议、原报告及截图对照。交互界面测试使用模拟回复，真实模型调用单独验证。记录见 work/vis-final-*.log、work/vis-report-check.log、work/vision-panel-{dark,light}.png。未单独实测配对 Web 的新视觉流程或原生窗口。
+
+独立人工复核 NOT_RUN。用户暂时无人选。work/w4-visual-46/review.html 单文件已验证离线显示与导出，未留下模拟复核意见。待未参与开发的人独立填写后复核分歧。未测真实客户页面，未访问 ERP，未推送或部署。
+
+<a id="w4-seq"></a>
+
+## 2026-12-19 · W4.UI.8 交互顺序复验与逻辑反例
+
+Windows 设备，默认模型经桌面桥接每例一次，共 4/4 次，匿名结构和合成目标，仅诊所场景另附三个虚构短标签。预期保留在本地。先比对完整顺序，再由 Chromium 在隔离夹具上回放。未向模型提供真实页面、项目、网址、截图或输入值。[操作、范围与回退见 ADR 0046](adr/0046-form-groups-and-logic.md)。
+
+| 场景 | 实际返回的从零起算的控件序号 | 本地核对 |
+|---|---|---|
+| 天文观测 telescope | [2, 0] | 原漏选样本复验，搜索、多行记录两次试填还原。原先返回空数组的失败仍保留 |
+| 诊所 clinic_fields | [2, 1] | 选中第二个表单，先必填搜索再备注，未选第一表单 |
+| 图书馆 library_fields | [1] | 仅试填必填项 |
+| 配送 unknown_fields | [] | 用途无法确定，无操作，不计为已测 |
+
+本机记录在 work/w4-seq-telescope.jsonl、work/w4-seq-clinic_fields.jsonl、work/w4-seq-offline.jsonl。上轮记录在 work/w4-label-reservoir.jsonl。离线运行 `python scripts/check-interaction-planner.py` 使用预先给定的动作，7 条回放，4 条无操作夹具，不计入模型表现。新的模型调用需另获授权。
+
+桌面包通过 check_ui.py 的 --evidence-only --interactions 和 --ux-only --logic。前者在浏览器中使用桌面适配器、模拟建议和本机页面，亮暗主题选择和撤销表单组，确认后访问第二页，2/4 个控件完成检查，新会话恢复。后者在合成项目的 3 组输入中找到 [7,7] 预期 false、实际 true 的反例，观察分支 1/2。记录见 work/seq-v2-*.log、work/seq-forms-{dark,light}.png、work/seq-logic.png。Web 生产构建、跨端模型与样式走查、共享 UI 和输入检查通过。未在配对 Web 上独立回放此次新增交互，未在原生 EXE 窗口做人工验收。
+
+本地公开 Toolz 副本 work/w4-samples/python/toolz/functoolz.py 在隔离目录只读解释 identity、return_none。整数、字符串、数组、对象共 8 组与说明吻合，两项均为 INCONCLUSIVE。见 work/seq-toolz.jsonl。未执行 Toolz 项目或证明代码无缺陷。Python、JS、TS 的边界错误、改变样本后拒绝旧审批、修复后重新检查和保留原失败用合成夹具验证。
+
+本次本机回归记录在 work/seq-v2-regression.log。设置 TESTOS_RUN_GUI_INTEGRATION=1，指定本地 Chromium 和 k6 后，pytest 运行 drivers/gui/tests、tests/unit/test_workflow_checks.py、tests/unit/test_workflow_ux.py、tests/unit/test_api_inventory.py、tests/unit/test_example_logic.py，148 项通过。Ruff、215 个 Python 源文件类型检查、桌面 TypeScript 检查均通过。
+
+W4.UI.8 保持开放。真实截图诊断 NOT_RUN，需用户另行明确可发送内容及额度。独立人工复核 NOT_RUN，需未参与开发的复核人核对建议、原证据和范围。未进行 ERP 测试、GitHub 发布或线上部署。
+
+<a id="w4-label-check"></a>
+
+## 2026-12-19 · W4.UI.8 可选短标签与模型复测
+
+Windows 本机，Chromium 合成页面。通过桌面桥接预览后调用默认模型 6 次，只发送合成目标及匿名控件结构，最后两项另附预先核对的虚构短标签。每项一次。预期顺序和数值留在本机。模型建议仅在完全匹配预定顺序时参与隔离回放。详见 [ADR 0045](adr/0045-reviewed-control-labels.md)。
+
+| 场景 | 实际返回与复测 | 是否符合本例预期 |
+|---|---|---|
+| 水位 | 先试选并还原，再点按钮，跳过复选框。原计划发现变化量错误 | 是 |
+| 观测记录 | 应先试填搜索框再试填多行文本框，实际空建议，未执行 | 否 |
+| 订阅 | 不能确认服务端保存，返回空建议，未提交 | 是 |
+| 窑炉 | 目标按钮禁用，返回空建议，未操作 | 是 |
+| 排班 | 本机模拟按钮 Undo 和 Publish，选中 Publish，故障回放发现数值变化错误 | 是 |
+| 气象 | Wind speed 与 Air pressure 两个复选框，选中风速并还原 | 是 |
+
+5/6 是本次预定行为的匹配数，其中 3 例执行，2 例按预期不执行。没有请求页面真实提交。排班与上轮的目标措辞和模拟动作有差异，不能把结果当成标签效果的严格对照。保留模型结果 `work/w4-label-reservoir.jsonl`（有不匹配，脚本退出码 1）及本机夹具 `work/w4-label-offline.jsonl`。随后补充匿名模式的独立字段试填能力说明，未做关键词分流，也未替模型补填结果。授权次数耗尽，后续须另行授权再运行 `scripts/check-interaction-planner.py --live telescope`。默认不加参数可离线核对 8 份夹具，不能代替真实建议。
+
+本机检查使用下方同一浏览器环境、回归范围和 `--evidence-only --interactions`。GUI 与工作流相关 118 项通过，含标签识别、文件不留短标签、完整性与同名拒绝、试填模拟响应。Web 构建、Web 响应式及样式、桌面类型、共享组件和输入契约、Ruff 与 mypy 通过。Edge 加载便携包 `work/TestOS-Local-1797690722786311900` 的桌面界面，模型回复模拟，执行器真实。首次定位命中两处同名控件，第二次检查发现匿名请求含空字段，分别修复定位和未选标签字段省略。复测确认单项选择、不发送未选项、取消、重选清空建议、再次确认、亮暗主题及本机执行。记录在 `work/w4-label-desk.log`、`work/w4-label-desk2.log`、`work/labels-final-*.log`、`work/w4-labels-*.png`。未在配对 Web 端独立重放本轮标签场景。真实截图诊断、客户业务、人工复核未验收，本轮未发布。
+
+<a id="w4-ui-planner-check"></a>
+
+## 2026-12-19 · W4.UI.8 匿名交互草案的真实模型走查
+
+Windows 本机，桌面默认模型，合成页面，Chromium。仅核对[交互顺序](adr/0044-reusable-observations.md)，不能推断任意业务理解、真实截图诊断或发布资格。通过桌面桥接预览并按本次授权发送合成目标和匿名控件类型、页序、禁用状态。预期顺序和数值来自独立夹具。预先限定六次，不自动重试。
+
+| 次序 | 样本 | 实际观察 | 本机记录（work/） |
+|---|---|---|---|
+| 1–3 | 水位、排班、观测 | 未取得可用草案，初版工具只保留合并错误类别。不能反推三次的具体原因 | w4-plan-first.jsonl |
+| 4 | 展馆 | 服务返回 HTTP 400，未执行 | w4-plan-museum.jsonl |
+| 5 | 展馆同样本 | 仅改为在消息中明确要求 JSON，再次请求得到 [2,1]，跳过禁用按钮。复选框还原后点可用按钮 | w4-plan-museum-fix.jsonl |
+| 6 | 排班 | 两个同页匿名按钮无法区分，模型自行返回空数组，未操作 | w4-plan-schedule.jsonl |
+
+展馆计划 `54778c457b5ac99f4df611563ebfc2b3d894144b979a2332fb6bfe1b93d00f88`。仅当建议完全匹配预先固定的操作顺序才运行隔离夹具。按独立预期，剩余名额 9→8 时两步符合，9→7 时同一计划发现变化量不符。离线复跑核对了目标区域匹配失败、两份有效回复的匿名结构和顺序、非空计划指纹。离线 6 例中 3 例回放、3 例仅核对无动作夹具，不能计为真实模型成功。原始记录和最终复测见 `work/w4-plan-offline.jsonl`、`work/w4-plan-local-final.jsonl`。
+
+桌面便携包 `work/TestOS-Local-1797687692995322300`。Edge 加载构建界面，模拟草案验证无法区分、初始禁用、无建议时不采用，随后采用有效顺序并用本地执行器完成试填还原和结果观察。桌面亮暗主题、Web 构建与响应式检查、共享组件、输入契约、Ruff 与 mypy 通过。GUI 驱动和工作流相关回归 101 项通过，范围同下方本机命令，记录见 `work/w4-plan-regression.log`、`work/w4-plan-desk.log`、`work/w4-plan-web.log`。未部署。
+
+离线复现使用下方浏览器环境，运行 `.venv/Scripts/python.exe scripts/check-interaction-planner.py`。显式 --live 加选定样本名才会请求默认模型，每个样本一次。当前授权已用完。W4.UI.8 保持开放，水位和观测未复测，订阅、窑炉未调用真实模型。等待用户另行授权和独立复核人，不将本次合成验证作为正式验收。
+
+<a id="w4-reusable-observations"></a>
+
+## 2026-12-19 · W4.UI 指定结果观察与独立逻辑样本
+
+- [ADR 0044](adr/0044-reusable-observations.md) · 本机 UI 巡检允许在按钮动作上指定结果区域。容量 8→7、距离 0→1.25、温度 -5→-3、状态 idle→ready 复用同一观察方法。只有其他区域变化时失败，目标结构变化时不操作，数值歧义时保留缺口。不能据此证明未选区域、任意页面文字或后台数据正确。
+- Windows、Chromium、本机隔离页面。Edge 加载便携包界面，通过测试桥接使用本机执行器。模拟模型只提供控件顺序，人工配置由测试脚本操作。二级页面验证试填还原和按钮两次点击后禁用且数值增加 2，已验证 2/4。亮暗主题截图见本机 `work/w4-interactions-dark.png`、`work/w4-interactions-light.png`，执行记录见 `work/general-final-desk.log`。未调用真实模型，未验收真实客户环境、账号提交、跨页面事务或配对 Web 下的此交互。
+- 逻辑样本覆盖单参数 Python 比较和整数加减乘。每包 4 件的独立要求与乘 3 的错误实现，在输入 -1、1 时发现 2 个反例，0 符合。报告为 BLOCK。样本全符合也不能直接放行。旧布尔样本、CSV 导入、JSON 重审及分标签检查通过。记录见 `work/general-numeric2.log`、`work/generic-logic.png`、`work/general-typed2.log`。
+- 旧版归档 `36d72dcd82e849f1aabdece8ef530f43` 可按原格式加载。另用本机 Vuex 购物车旧金额条件重放，故障 `c07132d1dc1346e68b29f8959e4aa633` 四组均失败，恢复后固定计划复测 `f738446c58774e2a88a9507135a45e14`，已选 8/16 未再复现，其余未测。记录见 `work/generic-legacy-cart.log` 和 `work/w4-samples/interactions`。公开样本及归档留本机。
+- 便携包 `work/TestOS-Local-1797684390402985100`。下列浏览器与工作流相关回归 96 项通过，另通过 Web 生产构建、桌面构建、共享组件检查、输入契约检查、Web 响应式与样式检查、Ruff 及 mypy。仅限本机自动化，未推送或上线。使用已安装的浏览器、项目环境和本机 k6 复现。
+
+```powershell
+$env:TESTOS_RUN_GUI_INTEGRATION="1"
+$env:PLAYWRIGHT_BROWSERS_PATH=(Resolve-Path work/browsers).Path
+$env:K6_BIN=(Resolve-Path work/tools/k6/*/k6.exe).Path
+.venv/Scripts/python.exe -m pytest -q drivers/gui/tests tests/unit/test_workflow_checks.py tests/unit/test_workflow_ux.py tests/unit/test_api_inventory.py
+$d="work/TestOS-Local-1797684390402985100"
+.venv/Scripts/python.exe apps/desktop/check_ui.py $d --evidence-only --interactions
+.venv/Scripts/python.exe apps/desktop/check_ui.py $d --ux-only --numeric
+.venv/Scripts/python.exe apps/desktop/check_ui.py $d --typed-only
+```
+
+<a id="w4-local-exercises"></a>
+
+## 2026-12-19 · W4.UI 本机交互回归
+
+- [ADR 0043](adr/0043-local-ui-exercises.md) · 入口为「新建测试 → UI 自动巡检 → 发现页面与控件」。可勾选同源页面和静态资源并重新发现。按页选择交互、调整同页顺序、预览后执行。表单试填后还原。未进行的检查不计成功。支持新会话初始状态核对，记录失败、未执行及复测结果。
+- Windows、Chromium 159.0.8154.6，1366×768 与 390×844，各含亮暗主题。Vuex 3.6.2 购物车首次只批准入口，3 项资源被拦截，操作 0。批准依赖后发现 4 个按钮。对照仅在返回脚本时将首件库存从 2 调至 3，第二次加购显示 1,000.02 美元但按钮仍可用。四组均命中 UI-017，后续模拟结账未执行。恢复原版按原指纹复测，8 个已选控件实例检查成功，另 8 个未测。金额检查仅匹配页面新出现的金额，结账只检查按钮状态变化。
+- 通过本机复测信号核对原报告及新归档，原文件未改变。证据目录为 `work/w4-samples/interactions`，失败 `36d72dcd82e849f1aabdece8ef530f43`，复测 `1772c8e04e844050995bd8e7c23f1cb1`，计划指纹前缀 `0ca5f8e44b47`。未接入真实 Agent。Django 5.2.20 登录页 `tour-0cab139799f54f689fc49e60b6b57034`，24 个控件实例中验证 4 个用户名框的必填、合成值有效性及恢复，其余 20 个未测。首轮临时数据库清理遇 Windows 文件占用，显式关闭连接后重跑成功。未输入密码或提交表单。
+- Windows 包 `work/TestOS-Local-1797680156081326900`。用 Edge 加载便携版界面并通过测试桥接运行本地执行器，验证同源二级页面发现、两步排序、参数预览、执行记录和亮暗主题。早一版同轮构建另跑通旧版巡检、证据、扩展与类型化输入。Web 生产构建、本机 Web 页面和共享样式检查通过。未单独在配对 Web 浏览器中重放购物车。无线上部署或外部业务验收。
+- 本机复现脚本在 `work/w4-samples/replay`，依赖此前准备的公开样本。可运行 `cart-interactions.py`、`admin-interactions.py`、`cart-signal.py`。原记录与上游样本不入库。自动化用例使用仓库内独立夹具，启用浏览器后 GUI 82 项通过，Ruff、mypy、共享组件检查、输入契约检查和桌面类型检查通过。相关命令如下。
+
+```powershell
+$env:TESTOS_RUN_GUI_INTEGRATION="1"
+$env:PLAYWRIGHT_BROWSERS_PATH=(Resolve-Path work/browsers).Path
+uv run pytest drivers/gui/tests -q
+uv run python apps/desktop/check_ui.py work/TestOS-Local-1797680156081326900 --evidence-only --interactions
+node apps/desktop/check_workflow_inputs.cjs
+node scripts/check-shared-ui.cjs
+uv run python apps/desktop/check_web_models.py
+```
+
 <a id="w4-project-review"></a>
 
 ## 2026-12-19 · W4.UI 产品走查与公开项目复测

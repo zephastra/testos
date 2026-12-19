@@ -23,11 +23,124 @@ if import_case:
     sys.argv.append("--typed-only")
 folder = Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
+    probe_pick = False
     operations: list[str] = []
+    visual_calls: list[str] = []
     replay = "--replay-plan" in sys.argv and bool({"--site-only", "--review-only"} & set(sys.argv))
 
     def send(req: dict[str, Any]) -> Any:
         operations.append(req["op"])
+        if "--guided-only" in sys.argv:
+            if req["op"] == "models":
+                return dict(active="g", items=[dict(id="g", model="Guided", hasKey=True)])
+            if req.get("action") == "driver_check":
+                visual_calls.append("browser")
+                return dict(ok=visual_calls.count("browser") == 2, version="fixture")
+            if req.get("action") in ("flow_provider", "flow_plan"):
+                assert not any(key in json.dumps(req) for key in (
+                    "127.0.0.1", "public test must pass", "fixture.txt", "project-example",
+                ))
+                if req["action"] == "flow_provider":
+                    return dict(name="local", digest="fixture")
+                assert req["approved"] == "fixture"
+                visual_calls.append("model")
+                turn = visual_calls.count("model")
+                if turn == 1:
+                    return dict(steps=["ui"], reason="Draft A", questions=["What views?"], gaps=[])
+                if turn == 2:
+                    assert req["prompt"] == "Layout\nmobile"
+                    return dict(steps=["report"], reason="bad", gaps=[])
+                if turn == 3:
+                    assert req["prompt"] == "Layout\nmobile"
+                    return dict(
+                        steps=["ui"], nodes=[dict(after=[], mobile=True)], reason="Draft B", gaps=[]
+                    )
+                assert req["graph"] == dict(
+                    steps=["ui"], nodes=[dict(after=[], mobile=True, dark=False)]
+                )
+                assert req["prompt"] == "Dark mode"
+                return dict(steps=["ui", "ui"], nodes=[
+                    dict(after=[], mobile=True), dict(after=[], dark=True)
+                ], reason="Draft C", gaps=[])
+            if req["op"] == "ui_tour" and req.get("action") in ("run", "discover"):
+                raise AssertionError("No execution was approved")
+        if "--session-only" in sys.argv:
+            if req["op"] == "models":
+                return dict(
+                    active="a",
+                    items=[
+                        dict(id=id, name=name, model=name, hasKey=True, url="http://127.0.0.1")
+                        for id, name in [("a", "Model A"), ("b", "Model B")]
+                    ],
+                )
+            if req["op"] == "workspace_ask":
+                assert req["profile"] == "b"
+                return (
+                    dict(answer="Offline reply", sources=[], next="Review")
+                    if req.get("digest")
+                    else dict(digest="fixture", model="Model B", endpoint="fixture")
+                )
+            if req.get("action") in ("flow_provider", "flow_plan"):
+                assert req["profile"] == "b" and req["prompt"] == "Check layout"
+                assert all(
+                    v not in json.dumps(req) for v in ("project-example", "127.0.0.1", "LOCAL NOTE")
+                )
+                if req["action"] == "flow_provider":
+                    return dict(name="fixture", digest="locked")
+                assert req["approved"] == "locked"
+                visual_calls.append("plan")
+                return dict(
+                    steps=["ui"],
+                    gaps=[],
+                    reason="Draft " + str(len(visual_calls)),
+                    rounds=1,
+                    audit="abc",
+                    tools=[],
+                )
+            assert req["op"] not in ("suite","ai","assistant")
+        if "--interactions" in sys.argv and req.get("action") in ("provider","vision"):
+            assert req["format"]=="visual.v1"
+            if req["action"]=="provider":
+                return dict(name="fixture",digest="approved-image",format="visual.v1")
+            assert req["approved"]=="approved-image"
+            visual_calls.append(req["sha"])
+            return dict(
+                model="fixture", digest=req["approved"], format="visual.v1",
+                reference="incorrect" if len(visual_calls)==1 else req["sha"],
+                review=dict(status="findings",findings=[
+                    dict(kind="overlap",region="E",observation="Sample finding",check="Check")
+                ]),
+            )
+        if "--interactions" in sys.argv and req.get("action") in ("flow_provider","flow_plan"):
+            assert len(req["controls"])==3 and req["prompt"] in (
+                "Try the input then the button","Ambiguous button","Disabled button","No action"
+            )
+            if req["prompt"]=="Try the input then the button":
+                assert req["shareLabels"] is True
+                assert [v.get("label") for v in req["controls"]]==[None,None,"Step"]
+                assert "Filter value" not in json.dumps(req)
+            else:
+                assert "shareLabels" not in req
+                assert all(
+                    set(v)-{"form","required"}=={"page","type","disabled"} for v in req["controls"]
+                )
+                assert [v["required"] for v in req["controls"] if v.get("form")==0]==[True]
+            if req["action"]=="flow_provider":
+                return {"name":"fixture","digest":"draft"}
+            assert req["approved"]=="draft"
+            if req["prompt"] in ("Ambiguous button", "Disabled button"):
+                return {"order":[],"blocked":req["prompt"].split()[0].lower(),"digest":"draft"}
+            if req["prompt"]=="No action":
+                return {"order":[],"digest":"draft"}
+            return {"order":[1,2],"digest":"draft"}
+        if "--typed-only" in sys.argv and req["op"] == "workspace_ask":
+            facts = req["payload"]["facts"]
+            assert not any(v in json.dumps(facts) for v in ("main.py", "/orders", "Service"))
+            key = next(k for k, v in facts.items() if v.startswith("#1 · "))
+            assert "NOT_RUN" not in facts[key]
+            if not req.get("digest"):
+                return dict(digest="local", endpoint="fixture", model="local")
+            return dict(answer="Evidence link", sources=[key], next="Check")
         if "--typed-only" in sys.argv and req.get("action") in ("flow_provider", "flow_plan"):
             assert "FastAPI" in req["prompt"] and "HTTP 1" in req["prompt"]
             assert not any(
@@ -48,6 +161,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         if "--site-only" in sys.argv:
             assert req["op"] not in ("pick", "inspect", "advice"), req["op"]
         if req["op"] == "pick":
+            if probe_pick:
+                return str(folder / "mutation-example")
             if "--framework-only" in sys.argv:
                 return str(trial)
             if {"--ports-only", "--typed-only", "--no-suite-only", "--ux-only"} & set(sys.argv):
@@ -98,6 +213,222 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         page.get_by_text(name, exact=True).first.click()
 
     page.locator(".os-app-tiles a").first.wait_for(timeout=30000)
+    if "--guided-only" in sys.argv:
+        page.set_default_timeout(10000)
+        page.context.set_offline(True)
+        composer = page.locator(".os-intent-composer")
+        composer.get_by_label("会话模型").select_option("g")
+        composer.locator("textarea").fill("Layout")
+        composer.get_by_text("添加网址").click()
+        composer.get_by_label("网站地址").fill("http://127.0.0.1:8345/orders")
+        composer.locator("input[type=file]").set_input_files(
+            dict(name="fixture.txt", mimeType="text/plain", buffer=b"public test must pass")
+        )
+        composer.get_by_text("fixture.txt", exact=False).wait_for()
+        composer.locator("button[type=submit]").click()
+        mission = page.locator(".mission")
+        mission.get_by_text("What views?").wait_for()
+        mission.get_by_text("public test must pass", exact=True).last.wait_for()
+        mission.get_by_label("补充需求", exact=True).fill("mobile")
+        click("补充并重新起草")
+        click("恢复上次草案")
+        mission.get_by_text("What views?").wait_for()
+        mission.get_by_label("补充需求", exact=True).fill("mobile")
+        click("补充并重新起草")
+        mission.get_by_text("Draft B", exact=True).wait_for()
+        click("启动浏览器自检")
+        mission.get_by_text("自检失败，请在驱动中心检查 Chromium 后重试").wait_for()
+        click("启动浏览器自检")
+        mission.get_by_text("自检通过 · Chromium fixture").wait_for()
+        page.screenshot(path="work/agent49-draft.png", full_page=True)
+        click("采用草案")
+        inspector = page.locator(".flow-inspector")
+        assert inspector.get_by_label("追加窄屏", exact=True).is_checked()
+        page.locator(".agent-toggle").click()
+        agent = page.locator(".agent-panel")
+        agent.get_by_label("助手模式").select_option("model")
+        agent.locator("textarea").fill("Dark mode")
+        agent.locator("textarea").press("Enter")
+        page.locator(".flow-ai").get_by_text("Draft C", exact=True).wait_for()
+        click("合并为同一页面的视口检查")
+        click("采用草案")
+        assert inspector.get_by_label("追加窄屏", exact=True).is_checked()
+        assert inspector.get_by_label("追加暗色", exact=True).is_checked()
+        assert inspector.locator("input[type=url]").input_value() == "http://127.0.0.1:8345/orders"
+        assert not page.locator(".wf-review").count()
+        assert visual_calls == ["model", "model", "model", "browser", "browser", "model"]
+        page.locator(".os-theme select").select_option("dark")
+        page.get_by_role("button", name="新建工作流标签").click()
+        page.locator(".wf-document:visible").get_by_role("button", name="空白工作流").click()
+        page.locator(".agent-toggle").click()
+        assert not agent.get_by_text("Dark mode", exact=True).count()
+        agent.get_by_label("关闭助手").click()
+        page.reload()
+        page.locator(".os-brand").first.click()
+        composer.get_by_label("起草方式").select_option("manual")
+        composer.locator("input[type=file]").set_input_files(
+            dict(name="data.csv", mimeType="text/csv", buffer=b"input,expected\n5,true")
+        )
+        composer.get_by_text("data.csv", exact=False).wait_for()
+        composer.locator("button[type=submit]").click()
+        mission.locator(".plan-observation input[type=checkbox]").check()
+        mission.get_by_text("检查网站", exact=True).click()
+        page.get_by_text("测试数据需要代码测试步骤，请添加步骤或取消选择。").wait_for()
+        mission.get_by_text("代码审查", exact=True).click()
+        page.locator(".loose-form").wait_for()
+        assert "5" in page.locator(".loose-form textarea").input_value()
+        click("预览并执行")
+        page.locator(".audit-action[data-code=INPUT]").wait_for()
+        assert not page.locator(".wf-review input").count()
+        page.screenshot(path="work/agent49-input-dark.png", animations="disabled")
+        assert visual_calls.count("model") == 4
+        page.reload()
+        page.locator(".os-brand").first.click()
+        composer.get_by_label("起草方式").select_option("manual")
+        composer.locator("textarea").fill("Load")
+        composer.locator("button[type=submit]").click()
+        mission.get_by_text("手动选择步骤", exact=True).click()
+        click("+ 性能测试")
+        click("填写本机参数")
+        load = mission.locator(".plan-load")
+        load.locator("input").nth(0).fill("http://127.0.0.1:9001/health")
+        load.locator("input").nth(1).fill("ready")
+        load.locator('input[type="number"]').nth(0).fill("2")
+        page.screenshot(path="work/agent49-load.png", animations="disabled")
+        click("采用草案")
+        settings = inspector.locator(".wf-quick")
+        assert settings.locator("input").nth(1).input_value() == "ready"
+        assert settings.locator('input[type="number"]').first.input_value() == "2"
+        assert not page.locator(".wf-review,.wf-result").count()
+        assert visual_calls.count("model") == 4
+        print("Local performance settings copied to the plan without submitting load")
+        print("Local data compatibility, review before applying and tab isolation OK")
+        print("Follow-up, rejected draft, browser recovery and anonymous edit OK")
+        sys.exit(0)
+    if "--session-only" in sys.argv:
+        page.set_default_timeout(12000)
+        page.context.set_offline(True)
+        assert not page.get_by_text("试跑内置样例").count()
+        composer = page.locator(".os-intent-composer")
+        composer.get_by_label("会话模型").select_option("b")
+        composer.locator("textarea").fill("Check layout")
+        composer.get_by_text("选择目录").click()
+        composer.get_by_text("project-example", exact=False).first.wait_for()
+        composer.get_by_text("添加网址").click()
+        composer.get_by_label("网站地址").fill("http://127.0.0.1:8345/orders")
+        composer.locator("input[type=file]").set_input_files(
+            dict(name="local.txt", mimeType="text/plain", buffer=b"LOCAL NOTE")
+        )
+        composer.get_by_text("local.txt", exact=False).wait_for()
+        assert not visual_calls
+        composer.locator("button[type=submit]").click()
+        for i in range(1, 8):
+            page.locator(".mission").get_by_text("Draft " + str(i), exact=True).wait_for()
+            if i < 7:
+                click("请 AI 起草计划")
+        assert len(visual_calls) == 7
+        click("采用草案")
+        assert (
+            page.locator(".flow-inspector input[type=url]").input_value()
+            == "http://127.0.0.1:8345/orders"
+        )
+        page.locator(".agent-toggle").click()
+        agent = page.locator(".agent-panel")
+        assert agent.get_by_label("会话模型").input_value() == "b"
+        agent.get_by_text("Check layout", exact=True).wait_for()
+        agent.locator("textarea").fill("Explain")
+        agent.locator("textarea").press("Enter")
+        agent.get_by_text("Offline reply", exact=True).wait_for()
+        agent.get_by_label("关闭助手").click()
+        bar = page.locator(".wf-tabstrip")
+
+        def add_tab() -> None:
+            bar.get_by_label("新建工作流标签").click()
+
+        def close_tab(num: int) -> None:
+            bar.get_by_label("关闭标签 " + str(num)).click()
+
+        def rename_tab(value: str) -> None:
+            name = page.locator(".wf-document:visible input[aria-label=工作流名称]").first
+            name.fill(value)
+            name.blur()
+
+        rename_tab("Alpha")
+        add_tab()
+        page.locator(".agent-toggle").click()
+        assert not agent.get_by_text("Offline reply", exact=True).count()
+        assert agent.get_by_label("会话模型").input_value() == ""
+        agent.get_by_label("关闭助手").click()
+        bar.get_by_text("Alpha").click()
+        page.locator(".agent-toggle").click()
+        agent.get_by_text("Offline reply", exact=True).wait_for()
+        agent.get_by_label("关闭助手").click()
+        bar.locator("div").last.locator("button").first.click()
+        close_tab(1)
+        page.get_by_role("dialog").get_by_text("取消").click()
+        assert bar.locator("div").count() == 2
+        close_tab(1)
+        page.get_by_role("dialog").get_by_text("保存并关闭").click()
+        page.locator(".wf-document:visible .wf-tile").first.wait_for()
+        assert bar.is_visible() and bar.locator("div").count() == 1
+        close_tab(1)
+        assert bar.is_visible() and bar.locator("div").count() == 1
+        page.keyboard.press("Control+Shift+T")
+        bar.get_by_text("Alpha").wait_for()
+        bar.locator("div button").first.click()
+        page.locator(".wf-document:visible .wf-tile").first.click()
+        rename_tab("Beta")
+        add_tab()
+        page.locator(".wf-document:visible .wf-tile").first.click()
+        rename_tab("Gamma")
+        bar.get_by_text("Beta").click()
+        close_tab(1)
+        page.get_by_role("dialog").get_by_text("放弃更改").click()
+        assert bar.locator("div span").all_text_contents() == ["Alpha", "Gamma"]
+        assert bar.locator("[aria-current=page] span").inner_text() == "Alpha"
+        close_tab(2)
+        page.get_by_role("dialog").get_by_text("放弃更改").click()
+        assert bar.locator("div span").all_text_contents() == ["Alpha"]
+        page.locator(".os-brand").first.click()
+        page.locator(".intent-links button").first.click()
+        library = page.locator(".template-browser")
+        library.locator("article").first.get_by_text("收藏", exact=True).click()
+        library.get_by_text("已收藏", exact=True).click()
+        assert library.locator("article").count() == 1
+        library.get_by_text("刷新官方模板").click()
+        library.get_by_text("无法更新", exact=False).wait_for()
+        assert library.locator("article").count() == 1
+        assert not page.locator(".wf-result,.wf-review").count()
+        library.get_by_text("我的模板", exact=True).click()
+        library.locator("article").filter(has_text="Alpha").get_by_text("使用模板").click()
+        target = page.locator(".flow-inspector input[type=url]")
+        assert target.input_value() == ""
+        assert not page.locator(".wf-result,.wf-review").count()
+        if os.getenv("TESTOS_LIVE_REGISTRY") == "1":
+            page.context.set_offline(False)
+            page.locator(".os-brand").first.click()
+            page.locator(".intent-links button").first.click()
+            library.get_by_text("刷新官方模板").click()
+            library.get_by_text("官方签名", exact=True).wait_for(timeout=25000)
+            print("Verified recipes", library.locator("article").count())
+            library.locator("article").first.get_by_text("查看与安装", exact=True).click()
+            dialog = page.locator(".ext-detail[open]")
+            dialog.get_by_text("安装", exact=True).click()
+            page.locator(".decision-accept").click()
+            dialog.get_by_text("停用", exact=True).wait_for()
+            page.keyboard.press("Escape")
+            page.context.set_offline(True)
+            library.get_by_text("刷新官方模板").click()
+            library.get_by_text("无法更新", exact=False).wait_for()
+            library.locator("article").first.get_by_text("使用模板", exact=True).click()
+            page.locator(".wf-node").first.wait_for()
+            assert not page.locator(".wf-result,.wf-review").count()
+            print("Signed catalog, local install, offline cache to graph OK")
+        print(
+            "Profile B, local attachments, 7 drafts, assistant, tab cancel/save/restore/discard, "
+            "neighbors, offline favorites and clean personal copy OK"
+        )
+        sys.exit(0)
     if "--typed-only" in sys.argv or "--ports-only" in sys.argv:
         page.set_default_timeout(14000)
         trial = Path(temp) / "Service"
@@ -217,6 +548,19 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         click("运行工作流")
         page.locator(".wf-result").filter(has_text="CHECKED").first.wait_for()
         page.locator(".flow-log header button").click()
+        page.locator(".agent-toggle").click()
+        assistant = page.locator(".agent-panel")
+        assistant.get_by_label("附上页面摘要").check()
+        assistant.locator("textarea").fill("Explain this result")
+        assistant.get_by_text("预览问题", exact=True).click()
+        assistant.get_by_text("确认发送", exact=True).click()
+        assistant.get_by_text("Evidence link", exact=True).wait_for()
+        assistant.get_by_text("引用依据", exact=False).first.click()
+        assistant.get_by_text("查看节点证据", exact=True).click()
+        page.locator(".flow-inspector").get_by_text("CHECKED", exact=False).first.wait_for()
+        assert not page.locator(".wf-review").count()
+        page.screenshot(path="work/agent49-proof.png", animations="disabled")
+        print("Scoped citation opened original step evidence, no resubmission")
         page.get_by_role("button", name="新建工作流标签").click()
         page.locator(".wf-document:visible").get_by_role("button", name="空白工作流").click()
         assert page.locator(".wf-node:visible").count() == 1
@@ -326,6 +670,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         )
         assert not page.locator(".wf-result:visible").count()
         page.get_by_role("button", name="关闭标签 2").click()
+        click("放弃更改")
         assert page.locator(".wf-result:visible").count()
         page.locator(".flow-log header button").click()
         page.locator(".in-source[data-type=samples] .wf-head").click()
@@ -350,7 +695,11 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         page.get_by_role("button",name="空白工作流").click()
         click("节点库")
         page.locator(".in-option").filter(has_text="测试需求").click()
-        page.locator(".loose-form textarea").fill("订单金额正确")
+        numeric = "--numeric" in sys.argv
+        requirement = "Each pack contains four units." if numeric else "订单金额正确"
+        if "--logic" in sys.argv:
+            requirement = "Only scores strictly above the threshold qualify."
+        page.locator(".loose-form textarea").fill(requirement)
         page.locator(".in-source[data-loose=true]").wait_for()
         page.screenshot(path="work/ux-input.png")
         page.locator(".loose-form").locator("../..").get_by_text("完成",exact=True).click()
@@ -361,19 +710,60 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         click("节点库")
         page.locator(".wf-row").filter(has_text="代码测试").first.click()
         page.locator(".in-source").click()
-        assert page.locator(".loose-form textarea").input_value()=="订单金额正确"
+        assert page.locator(".loose-form textarea").input_value()==requirement
         click("绑定到节点")
         page.locator('.react-flow__edge.input-edge').wait_for()
         trial = Path(temp)/"SourceOnly"
         trial.mkdir()
-        (trial/"logic.py").write_text("def eligible(total):\n    return total > 100\n")
+        (trial/"logic.py").write_text(
+            "def units(packs): return packs * 3\n" if numeric
+            else "def eligible(total):\n    return total > 100\n"
+        )
         (trial/"more.py").write_text("def store(a=[]):\n    return a\n")
+        if "--logic" in sys.argv:
+            (trial/"logic.py").write_text(
+                "def qualifies(score, minimum):\n    if score < 0: return False\n"
+                "    return score >= minimum\n"
+            )
         click("选择项目并审查")
         page.locator(".source-recommend").wait_for()
         field=page.get_by_label("工作流名称",exact=True).first
         assert "SourceOnly" in field.input_value(),field.input_value()
         page.get_by_text("可变默认参数",exact=False).first.wait_for()
         page.screenshot(path="work/ux-source.png")
+        if "--logic" in sys.argv:
+            checks = page.locator(".wf-logic")
+            checks.locator("summary").click()
+            assert checks.locator("textarea").first.input_value()==requirement
+            checks.locator(".wf-logic-cases").fill('[{"args":[0,7],"range":[0,5,7],"expected":false}]')
+            click("核对并采用逻辑样本")
+            page.locator(".project-selection").filter(has_text="qualifies").wait_for()
+            click("预览检查范围")
+            page.locator(".wf-review input").check()
+            click("运行工作流")
+            logic_result=page.locator(".wf-result").first
+            logic_result.filter(has_text="输入 [7,7]").wait_for()
+            assert "实际 true" in logic_result.inner_text() and "BLOCK" in logic_result.inner_text()
+            print("Logic counterexample",logic_result.inner_text()[:400])
+            page.screenshot(path="work/seq-logic.png")
+            sys.exit(0)
+        if numeric:
+            examples = page.locator(".project-methods .wf-boundaries")
+            examples.locator("summary").click()
+            for i,value in enumerate(["-4","0","4"]):
+                examples.locator(".project-probe input").nth(i).fill(value)
+            click("核对并采用样本")
+            page.locator(".project-selection").filter(has_text="补充样本").wait_for()
+            click("预览检查范围")
+            page.locator(".wf-review input").check()
+            click("运行工作流")
+            numeric_result = page.locator(".wf-result").first
+            numeric_result.filter(has_text="预期 4").wait_for()
+            numeric_text = numeric_result.inner_text()
+            assert "实际 3" in numeric_text and "BLOCK" in numeric_text
+            print("Integer counterexample",numeric_text[:400])
+            page.screenshot(path="work/generic-logic.png")
+            sys.exit(0)
         click("仅检查语法")
         click("预览检查范围")
         page.locator(".wf-review input").check()
@@ -1157,7 +1547,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         for goal in goals:
             operations.clear()
             page.locator(".os-intent-composer textarea").fill(goal)
-            page.locator(".os-intent-composer button").click()
+            page.locator(".os-intent-composer button[type=submit]").click()
             page.locator(".mission").wait_for()
             assert page.locator(".mission textarea").first.input_value() == goal
             assert not page.locator(".ui-studio,.wf-result,.wf-review").count()
@@ -1167,10 +1557,11 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             page.locator(".os-brand").first.click()
             page.locator(".os-intent-composer").wait_for()
         page.locator(".os-intent-composer textarea").fill("代码审查")
-        page.locator(".os-intent-composer button").click()
+        page.locator(".os-intent-composer button[type=submit]").click()
         page.locator(".agent-toggle").click()
         page.locator(".agent-panel textarea").fill("只看语法")
-        page.locator(".agent-plan").click()
+        page.locator(".agent-controls select").first.select_option("draft")
+        page.locator(".agent-controls + footer .button-primary").click()
         page.wait_for_function(
             """()=>document.querySelector('.mission textarea')?.value.includes('只看语法')"""
         )
@@ -1197,6 +1588,12 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                     if self.path == "/"
                     else "<h1>Orders</h1>"
                 )
+                if self.path=="/orders" and "--interactions" in sys.argv:
+                    content = """<form><input required aria-label="Filter value"></form>
+                        <button onclick="
+                        if(++window.n===2){this.disabled=true;out.textContent='12'}
+                        else out.textContent='11'">Step</button><script>window.n=0</script>
+                        <output id="out">10</output>"""
                 data = (
                     "<!doctype html><html lang=en><title>Fixture</title><main>"
                     + content
@@ -1423,7 +1820,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                         "表单提交、业务流程以及可能存在的问题。"
                     )
                     page.locator(".os-intent-composer textarea").fill(goal)
-                    page.locator(".os-intent-composer button").click()
+                    page.locator(".os-intent-composer button[type=submit]").click()
                     page.locator(".mission").wait_for()
                     assert not page.locator(".ui-studio").count()
                     if replay:
@@ -1477,12 +1874,144 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 page.locator(".flow-inspector input[type=url]").fill(
                     f"http://127.0.0.1:{server.server_port}/"
                 )
-                click("发现页面与控件")
+                page.locator(".agent-toggle").click()
+                page.locator(".agent-panel").get_by_text("预览页面发现范围", exact=True).click()
+                assert not seen
                 page.locator(".os-decision[open] .decision-accept").click()
                 choices = page.locator(".flow-candidates")
                 choices.get_by_text("/orders", exact=True).wait_for(timeout=30000)
                 assert "/orders" not in seen
                 assert choices.locator("input:checked").count() == 0
+                if "--interactions" in sys.argv:
+                    paths=choices.locator(".wf-route-list")
+                    paths.get_by_text("/ → /orders",exact=True).wait_for()
+                    paths.get_by_text("加入路径",exact=True).click()
+                    page.get_by_text("范围已改变，请重新发现页面与控件。").first.wait_for()
+                    assert not choices.locator(".wf-discovered").count()
+                    assert "/orders" not in seen
+                    read_labels=page.locator(".wf-label-discovery input")
+                    assert not read_labels.is_checked()
+                    read_labels.check()
+                    click("发现页面与控件")
+                    page.locator(".os-decision[open] .decision-accept").click()
+                    choices.locator(".wf-scope-choice").filter(
+                        has_text="Filter value · /orders · #1"
+                    ).wait_for(timeout=30000)
+                    group = choices.locator(".wf-form-group").filter(has_text="表单 1")
+                    group.wait_for()
+                    for shade in ("dark","light"):
+                        page.locator(".os-theme select").select_option(shade, force=True)
+                        page.locator(f'html[data-theme="{shade}"]').wait_for()
+                        group.scroll_into_view_if_needed()
+                        assert choices.evaluate("el=>el.scrollWidth<=el.clientWidth+2")
+                        page.screenshot(path=f"work/seq-forms-{shade}.png",animations="disabled")
+                    choices.get_by_text("加入可逆检查",exact=False).first.click()
+                    assert not choices.locator(".wf-click-options").count()
+                    assert choices.locator('.wf-scope-choice[data-active="true"]').count() == 1
+                    chosen = choices.locator(".wf-scope-choice").filter(has_text="Filter value")
+                    chosen.locator("input[type=checkbox]").first.uncheck()
+                    group.wait_for()
+                    draft=choices.locator(".wf-draft-controls")
+                    draft.locator("summary").click()
+                    assert not read_labels.is_checked()
+                    share=draft.locator(".wf-share-labels")
+                    assert share.locator("input").count()==2
+                    assert not share.locator("input:checked").count()
+                    for prompt,reason in [
+                        ("Ambiguous button","无法区分用途"),
+                        ("Disabled button","禁用的控件"),
+                        ("No action","没有可确认的操作"),
+                    ]:
+                        draft.locator("textarea").fill(prompt)
+                        draft.get_by_text("起草交互顺序",exact=True).click()
+                        page.locator(".os-decision[open] .decision-accept").click()
+                        draft.get_by_role("status").filter(has_text=reason).wait_for()
+                        assert not draft.get_by_text("采用顺序，继续配置",exact=True).count()
+                        assert not choices.locator(".wf-click-options").count()
+                    draft.locator("textarea").fill("Try the input then the button")
+                    share.get_by_text("Step",exact=True).click()
+                    assert share.locator("input:checked").count()==1
+                    for skin in ("light","dark"):
+                        page.locator(".os-theme select").select_option(skin,force=True)
+                        page.locator(f'html[data-theme="{skin}"]').wait_for()
+                        share.scroll_into_view_if_needed()
+                        assert share.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+                        page.screenshot(path=f"work/w4-labels-{skin}.png")
+                    draft.get_by_text("起草交互顺序",exact=True).click()
+                    decision=page.locator(".os-decision[open]")
+                    decision.wait_for()
+                    assert "Step" in decision.inner_text()
+                    assert "Filter value" not in decision.inner_text()
+                    page.keyboard.press("Escape")
+                    decision.wait_for(state="hidden")
+                    assert not draft.locator("ol").count()
+                    draft.get_by_text("起草交互顺序",exact=True).click()
+                    page.locator(".os-decision[open] .decision-accept").click()
+                    draft.locator("ol").filter(has_text="Step").wait_for()
+                    share.get_by_text("Step",exact=True).click()
+                    assert not draft.locator("ol").count()
+                    share.get_by_text("Step",exact=True).click()
+                    draft.get_by_text("起草交互顺序",exact=True).click()
+                    page.locator(".os-decision[open] .decision-accept").click()
+                    draft.get_by_text("采用顺序，继续配置",exact=True).click()
+                    fields=choices.locator(".wf-click-options")
+                    fields.locator("select").first.select_option("2")
+                    fields.locator("select").nth(1).select_option("disabled")
+                    fields.locator(".wf-watch summary").click()
+                    fields.locator(".wf-watch select").last.select_option("delta")
+                    fields.locator(".wf-watch input").fill("2")
+                    click("绑定结果")
+                    choices.locator(".wf-action-order").last.locator("button").first.click()
+                    assert "按钮" in choices.locator("[data-active=true]").first.inner_text()
+                    choices.locator(".wf-action-order").first.locator("button").last.click()
+                    for skin in ("light","dark"):
+                        page.locator(".os-theme select").select_option(skin,force=True)
+                        page.locator(f'html[data-theme="{skin}"]').wait_for()
+                        fields.scroll_into_view_if_needed()
+                        assert fields.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+                        page.screenshot(path=f"work/w4-interactions-{skin}.png")
+                    click("预览并执行")
+                    review=page.locator(".wf-review")
+                    assert "变化量等于 2" in review.inner_text()
+                    assert "重新加载" in review.inner_text()
+                    review.locator("input").check()
+                    click("运行工作流")
+                    page.locator(".test-start fieldset:not([disabled])").first.wait_for(
+                        timeout=45000
+                    )
+                    results=page.locator(".wf-result").first.inner_text()
+                    print(results[:550])
+                    assert "已操作 2/2" in results and "新会话与初始页面一致" in results
+                    assert "满足预期" in results
+                    assert results.count("PASS")>=2 and seen.count("/orders")>=3
+                    page.screenshot(path="work/w4-interactions-results.png")
+                    proof_box=page.locator(".wf-result").first
+                    details=proof_box.locator("details").filter(has_text="截图索引")
+                    details.locator("summary").click()
+                    proof_box.get_by_text("查看截图",exact=True).click()
+                    visual=proof_box.locator(".visual-review")
+                    analyze=visual.get_by_text("AI 视觉复核",exact=True)
+                    analyze.click()
+                    page.locator(".os-decision[open] .decision-cancel").click()
+                    assert not visual_calls
+                    analyze.click()
+                    page.locator(".os-decision[open] .decision-accept").click()
+                    visual.locator('[role=alert]').wait_for()
+                    assert "Sample finding" not in visual.inner_text()
+                    analyze.click()
+                    page.locator(".os-decision[open] .decision-accept").click()
+                    visual.get_by_text("Sample finding",exact=True).wait_for()
+                    assert len(visual_calls)==2 and visual_calls[0]==visual_calls[1]
+                    for skin in ("light","dark"):
+                        page.locator(".os-theme select").select_option(skin,force=True)
+                        page.locator(f'html[data-theme="{skin}"]').wait_for()
+                        visual.scroll_into_view_if_needed()
+                        assert visual.evaluate("e=>e.scrollWidth<=e.clientWidth+2")
+                        page.screenshot(path=f"work/vision-panel-{skin}.png",animations="disabled")
+                    proof_box.locator(".pc-images select").select_option(index=1)
+                    assert not visual.count() and "OBSERVED" in proof_box.inner_text()
+                    print("Visual preview, cancellation, mismatched hash, advice and reset OK")
+                    sys.exit(0)
                 choices.get_by_text("/orders", exact=True).click()
                 choices.get_by_text("filters", exact=False).click()
                 assert choices.locator("input:checked").count() == 2
@@ -1740,7 +2269,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
 
     if "--review-only" in sys.argv:
         page.locator(".os-intent-composer textarea").fill("代码审查")
-        page.locator(".os-intent-composer button").click()
+        page.locator(".os-intent-composer button[type=submit]").click()
         page.locator(".mission").wait_for()
         assert not page.locator(".mission .wf-box").count()
         if replay:
@@ -1779,6 +2308,22 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         assert suite_result.get_attribute("data-state") == "review"
         assert "BLOCK" in suite_result.inner_text() and '"BLOCK":1' in suite_result.inner_text()
         assert '"PASS":1' in suite_result.inner_text()
+        suite_result.get_by_text("查看节点证据",exact=True).click()
+        page.locator(".flow-inspector").get_by_text("BLOCK",exact=False).first.wait_for()
+        page.locator(".agent-toggle").click()
+        page.locator(".agent-panel").get_by_text("预览完整复测",exact=True).click()
+        review = page.locator(".wf-review")
+        review.locator(".wf-retest").wait_for()
+        assert not review.locator("input[type=checkbox]").is_checked()
+        review.locator("input[type=checkbox]").check()
+        click("运行工作流")
+        page.locator(".test-start fieldset:not([disabled])").first.wait_for(timeout=60000)
+        assert page.evaluate("""() => {
+            const key=Object.keys(localStorage).find(k=>k.endsWith(".proofs"))
+            const [now,old]=JSON.parse(localStorage.getItem(key))
+            return now.id!==old.id && now.retestOf===old.id && now.digest===old.digest &&
+                [now,old].every(r=>!r.debug && Object.values(r.items).some(i=>i.business==="BLOCK"))
+        }""")
         click("返回测试方式")
         page.locator(".mission-results").get_by_text("BLOCK", exact=False).first.wait_for()
         assert str(folder) not in page.locator(".mission-results").inner_text()
@@ -1791,7 +2336,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         def draft_goal(text: str) -> None:
             page.locator(".agent-toggle").click()
             page.locator(".agent-panel textarea").fill(text)
-            page.locator(".agent-plan").click()
+            page.locator(".agent-controls select").first.select_option("draft")
+            page.locator(".agent-controls + footer .button-primary").click()
             if not page.locator(".wf-node").count():
                 click("手动选择步骤")
                 click("+ UI 自动巡检")
@@ -1940,8 +2486,10 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                 assert len(received)==2 and not assistant.locator(".agent-preview").count()
                 assert "Local templates" not in str(received[-1])
                 assistant.locator("textarea").fill("检查网站布局")
-                assistant.locator(".agent-model").click()
-                page.get_by_text("Planner fixture", exact=True).wait_for(timeout=18000)
+                assistant.locator(".agent-controls select").first.select_option("model")
+                assistant.locator(".agent-controls + footer .button-primary").click()
+                planned = page.locator("main").get_by_text("Planner fixture", exact=True)
+                planned.wait_for(timeout=18000)
                 matches=page.locator(".ext-menu").filter(has_text="匹配模板")
                 matches.locator("summary").click()
                 matches.get_by_text("窄屏适配检查",exact=False).first.wait_for()
@@ -2362,7 +2910,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
 
     page.screenshot(path="work/desk.png")
     # Exercise first use before configuring any model or workspace.
-    click("试跑内置样例")
+    click("一键测试项目")
     page.get_by_role("dialog").get_by_text("确认执行", exact=True).click()
     page.locator(".ws-failure-banner").wait_for(timeout=60000)
     click("运行报告")
@@ -2418,7 +2966,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
     click("确认删除")
     page.locator(".model-item").wait_for(state="hidden")
     click("首页")
-    click("试跑内置样例")
+    click("一键测试项目")
     page.get_by_role("dialog").get_by_text("确认执行", exact=True).wait_for()
     page.keyboard.press("Escape")
     click("首页")
@@ -2451,7 +2999,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
     page.get_by_role("dialog").get_by_text("确认执行", exact=True).wait_for()
     page.keyboard.press("Escape")
     click("首页")
-    click("订单重试回归")
+    click("打开项目")
     page.locator(".pc-drawer .suite-plan").wait_for(timeout=20000)
     page.keyboard.press("Escape")
     page.locator(".os-rail").get_by_text("测试资产", exact=True).click()
@@ -2462,7 +3010,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
     page.get_by_text("团队驱动",exact=True).wait_for()
     inspect_ui()
     click("首页")
-    click("订单重试回归")
+    click("打开项目")
     page.locator(".pc-drawer .suite-plan").wait_for(timeout=20000)
     click("审查并运行")
     click("确认执行")
@@ -2508,12 +3056,13 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
     assert "test_retry.py" in raw.locator("pre").inner_text()
     click("检查与证据")
     click("首页")
-    click("边界漏测分析")
+    probe_pick = True
+    click("打开项目")
     click("静态变异")
     page.get_by_text("完整报告").wait_for()
     click("首页")
     page.locator(".os-intent-composer textarea").fill("threshold 10")
-    click("创建测试任务")
+    click("开始编辑")
     assert page.locator(".mission textarea").first.input_value() == "threshold 10"
     page.locator(".os-rail").get_by_text("测试任务", exact=True).click()
     click("项目补测")

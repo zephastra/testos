@@ -35,6 +35,30 @@ def describe(root):
     return checks.describe(root, scan(root, inventory=files), files)
 
 
+@pytest.mark.parametrize(("expression", "expected"), [("x*4", 12), ("x-2", 1), ("x+7", 10)])
+def test_integer_examples_do_not_infer_approval(root, expression, expected):
+    (root / "sample.py").write_text(
+        "raise Exception()\ndef convert(x): return " + expression + "\n"
+    )
+    view = describe(root)
+    target = view["targets"][0]
+    assert target["result"] == "integer"
+    req = dict(
+        method="examples", target=target, snapshot=view["snapshot"], requirement="agreed value"
+    )
+
+    def evaluate(value):
+        plan, files = checks.prepare(
+            root, dict(req, cases=[dict(input=3, expected=value, basis="agreed")])
+        )
+        return checks.run(root, plan, files, fingerprint(plan))
+
+    assert evaluate(expected)["gate"] == "INCONCLUSIVE"
+    assert evaluate(expected + 1)["gate"] == "BLOCK"
+    with pytest.raises(ValueError):
+        evaluate(True)
+
+
 def test_approval_and_independent_failure(root):
     view = describe(root)
     req = dict(method="saved", saved=view["saved"], snapshot=view["snapshot"])

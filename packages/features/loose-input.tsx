@@ -127,7 +127,7 @@ export function LooseEditor({
       <div className="node-scroll">
         <section className="input-editor loose-form">
           <small>{item.targets?.length?tr("已连线，请补全并应用输入"):tr("可先连线，再填写参数")}</small>
-          {k==="samples"&&unsupported&&<p role="status">{tr("此工程没有可用的单参数整数比较函数。请改用源码分析，或选择其他工程。")}</p>}
+          {k==="samples"&&unsupported&&<p role="status">{tr("没有支持的整数表达式。可改用源码分析或项目已有测试。")}</p>}
           <form
             onSubmit={(e) => {
               e.preventDefault();

@@ -102,7 +102,7 @@ def dispatch(req: Record) -> Any:
         import local_models
 
         folder = history_file().parent
-        active = local_models.profiles({"op": "models"}, folder)["active"]
+        active = req.get("profile") or local_models.profiles({"op": "models"}, folder)["active"]
         if not active:
             raise ValueError("请先在设置中添加默认模型")
         model_config = local_models.profiles({"op": "assistant", "id": active}, folder)
@@ -146,7 +146,7 @@ def dispatch(req: Record) -> Any:
             sys.path.insert(0,str(BASE))
             import local_models
             folder=history_file().parent
-            active=local_models.profiles({"op":"models"},folder)["active"]
+            active=req.get("profile") or local_models.profiles({"op":"models"},folder)["active"]
             provider=local_models.profiles({"op":"assistant","id":active},folder)
             return vision(folder/"ui-runs",req,provider)
         return ui_dispatch(history_file().parent/"ui-runs",req)

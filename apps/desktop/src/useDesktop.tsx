@@ -13,9 +13,6 @@ export function useDesktop() {
     [result, setResult] = useState<Row>();
   const [models, setModels] = useState<LocalModels>({ items: [], active: "" });
   const [ticket, setTicket] = useState("");
-  const [guide, setGuide] = useState(
-    localStorage.getItem("testos.guide.v1") !== "done",
-  );
   const [inspectPanel,setInspectPanel]=useState(false);
   const [tab, go] = useState(0),
     [busy, setBusy] = useState("startup"),
@@ -301,8 +298,6 @@ export function useDesktop() {
     models,
     setModels,
     ticket,
-    guide,
-    setGuide,
     tab,
     go,
     busy,

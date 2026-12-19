@@ -763,11 +763,13 @@
 .pc-smallgraph i:last-child {
   background: var(--border-strong);
 }
+.wf-result .pc-images,
 .pc .pc-images {
   display: grid;
   min-width: 0;
   gap: 10px;
 }
+.wf-result .pc-images img,
 .pc .pc-images img {
   max-width: 100%;
   max-height: 60vh;
@@ -775,6 +777,25 @@
   border: 1px solid var(--border);
   border-radius: 8px;
 }
+.visual-review {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin-block: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.visual-review > button { justify-self: start; }
+.visual-response, .visual-hints {
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  line-height: 1.6;
+}
+.visual-review article { margin-top: 8px; }
+.visual-review p { margin: 4px 0; }
+.wf-result .pc-images .px-actions { display:flex; flex-wrap:wrap; gap:8px; }
+.wf-result .pc-images select,
 .pc .pc-images select {
   max-width: 100%;
 }

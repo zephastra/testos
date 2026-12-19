@@ -20,6 +20,8 @@ RULES = {
     "UI-013": "两次采样均有可见加载标记",
     "UI-014": "仅窄屏溢出",
     "UI-015": "视觉变化待确认",
+    "UI-016": "试填、切换或还原未达到预期",
+    "UI-017": "点击次数、页面变化或按钮状态未达到预期",
     "CONSOLE": "控制台错误",
 }
 METHODS = {
@@ -78,12 +80,20 @@ def review(runs: list[Record], pages: int) -> Record:
                         "key": key,
                         "ordinal": i,
                         "control": tag,
-                        "method": "打开指定对话框并按 Escape 关闭"
+                        "method": "点击并检查已确认的状态变化"
+                        if check.get("kind") == "button"
+                        else "用合成值试填或切换后恢复初始状态"
+                        if "expected" in check
+                        else "打开指定对话框并按 Escape 关闭"
                         if check.get("kind") == "dialog"
                         else "展开后收起并确认状态恢复"
                         if check.get("kind") == "aria"
                         else METHODS.get(tag, "确认可见状态与交互预期"),
-                        "risk": "approved_toggle" if check else "needs_confirmation",
+                        "risk": "approved_exercise"
+                        if "expected" in check
+                        else "approved_toggle"
+                        if check
+                        else "needs_confirmation",
                         "result": check.get("result", "UNTESTED"),
                         "reason": (
                             "disabled"
@@ -93,7 +103,7 @@ def review(runs: list[Record], pages: int) -> Record:
                             else "approval_or_oracle_required"
                         )
                         if not check
-                        else check.get("result"),
+                        else check.get("reason", check.get("result")),
                     }
                 )
             measures = {
@@ -106,7 +116,9 @@ def review(runs: list[Record], pages: int) -> Record:
                 "UI-007": state.get("clipped", 0),
                 "UI-008": m.get("overflow_px", 0),
                 "UI-009": sum(
-                    x["result"] == "FAIL" and not (x.get("kind") == "dialog" and x.get("opened"))
+                    x["result"] == "FAIL"
+                    and "expected" not in x
+                    and not (x.get("kind") == "dialog" and x.get("opened"))
                     for x in checks.values()
                 ),
                 "UI-010": sum(
@@ -122,6 +134,13 @@ def review(runs: list[Record], pages: int) -> Record:
                     and desktop.get(key.replace("-mobile-", "-desktop-")) == 0
                 ),
                 "UI-015": node.get("visual", {}).get("pixels", 0),
+                "UI-016": sum(
+                    x["result"] == "FAIL" and "expected" in x and x["kind"] != "button"
+                    for x in checks.values()
+                ),
+                "UI-017": sum(
+                    x["result"] == "FAIL" and x.get("kind") == "button" for x in checks.values()
+                ),
                 "CONSOLE": c.get("console_error", 0),
             }
             for rule, value in measures.items():

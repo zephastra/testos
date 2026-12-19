@@ -1,10 +1,11 @@
 "use client";
-import {ExtensionMenu,useExtensions,recipeTitle,Recommendations} from "./extensions";
+import {TemplateLibrary,ExtensionMenu,useExtensions,recipeTitle,Recommendations} from "./extensions";
+import {applyProposal,graphContext,localAttachment,proofSummary,nextCheck} from "@testos/platform/agent-plan";
 import {compile} from "@testos/platform/extensions";
 import {metrics,type Metric} from "@testos/platform/extension-sdk";
 import {extractMetric} from "@testos/platform/workflow";
 import { askConfirm } from "@testos/ui/decision";
-import { useContext, useState, useEffect, useRef } from "react";
+import { useContext, useState, useEffect, useRef, useMemo } from "react";
 import {
   Sparkles,
   ArrowRight,
@@ -24,7 +25,7 @@ import {
 import { translate as tr, useLocale } from "@testos/i18n";
 import {
   pendingMigration, clearLegacyStop, planSummary,
-  assessUI,
+  assessUI, discoveryScope, changedSteps,
   capabilities as catalog,
   chain,
   step,
@@ -41,7 +42,7 @@ import {
   type StudioHost, type ProjectRead,
   type Proof,
 } from "@testos/platform/workflow";
-import {useProjects} from "./project-space";
+import {ProofImages,useProjects} from "./project-space";
 import {useTaskProject} from "./task-project";
 import {activeRuns as jobs,snapshot,localURL,statusOf,type RecordLog,type Saved} from "@testos/platform/projects";
 import {nodeEntryGap, ProjectMethods} from "./project-methods";
@@ -54,10 +55,12 @@ import {bindInput,detach,sources,editInputs,inputLabels,inputUsage,valueOfInput,
 import {EditorTabs,type DocumentProps} from "./editor-tabs";
 import {readSamples,sampleKey} from "@testos/platform/sample-data";
 import { WorkflowCanvas, arrange } from "./workflow-canvas";
-import {PlanContext, useAgentPage} from "./workspace-agent";
+import {PlanContext, useAgentPage, ModelPicker} from "./workspace-agent";
 import { goalUrl } from "./site-intent";
 import { UiStudio } from "./ui-studio";
-import type { TourRow } from "@testos/platform/ui-tour";
+import type { TourPort, TourRow } from "@testos/platform/ui-tour";
+import {DiscoverySummary,DiscoverControls,InteractionDraft,localLabel,WatchEditor,discoveryPaths,FormChoices,type Inventory} from "./interaction-plan";
+import { actionLabel, interaction, recoveryNote, gapText } from "./tour-flow";
 
 const icons = {
   ui: ScanLine,
@@ -85,7 +88,7 @@ export function NewTest(input: StudioHost) {
   const index=useProjects();
   return <EditorTabs key={JSON.stringify([input.scope,index.id])} Editor={WorkflowDocument} host={input}/>;
 }
-function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publish}:DocumentProps){
+function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherDocuments,publish}:DocumentProps){
   const index=useProjects();
   const [nodes, set] = useState<Step[]>([]);
   const [taskId, identify] = useState("");
@@ -113,12 +116,20 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
     pinSuite(next?.id);
     setConfirm(false); inspect(false); update(undefined);
   }
-  const [guided,guide]=useState(!!host.initialGoal);
+  const [guided,guide]=useState(initial&&!!host.initialGoal);
   const [turns,remember]=useState<string[]>([]);
   const [manual,choose]=useState(false);
   const [observations,observe]=useState<string[]>([]);
   const [follow,followUp]=useState("");
-  const [calls,count]=useState(0);
+  const [modelId,pickModel]=useState("");
+  const [folder,attachFolder]=useState("");
+  const [documentNote,note]=useState("");
+  const [pickedFragment,pickFragment]=useState<number>();
+  const fragments=useMemo(()=>localAttachment(documentNote),[documentNote]);
+  const fragment=pickedFragment===undefined?undefined:fragments[pickedFragment];
+  const [rounds,setRounds]=useState(0);
+  const [thread]=useState(()=>crypto.randomUUID());
+  const [saved,markSaved]=useState("");
   const consumed=useRef<unknown>(null);
   const [inspecting,inspectingNow]=useState(false);
   const scanRef=useRef<AbortController|null>(null);
@@ -259,21 +270,30 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
     const profile = index.projects.find(p => p.id === row.project);
     return profile?.archived ? [] : [{row, version: row.version, profile}];
   });
-  const [prompt, describe] = useState(host.initialGoal??"");
-  const [target, setTarget] = useState(goalUrl(host.initialGoal??""));
+  const [prompt, describe] = useState(initial?host.initialGoal??"":"");
+  const [target, setTarget] = useState(initial?goalUrl(host.initialGoal??""):"");
   const [answer, respond] = useState("");
   const [draft, propose] = useState<{
+    baseline?:string;
+    localLoad?:Step;
     steps: Kind[];
     nodes?: { after: number[]; mobile?: boolean; dark?: boolean }[];
     reason: string;
     questions?: string[];
     gaps: string[];
   } | null>(null);
+  const [fallback,restoreProposal]=useState<{draft:NonNullable<typeof draft>;prompt:string;target:string}>();
   const [message, say] = useState("");
   const [working, busy] = useState(false);
   const [build, setBuild] = useState(""),
     [commit, setCommit] = useState("");
   const [log, update] = useState<Log>();
+  const [lastComplete,trackComplete]=useState<Log>();
+  const previousRun=lastComplete?.taskId===taskId?lastComplete:undefined;
+  const impacted=useMemo(()=>previousRun?.plan && !log ? changedSteps(
+    previousRun.plan,nodes,previousRun.suiteId!==suite?.id,
+    previousRun.build!==build||previousRun.commit!==commit
+  ):new Set<string>(),[previousRun,nodes,suite?.id,build,commit,log]);
   const [parent, resumedFrom] = useState<string>();
   const [activeJob, setActiveJob] = useState("");
   const readOnly=!!project && (suite?.method==="analysis"||suite?.method==="syntax")&&nodes.every(n=>n.kind==="suite"||n.kind==="report");
@@ -282,13 +302,28 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
   const preview = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLElement>(null);
   const planning = useContext(PlanContext);
-  const [signal, notify] = useState<{panel:"ai"|"node"}>();
+  const [signal, notify] = useState<{panel:"ai"|"node"|"log";evidence?:boolean}>();
   const [debug, debugNode] = useState<string>();
   const [review, inspect] = useState(false);
   // UI consent is transient. Never persist credentials or use it in place of host authorization.
   const [consent, accept] = useState<string>();
   const [probes,bindEngines]=useState<Record<string,{digest:string;version:string}>>({});
   const [probeError,failProbe]=useState("");
+  const [probeAttempt,tryProbe]=useState(0);
+  const [browserProbe,recordBrowser]=useState("");
+  const [probing,probeBrowser]=useState(false);
+  const browserSeq=useRef(0);
+  useEffect(()=>{browserSeq.current++;recordBrowser("");probeBrowser(false)},[code,scope]);
+  async function checkBrowser(){
+    if(!port||probing)return;
+    const seq=++browserSeq.current;
+    probeBrowser(true);recordBrowser("");
+    try{
+      const info=await port({action:"driver_check",engine:"playwright"},code.trim());
+      if(seq===browserSeq.current)recordBrowser(info.ok===true?tr("自检通过")+" · Chromium "+info.version:tr("自检失败，请在驱动中心检查 Chromium 后重试"));
+    }catch{if(seq===browserSeq.current)recordBrowser(tr("自检失败，请在驱动中心检查 Chromium 后重试"))}
+    finally{if(seq===browserSeq.current)probeBrowser(false)}
+  }
   const previewKey=review?JSON.stringify([taskId,debug,nodes]):"";
   useEffect(()=>{
     bindEngines({});failProbe("");
@@ -299,7 +334,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
         .catch(e=>{if(live)failProbe(String(e))});
     }
     return ()=>{live=false};
-  },[previewKey]);
+  },[previewKey,probeAttempt]);
   function binding() {
     return JSON.stringify([scope, probes, snapshot(candidate,nodes,projectPath), name, retest,taskId, goalRef, requiredSuite, debug, nodes, build, commit,
       nodes.some(n=>n.kind==="suite") ? suite?.id : null,
@@ -446,6 +481,11 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
       sessionStorage.setItem(draftKey,JSON.stringify({projectChoice:ownership.selection,name,customName,taskId,nodes:normalized,loose:safeLoose,positions,time:Date.now(),goalRef,requiredSuite:requiredSuite||suite?.id}));
     }catch{say(tr("草稿未保存，请核对参数或浏览器存储"))}
   },[mode,draftKey,draftPrefix,taskId,nodes,loose,positions,name,customName,goalRef,requiredSuite,suite?.id,ownership.selection]);
+  const revision=JSON.stringify([name,nodes,goalRef,requiredSuite??suite?.id,loose,positions,ownership.selection.label,candidate?.id]);
+  useEffect(()=>{
+    guard({dirty:mode!=="start"&&revision!==saved, save:async()=>!!await save(),
+      discard:()=>{if(draftKey)sessionStorage.removeItem(draftKey)}});
+  });
   function restoreDraft(id:string){
     try{
       if(!id.startsWith(draftPrefix))return;
@@ -484,17 +524,28 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
     : active.kind==="performance"||active.kind==="regression" ? "scenario="+(active.ref?"set":"missing")+" · build="+(build.trim()?"set":"missing")+" · sha="+(/^[a-f0-9]{40}$/i.test(commit)?"set":"missing")
     : active.kind==="assertion" ? "ui.v1 · findings=0 · verified >= "+(active.minimum??0)
     : tr("汇总报告"),blocker(active)?.code,problem(active)||tr("已配置")].join(" · ") : tr("工作流属性");
+  const [offer, offerScope] = useState<Inventory>();
+  const validOffer=active?.kind==="ui"&&offer?.scope===discoveryScope(active)?offer:undefined;
+  const explore=active?.kind==="ui"&&port&&active.url&&!active.sample&&!problem(active)?"page":
+    active?.kind==="suite"&&host.reviewProject?"project":undefined;
+  useEffect(()=>{offerScope(undefined)},[code,scope]);
+  const session={modelId,thread,goal:prompt,summary:draft?.reason,ready:!working&&!scan&&!inspecting&&!review&&!activeJob};
+  useEffect(()=>{
+    if(visible)planning?.bind?.(session);
+  },[visible,thread,modelId,prompt,session.summary,session.ready]);
+  useEffect(()=>()=>{if(visible)planning?.bind?.(undefined)},[visible]);
+  useEffect(()=>{if(visible&&planning?.selection?.thread===thread)pickModel(planning.selection.id)},[visible,planning?.selection]);
   useAgentPage(mode==="graph"?{
-    id:"workflow:"+draftKey.slice(-36),title:selectedLabel || tr("工作流"),
-    workflow:{ready:!working && !activeJob && !review, node:active && active.kind!=="report" ? title(active.kind):undefined},
-    facts:[agentFocus,...(log?.debug ? [tr("局部结果不能替代完整回归。")] : []), ...nodes.map((n,i)=>"#"+(i+1)+" · "+title(n.kind)+" · "+catalog[n.kind].driver+
+    id:"session:"+thread,title:selectedLabel || tr("工作流"),
+    workflow:{ready:session.ready,run:log?.id,retry:previousRun?.id,explore,nodeId:active?.id,missing:nodes.some(n=>problem(n)), node:active && active.kind!=="report" ? title(active.kind):undefined},
+    facts:[agentFocus+(validOffer?" · candidates="+validOffer.actions.length+" disabled="+new Set(validOffer.disabled).size+" suggestedPages="+validOffer.pages.length:""),...(log?.debug ? [tr("局部结果不能替代完整回归。")] : []), ...nodes.map((n,i)=>"#"+(i+1)+" · "+title(n.kind)+" · "+catalog[n.kind].driver+
       (n.kind==="ui"?" · "+[n.sample?"sample":n.url?"target set":"no target",n.dark?"dark":"",n.mobile?"mobile":""].filter(Boolean).join(" "):"")+
       " · "+tr("上游依赖")+" "+(n.after.map(id=>nodes.findIndex(a=>a.id===id)+1).join(",")||"—")+
       (n.kind==="assertion" ? " · findings=0 · verified >= "+(n.minimum??0) : "")+
-      (problem(n)?" · "+problem(n):"")+(log?.items[n.id]?" · "+(log.items[n.id].verdict??log.items[n.id].state):""))],
+      " · "+(impacted.has(n.id)?"NOT_RUN · "+tr("需重新验证"):proofSummary(log?.items[n.id]))+(problem(n)?" · "+problem(n):""))],
     hint:tr("可解读依赖与缺项，也可起草变更。采用前不会修改画布。")
   }:guided&&mode==="start"?{
-    id:"guided",title:tr("测试会话"),hint:tr("只共享步骤和结果摘要，不包含需求原文、路径或源码。"),
+    id:"session:"+thread,title:tr("测试会话"),hint:tr("只共享步骤和结果摘要，不包含需求原文、路径或源码。"),
     facts:["Plan · "+(draft?.steps.join(" → ")||"NOT_RUN"),...observations.slice(-8)]
   }:null,visible);
   const [originVersion, base] = useState<Version>();
@@ -532,6 +583,14 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
         .map((n) => "− " + title(n.kind)),
     ];
   }
+  function fromTemplate(plan:unknown,label:string){
+    const safe=parseSteps(plan).map(({alias,inputs,quick,...n})=>({
+      ...n,url:"",resources:"",pages:undefined,actions:undefined,ref:""
+    }));
+    order(safe);
+    open(safe,label);
+    say(tr("已导入结构，需重新设置目标和回归。"));
+  }
   async function importFile(f?: File) {
     if (!f) return;
     try {
@@ -543,15 +602,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
         data.name.length > 80
       )
         throw Error("Invalid template");
-      const safe = parseSteps(data.nodes).map(({inputs,quick,...n}) => ({
-        ...n,
-        url: "",
-        resources: "", pages:undefined, actions:undefined,
-        ref: "",
-      }));
-      order(safe);
-      open(safe, data.name);
-      say(tr("已导入结构，需重新设置目标和回归。"));
+      fromTemplate(data.nodes,data.name);
     } catch (e) {
       say(String(e));
     }
@@ -617,11 +668,14 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
   }
   function open(next: Step[], label = "", source?: Saved) {
     if(scanRef.current)stopScan();
+    restoreProposal(undefined);
+    setLibrary(false);
     focusLoose("");stageLoose([]);requestInput(undefined);placeInputs({});ownership.reset();
     offerScope(undefined);
-    retry(undefined);
+    retry(undefined);trackComplete(undefined);
     resumedFrom(undefined);
     base(source);
+    markSaved("");
     setProject(undefined);setMethod(undefined);
     pinSuite(source?.suiteId);
     reference(source?.goalRef || "");
@@ -646,7 +700,9 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
   },[runRequest,working,mode,nodes]);
   const opened=useRef(false);
   useEffect(()=>{
-    if(opened.current||!initial)return;
+    if(opened.current)return;
+    if(resume){opened.current=true;restoreDraft(resume);return}
+    if(!initial)return;
     opened.current=true;
     const row=index.jump?.row,t=index.jump?.target;
     try{
@@ -656,7 +712,11 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
         else if(row.run?.plan&&!row.run.debug){
           const r=row.run;
           open(parseSteps(row.run.plan),row.name);
-          identify(row.task);reference(r.goalRef||"");pinSuite(r.suiteId);if(index.jump?.tab!=="copy")retry(r.id);
+          identify(row.task);reference(r.goalRef||"");pinSuite(r.suiteId);
+          if(index.jump?.tab!=="copy") {
+            retry(r.id);
+            if(r.finished)trackComplete(r);
+          }
           setBuild(r.build||"");setCommit(r.commit||"");
           say(tr("已载入原计划，请核对对象、版本和执行范围后重新授权。"));
         }
@@ -673,34 +733,48 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
       }
     }catch(e){say(String(e))}
   },[]);
+  function acceptStart(next:Step[]){
+    const dest=fragment && next.find(n=>fragment.kind==="samples"?n.kind==="suite":n.kind!=="report");
+    if(fragment&&!dest){say(tr("测试数据需要代码测试步骤，请添加步骤或取消选择。"));return}
+    open(next);
+    if(fragment&&dest){
+      const d=newInput(fragment.kind,dest);
+      if(fragment.kind==="samples")d.value=fragment.value;
+      else d.description=fragment.value;
+      stageLoose([{...d,targets:[dest.id]}]);
+      select(dest.id);focusLoose(d.id);notify({panel:"node"});
+      pickFragment(undefined);
+    }
+    if(folder&&next.some(n=>n.kind==="suite"))void inspectProject(false,false,folder);
+  }
   function startNode(kind: Kind) {
     noteUsed(kind);
     const next = chain([kind]);
     if(kind==="performance"&&host.measure)next[0].quick={...initialLoad};
     if (kind === "ui") next[0].url = target.trim() || goalUrl(prompt);
-    open(next);
+    acceptStart(next);
   }
   function change(id: string, p: Partial<Step>) {
     edit(editInputs(nodes,id,p));
   }
-  const [offer, offerScope] = useState<{id:string; url:string; pages:string[]; actions:string[]; resources:string[]}>();
-  async function discoverResources(n: Step) {
+  async function discoverResources(n: Step, labelHints:boolean) {
     if (
       !port ||
       available("ui") ||
       n.sample ||
       !n.url ||
       !await askConfirm(
-        tr("仅访问本机入口，发现页面、资源和可验证控件。此时不点击控件。") +
-          "\n" +
-          n.url,
+        [tr("仅读取下列本机页面和资源，不点击控件或填写表单。"),
+          ...(labelHints?[tr("同时在本机识别控件短标签")]:[]),
+          n.url,...(n.pages??[]),...resourcePaths(n.resources)].join("\n"),
         tr("访问入口"),
       )
     )
       return;
-    busy(true);
+    busy(true);offerScope(undefined);say("");
     try {
-      const input = { url: n.url, pixels: false };
+      const input = { url: n.url, pages:n.pages??[],assets:resourcePaths(n.resources),pixels: false,
+        ...(labelHints?{labelHints:true}:{}) };
       const preview = await port({ ...input, action: "preview" }, code.trim());
       if (!alive.current || (host.sessionActive && !host.sessionActive()))
         return;
@@ -718,8 +792,34 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
       const collect = (key:string) => Array.from(new Set<string>(result.report.runs.flatMap((r: TourRow) =>
         r.nodes.flatMap((node: TourRow) => node.state?.[key] || []))));
       const resources = collect("suggested_assets"), pages = collect("suggested_pages"), actions = collect("candidates");
-      offerScope({id:n.id,url:n.url,resources,pages,actions});
-      say(resources.length || pages.length || actions.length ? "" : tr("没有发现可添加的路径，请核对页面是否已加载。"));
+      const positions:Record<string,string>={};
+      const fields:Inventory["fields"]={};
+      const paths=discoveryPaths(result.report.runs[0],result.routes);
+      const disabled:string[]=[], results:TourRow[]=[];
+      for(const run of result.report.runs) for(const page of run.nodes){
+        for(const ref of page.state.results??[]) results.push({...ref,path:result.routes[page.page]});
+        for(const [ordinal,x,y,inactive] of page.state.positions??[]){
+          const item=page.state.candidates.map((v:string)=>JSON.parse(v)).find((a:TourRow)=>a.ordinal===ordinal);
+          if(item){
+            const slot=item.path+":"+item.test_id;
+            const field=page.state.fields?.find(([i]:number[])=>i===ordinal);
+            if(field)fields[slot]={form:field[1],required:field[2]};
+            positions[slot]=tr("页面坐标")+" "+x+", "+y+
+              (inactive?" · "+tr("初始禁用，需前一步启用"):"");
+            if(inactive)disabled.push(slot);
+          }
+        }
+        for(const v of page.state.candidates??[]){
+          const t=JSON.parse(v);
+          if(page.state.items[t.ordinal]?.[3])disabled.push(t.path+":"+t.test_id);
+        }
+      }
+      const labels=labelHints?result.labelHints??{}:{};
+      offerScope({scope:discoveryScope(n),id:n.id,url:n.url,ticket:preview.ticket,resources,pages,actions,positions,disabled,results,labels,fields,paths});
+      say(result.report.runs.some((r:TourRow)=>r.nodes.some((p:TourRow)=>p.state.more_candidates))
+        ? tr("页面交互已达展示上限，部分控件未列出。")
+        : result.report.gaps?.length ? gapText(result.report.gaps[0]) :
+        resources.length || pages.length || actions.length ? "" : tr("没有发现可添加的路径，请核对页面是否已加载。"));
     } catch (e) {
       say(String(e));
     } finally {
@@ -884,32 +984,61 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
     if (!visible || !request || consumed.current===request) return;
     consumed.current=request;
     planning.consume();
-    if (working || activeJob || review || inspecting) {
+    if (working || activeJob || review || inspecting || scanRef.current) {
       say(tr("请先结束当前操作，返回测试方式后再起草。"));
       return;
     }
     if (request.action!=="draft" && request.action!=="model") {
       if (mode!=="graph") return;
-      if (request.action==="preflight") prepare();
+      if(request.action==="explore"){
+        if(!active||request.options?.thread!==thread||request.options.nodeId!==active.id||!explore)return;
+        focusLoose("");notify({panel:"node"});
+        if(explore==="page")void discoverResources(active,false);
+        else void inspectProject(!!host.projectName,!!project);
+      }
+      else if(request.action==="retest"){
+        if(!previousRun||request.options?.thread!==thread||request.options.run!==previousRun.id)return;
+        retry(previousRun.id);prepare();
+      }
+      else if(request.action==="evidence"){
+        if(!log || log.id!==request.options?.run)return;
+        const step=nodes[(request.options?.step??0)-1];
+        if(step && log.items[step.id]){
+          select(step.id);focusLoose("");notify({panel:"node",evidence:true});
+        }else notify({panel:"log"});
+      }
+      else if(request.action==="missing"){
+        const first=preflight().issues[0];
+        if(first)resolveIssue(first);else prepare();
+      }
+      else if (request.action==="preflight") prepare();
       else if (active && active.kind!=="report") prepare(active.id);
       return;
     }
+    if(request.options?.entry==="blank"){open(chain([]));return}
+    if(request.options?.entry==="templates"){setLibrary(true);requestAnimationFrame(()=>editor.current?.querySelector(".template-browser")?.scrollIntoView({block:"start"}));return}
+    if(request.options?.entry==="workflows"){requestAnimationFrame(()=>editor.current?.querySelector(".my-flows")?.scrollIntoView());return}
+    setLibrary(false);
+    if(request.options?.profile!==undefined)pickModel(request.options.profile);
+    if(request.options?.folder!==undefined)attachFolder(request.options.folder);
+    if(request.options?.note!==undefined){note(request.options.note);pickFragment(undefined)}
     const value = guided && mode!=="graph" && prompt.trim() ? prompt+"\n"+request.goal : request.goal;
     if(mode!=="graph"){guide(true);show("start");}
     describe(value);
-    setTarget(goalUrl(value)||(guided?target:""));
+    setTarget(request.options?.url||goalUrl(value)||(guided?target:""));
     respond("");
     propose(null);
     choose(request.action==="draft" && mode==="graph");
     if (request.action==="model") {
       propose(null);
       if (!port || (paired && !code.trim())) say(tr("请先配置执行器或填写配对码，再点击 AI 生成工作流。"));
-      else if(value===request.goal)void generate(value);
+      else if(value===request.goal)void generate(value,request.options?.profile??modelId);
       else say(tr("已合并之前的需求，请核对后起草计划"));
     }
     if (mode === "graph") notify({panel:"ai"});
     else requestAnimationFrame(() => editor.current?.querySelector(".wf-ai")?.scrollIntoView({block:"nearest"}));
   }, [planning?.request,visible]);
+  const [library,setLibrary]=useState(false);
   const registry=useExtensions();
   const applied=useRef<unknown>(null);
   useEffect(()=>{
@@ -945,18 +1074,21 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
     const goal=counts.join(" · ")+"\n"+tr("根据项目摘要起草代码测试。没有现成测试时优先分析源码，列出仍需补充的业务依据。");
     describe(goal);respond("");propose(null);choose(false);notify({panel:"ai"});
   }
-  async function generate(goal=prompt) {
+  async function generate(goal=prompt,profile=modelId) {
     if (!port) return;
     busy(true);
     say("");
     propose(null);
     try {
-      if(calls>=6) throw Error(tr("已达到本次会话规划上限，请手动选择步骤。"));
-      const input = {prompt:goal.trim(),guided:true};
+      const sanitized=goal.trim().replace(/(?:https?:\/\/|(?:localhost|127\.0\.0\.1):\d+)[^\s，。！？、；「」“”<>"']+/gi,"[URL]");
+      if(/(?:[a-z]:[\\/]|-----BEGIN |(?:password|passwd|api[_ -]?key|secret|token|密码|密钥)\s*[:=：]\s*\S+|bearer\s+\S+)/i.test(sanitized))throw Error(tr("请移除地址、账号、密钥等敏感信息"));
+      const current=mode==="graph"?nodes:[];
+      const graph=graphContext(current);
+      const input = {prompt:sanitized,guided:true,...(graph?{graph}:{}),...(profile&&!paired?{profile}:{})};
       if(input.prompt.length>3000)throw Error(tr("请缩短需求至 3000 字以内"));
       const info = await port({ ...input, action: "flow_provider" }, code);
-      if(!alive.current||!info.digest||!info.name)return;
-      count(c=>c+1);
+      if(!alive.current)return;
+      if(!info.digest||!info.name)throw Error(tr("模型不可用"));
       const r = await port(
         { ...input, action: "flow_plan", approved: info.digest },
         code,
@@ -966,22 +1098,27 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
         !r.steps.length ||
         r.steps.length > 8 ||
         r.steps.some((k: Kind) => !kinds.includes(k) || k === "report" || k==="assertion" || k==="metric") ||
-        !Array.isArray(r.gaps)
+        typeof r.reason!=="string" || !Array.isArray(r.gaps) || r.gaps.some((v:unknown)=>typeof v!=="string") ||
+        (r.questions!==undefined && (!Array.isArray(r.questions)||r.questions.length>3||r.questions.some((v:unknown)=>typeof v!=="string")))
       )
         throw Error("Invalid draft");
       if(!alive.current) return;
-      remember(old=>[...old,r.reason]);
+      const checked=applyProposal(current,{steps:r.steps,nodes:r.nodes});
+      const normalized=graphContext(checked)!;
+      setRounds(Number.isInteger(r.rounds)?r.rounds:0);
+      remember(old=>[...old.slice(-9),[sanitized,r.reason,...(r.questions??[])].join("\n")]);
       if(r.audit)observe(old=>[...old,"AI · "+r.rounds+" · "+r.tools.join(", ")+" · "+r.audit]);
-      choose(false);
+      choose(false);restoreProposal(undefined);
       propose({
-        steps: r.steps,
-        nodes: r.nodes,
+        baseline:revision,
+        steps: normalized.steps,
+        nodes: normalized.nodes,
         reason: r.reason,
         questions: r.questions,
         gaps:r.gaps,
       });
     } catch (e) {
-      say(String(e)+" · "+tr("可继续手动选择步骤"));
+      say(tr(e instanceof Error?e.message:String(e))+" · "+tr("可继续手动选择步骤"));
       choose(true);
     } finally {
       busy(false);
@@ -994,6 +1131,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
     try {
       storeVersion();
       say(tr("版本已保存到本机"));
+      return true;
     } catch (e) {
       say(String(e));
     }
@@ -1015,6 +1153,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
       window.dispatchEvent(new Event(changed));
       base(v);
       rename(v.name);
+      markSaved(revision);
   }
   type Issue={id?:string;sourceId?:string;code:string;text:string;status:string;action:string;global?:boolean};
   function blocker(n:Step):Issue|undefined{
@@ -1231,7 +1370,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
       const record: Log = {
         id: job.id,
         owner:projectSnapshot,taskName:name,
-        retestOf:retest,build,commit,
+        retestOf:debug?undefined:retest,build,commit,
         taskId,
         goalRef: goalRef || undefined,
         suiteId: sorted.some(n=>n.kind==="suite") ? suite?.id : undefined,
@@ -1258,6 +1397,10 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
         localStorage.setItem(logKey, JSON.stringify(all));
         window.dispatchEvent(new Event(changed));
         update({ ...record });
+        if(record.finished&&!record.debug) {
+          trackComplete({...record});
+          retry(undefined);
+        }
       };
       for (const n of sorted) {
         if (!authorized()) break;
@@ -1337,7 +1480,16 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
                 " · " +
                 tr("采集缺口") +
                 " " +
-                r.report.gaps.length,
+                r.report.gaps.length + (input.toggles.length ? "\n"+r.report.runs.flatMap((g:TourRow)=>
+                  g.nodes.flatMap((page:TourRow)=>[
+                    ...(page.state.checks??[]).map((check:TourRow)=>{
+                      const t=input.toggles.filter(a=>a.path===r.routes[page.page])[check.id];
+                      return page.key+" · "+(t?actionLabel(t):"#"+check.id)+" · "+check.result+" · "+interaction(check);
+                    }),
+                    ...(typeof page.state.fresh_state==="boolean"?
+                      [tr(page.state.fresh_state?"新会话与初始页面一致":"新会话未能核对初始状态")]:[]),
+                  ])
+                ).concat(r.report.gaps.map(gapText)).join("\n"):""),
             };
           } else if (n.kind === "suite") result = await suite!.run();
           else if(n.quick){
@@ -1363,9 +1515,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
         }
         put(n.id, result);
         if (guided) {
-          // Project proof IDs are local file paths. Share only the plan hash with the assistant.
-          const reference = n.kind === "suite" ? result.hash : result.id;
-          observe(o=>[...o,title(n.kind)+" · "+tr(status[result.state])+" · "+result.note+" · "+(reference??"—")]);
+          observe(o=>[...o.slice(-19),title(n.kind)+" · "+tr(status[result.state])+" · "+proofSummary(result)]);
         }
       }
       if (job.stopped) {
@@ -1430,21 +1580,41 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
       />
     </label>
   );
+  function supplement(value:string,send:boolean){
+    if(send&&draft)restoreProposal({draft,prompt,target});
+    const revised=prompt+"\n"+value.trim();
+    describe(revised);respond("");followUp("");setTarget(goalUrl(revised)||target);propose(null);
+    if(send)void generate(revised);
+  }
   const ai = (
     <div className={guided&&mode==="start"?"wf-ai mission":"wf-ai"}>
-      {guided&&mode==="start"&&<p>{tr("先核对目标。可以请 AI 起草，或直接选择检查方式。选择前不会打开目录、访问网站或发送需求。")}</p>}
+      {guided&&mode==="start"&&<div className="intent-context">
+        {folder&&<button type="button" onClick={()=>attachFolder("")} title={folder}>{folder} ×</button>}
+        {target&&<button type="button" onClick={()=>setTarget("")}>{target} ×</button>}
+        {documentNote&&<details><summary>{tr("本地参考资料")}</summary><pre>{documentNote}</pre></details>}
+        <small>{tr("目录、网址附件和参考资料保留在本机。AI 起草会发送需求文字与能力摘要。")}</small>
+      </div>}
+      {guided&&mode==="start"&&documentNote&&<section className="plan-observation">
+        <strong>{tr("本地提取")} · {fragments.length}</strong>
+        <small>{tr(fragments.length?"选择公开内容作为待核对的输入。采用后将保存到本地草稿，不发送给模型。":"未识别可用的需求句或 input,expected 样本，可查看原文。")}</small>
+        <div>{fragments.map((v,i)=><label key={i}>
+          <input type="checkbox" checked={i===pickedFragment} onChange={()=>pickFragment(i===pickedFragment?undefined:i)}/>
+          {v.kind==="samples"?tr("测试数据")+" · "+v.count+" · "+v.value:v.value}
+        </label>)}</div>
+      </section>}
+      {mode==="graph"&&<small>{tr("调整时只附上步骤类型、依赖和视口，不发送节点内容或地址。")}</small>}
       <label>
         <Sparkles size={17} /> {tr("今天想测什么？")}
         <textarea
           rows={2}
           maxLength={3000}
           placeholder={tr("例如，先运行项目测试，再检查手机和桌面布局")}
-          value={prompt}
+          value={prompt} disabled={working}
           onChange={(e) => {
             describe(e.target.value);
             respond("");
-            setTarget(goalUrl(e.target.value));
-            propose(null);
+            setTarget(goalUrl(e.target.value)||(target===goalUrl(prompt)?"":target));
+            propose(null);restoreProposal(undefined);
           }}
         />
       </label>
@@ -1457,51 +1627,64 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
         {pairing}
         <button
           className={button}
-          disabled={!prompt.trim()}
+          disabled={working}
           onClick={() => choose(!manual)}
         >
           {tr("手动选择步骤")}
         </button>
         <button
           className="button button-primary"
-          disabled={!port || !prompt.trim() || (!!paired && !code.trim())}
+          disabled={working || !port || !prompt.trim() || (!!paired && !code.trim())}
           onClick={()=>void generate()}
         >
           <Sparkles size={16} />
-          {tr(guided&&mode==="start"?"请 AI 起草计划":"AI 生成工作流")}
+          {tr(working?"处理中":guided&&mode==="start"?"请 AI 起草计划":"AI 生成工作流")}
         </button>
-        <small className="ai-scope">{tr("使用默认模型 · 需求文字与能力摘要 · 最多 3 次调用")}</small>
+        <ModelPicker id={modelId} onChange={pickModel} disabled={working}/>
+        {rounds>0&&<small>{tr("上次规划调用")} · {rounds}</small>}
         {!guided&&<button className={button} onClick={host.intent}>
           {tr("浏览器业务计划")}
         </button>}
       </div>
       {guided&&mode==="start"&&<>
-        <div className="wf-bar mission-tools">
-          <button className={button} onClick={()=>startNode("ui")}>{tr("检查网站")}</button>
-          <button className={button} onClick={()=>startNode("suite")}>{tr("代码审查")}</button>
-        </div>
+        {!draft&&<div className="wf-bar mission-tools">
+          <button className={button} disabled={working} onClick={()=>startNode("ui")}>{tr("检查网站")}</button>
+          <button className={button} disabled={working} onClick={()=>startNode("suite")}>{tr("代码审查")}</button>
+        </div>}
         {observations.length>0&&<div className="mission-results" role="status">{observations.slice(-5).map((s,i)=><p key={i}>{s}</p>)}</div>}
         {(turns.length>1||observations.length>5)&&<details><summary>{tr("会话记录")} · {turns.length+observations.length}</summary>
         {[...turns.slice(0,-1),...observations.slice(0,-5)].map((s,i)=><p key={i}>{s}</p>)}</details>}
-        {!draft?.questions?.length&&<div className="wf-bar">
+        {!draft?.questions?.length&&<div className="wf-bar mission-follow">
           <input aria-label={tr("继续补充")} placeholder={tr("继续补充")} value={follow} onChange={e=>followUp(e.target.value)} maxLength={Math.max(0,2999-prompt.length)}/>
-          <button className={button} disabled={!follow.trim()} onClick={()=>{
-            const next=prompt+"\n"+follow.trim();describe(next);followUp("");setTarget(goalUrl(next)||target);propose(null);respond("");
-          }}>{tr("补充到需求")}</button>
+          <button className={button} disabled={working||!follow.trim()} onClick={()=>supplement(follow,false)}>{tr("补充到需求")}</button>
+          {draft&&port&&<button className={button} disabled={working||!follow.trim()} onClick={()=>supplement(follow,true)}>{tr("补充并重新起草")}</button>}
         </div>}
       </>}
+      {!working&&!draft&&fallback&&<button className={button} onClick={()=>{
+        propose(fallback.draft);describe(fallback.prompt);setTarget(fallback.target);restoreProposal(undefined);choose(false);say("");
+      }}>{tr("恢复上次草案")}</button>}
       {manual&&<div className="wf-box manual-steps">
         <p>{tr("按执行顺序添加步骤，缺少条件时可先保存草案。")}</p>
         <div className="wf-bar">
         {(["ui","suite","performance","regression"] as Kind[]).map(k=><button key={k} className={button}
           disabled={(draft?.steps.length??0)>=8}
-          onClick={()=>propose({steps:[...(draft?.steps??[]),k],reason:tr("手动选择步骤"),gaps:[]})}>
+          onClick={()=>{
+            try{
+              const base=draft?.steps??(mode==="graph"?graphContext(nodes)?.steps:undefined)??[];
+              if(base.length>=8)throw Error("AI 最多调整 8 个测试步骤，请手动编辑");
+              const properties=draft?.nodes;
+              propose({steps:[...base,k],reason:tr("手动选择步骤"),gaps:draft?.gaps??[],
+                ...(properties?{nodes:[...properties,{after:[base.length-1]}]}:{}),
+                ...(draft?.localLoad&&k!=="performance"?{localLoad:draft.localLoad}:{})});
+            }catch(e){say(tr((e as Error).message))}
+          }}>
           + {title(k)}</button>)}
           <button className={button} onClick={()=>propose(null)}>{tr("清空步骤")}</button>
         </div>
       </div>}
       {draft && (
-        <div className="wf-box">
+        <div className="wf-box proposal-preview">
+          <div className="proposal-heading"><strong>{tr("计划草案")} · {draft.steps.length}</strong><small>{tr("尚未执行")}</small></div>
           <p>{draft.reason}</p>
           <Recommendations steps={draft.steps} properties={draft.nodes} quick={!!host.measure}/>
           {!!draft.questions?.length && (
@@ -1521,23 +1704,19 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
                 )}
                 onChange={(e) => respond(e.target.value)}
               />
-              <button
-                className={button}
-                disabled={!answer.trim()}
-                onClick={() => {
-                  const revised=prompt+"\n"+answer.trim();
-                  describe(revised);
-                  setTarget(goalUrl(revised)||target);
-                  respond("");
-                  propose(null);
-                  say(tr("已补充到需求，请核对文字后再点击 AI 生成工作流。"));
-                }}
-              >
-                {tr("补充到需求")}
-              </button>
+              <div className="wf-bar">
+                <button className={button} disabled={working||!answer.trim()} onClick={()=>supplement(answer,false)}>{tr("补充到需求")}</button>
+                {port&&<button className="button button-primary" disabled={working||!answer.trim()} onClick={()=>supplement(answer,true)}>{tr("补充并重新起草")}</button>}
+              </div>
             </section>
           )}
-          {draft.steps.includes("ui") && (
+          {draft.steps.includes("regression")&&<p>{tr("选择已批准场景并核对构建版本")} · {assets?.filter(a=>a.kind==="regression").length??0}</p>}
+          {draft.steps.includes("ui")&&port&&<section className="plan-observation">
+            <strong>Playwright · Chromium</strong>
+            <small role="status">{browserProbe||tr("仅启动本地空白页验证浏览器，不访问测试目标。")}</small>
+            <button type="button" className={button} disabled={working||probing||!!paired&&!code.trim()} onClick={()=>void checkBrowser()}>{tr(probing?"处理中":"启动浏览器自检")}</button>
+          </section>}
+          {draft.steps.includes("ui") && (mode!=="graph"||!nodes.some(n=>n.kind==="ui")) && (
             <label>
               {tr("要检查哪个本机页面？地址仅填入草案，不发送给模型。")}
               <input
@@ -1548,6 +1727,24 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
               />
             </label>
           )}
+          {draft.steps.includes("suite") && mode==="start" && host.reviewProject && <div className="wf-bar">
+            <small>{tr(folder?"采用后扫描已选目录，核对测试入口与可用检查。":"可先选择工程目录，采用后再扫描。")}</small>
+            {planning?.pick&&<button className={button} onClick={async()=>{
+              try{const path=await planning.pick?.();if(path)attachFolder(path)}catch(e){say(String(e))}
+            }}>{tr(folder?"更换项目":"选择目录")}</button>}
+          </div>}
+          {draft.steps.includes("performance")&&host.measure&&<section className="plan-observation">
+            <strong>k6 · {tr("本机快速测量")}</strong>
+            <small>{tr("在节点中核对地址、响应关键字、并发、时长、P95 和失败率。预检将验证引擎。")}</small>
+            {mode==="start"&&draft.steps.filter(k=>k==="performance").length===1&&
+              <button className={button} type="button" onClick={()=>{
+                propose({...draft,localLoad:draft.localLoad?undefined:{...step("performance",0),url:!draft.steps.includes("ui")&&localURL(target.trim())?target.trim().replace("://localhost","://127.0.0.1"):"",quick:{...initialLoad}}});
+              }}>{tr(draft.localLoad?"清除本机参数":"填写本机参数")}</button>}
+          </section>}
+          {draft.localLoad&&<div className="plan-load">
+            <QuickSettings node={draft.localLoad} patch={patch=>propose({...draft,localLoad:{...draft.localLoad!,...patch}})}/>
+            <small role="status">{quickGap(draft.localLoad)||quickSummary(draft.localLoad)}</small>
+          </div>}
           {draft.steps.includes("performance") && (host.measure?<p>{tr("请在性能节点选择本机测量或团队已批准的场景")}</p>:
             <p>
               {tr(
@@ -1563,12 +1760,12 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
               {tr("打开项目")}
             </button>
           )}
-          <p>{tr("未支持的目标需要另外验证。草案不包含执行授权。")}</p>
-          {[...new Set([...draft.gaps,...draft.steps.map(k=>k==="performance"&&host.measure?"":available(k)).filter(Boolean)])].map((g, i) => (
+
+          {[...new Set([...draft.gaps,...draft.steps.map(k=>(k==="performance"&&host.measure)||(k==="suite"&&folder&&mode==="start")?"":available(k)).filter(Boolean)])].map((g, i) => (
             <p key={i}>⚠ {g}</p>
           ))}
           {mode === "graph" && (
-            <s>{nodes.map((n) => title(n.kind)).join(" → ")}</s>
+            <small>{tr("原有步骤")} · {nodes.filter(n=>n.kind!=="report").map(n => title(n.kind)).join(" · ")}</small>
           )}
           {draft.nodes ? (
             <ol>
@@ -1583,25 +1780,30 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
           ) : (
             <p>{[...draft.steps, "report" as const].map(title).join(" → ")}</p>
           )}
-          <p>{tr("核对节点依赖、范围与授权。已有视口检查会保留。")}</p>
+          {draft.steps.filter(k=>k==="ui").length>1&&<p role="alert">{tr("草案包含多个网页节点。若仅检查不同视口，请合并为一个节点。")}</p>}
+          {draft.steps.every(k=>k==="ui")&&draft.steps.length>1&&draft.nodes?.every(n=>!n.after.length)&&nodes.filter(n=>n.kind==="ui").length<=1&&
+            <button className={button} onClick={()=>propose({...draft,steps:["ui"],nodes:[{after:[],mobile:draft.nodes?.some(v=>v.mobile),dark:draft.nodes?.some(v=>v.dark)}]})}>{tr("合并为同一页面的视口检查")}</button>}
+          <small>{tr("核对节点依赖、范围与授权。已有视口检查会保留。")}</small>
           <button
-            className={button}
+            className="button button-primary"
             onClick={() => {
-              if(mode==="graph" && nodes.some(n=>n.kind==="assertion"||n.kind==="metric")){
-                say(tr("当前工作流含证据节点，请另建草案，避免覆盖验收条件。"));
-                return;
-              }
-              const next = chain(draft.steps, mode === "graph" ? nodes : []);
-              if(mode==="graph"&&nodes.some(n=>n.inputs?.length&&!next.some(m=>m.id===n.id))){
-                say(tr("草案会删除已绑定的节点，请先解除引用或在新标签中打开。"));return;
-              }
+              if(draft.baseline!==undefined&&draft.baseline!==revision){say(tr("工作流已变化，请重新起草"));return}
+              let next:Step[];
+              try{next=applyProposal(mode==="graph"?nodes:[],draft)}
+              catch(e){say(tr((e as Error).message));return}
               for(const n of next)if(host.measure&&n.kind==="performance"&&!n.ref&&!n.quick&&!nodes.some(v=>v.id===n.id))n.quick={...initialLoad};
-              if (target.trim() && mode !== "graph") {
+              if(draft.localLoad&&mode==="start"){
+                const load=next.find(n=>n.kind==="performance");
+                const missing=quickGap(draft.localLoad);
+                if(missing||!load){say(missing||tr("请核对并发、时长和验收范围"));return}
+                load.quick=draft.localLoad.quick;load.url=draft.localLoad.url;
+              }
+              if (target.trim() && (mode !== "graph"||!nodes.some(n=>n.kind==="ui"))) {
                 const first = next.find((n) => n.kind === "ui");
                 if (first) {
                   if (
                     !/^http:\/\/127\.0\.0\.1(:\d{1,5})?(\/[a-zA-Z0-9._\/-]*)?$/.test(
-                      target.trim(),
+                      target.trim().replace("://localhost","://127.0.0.1"),
                     )
                   ) {
                     say(tr("请核对本机地址和配对码"));
@@ -1610,33 +1812,18 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
                   if(first.inputs?.some(r=>r.kind==="target"||r.kind==="dataset")){
                     say(tr("已绑定输入，请先解除引用再替换目标。"));return;
                   }
-                  first.url = target.trim();
+                  first.url = target.trim().replace("://localhost","://127.0.0.1");
                   first.sample = false;
                   first.resources = "";
                   first.actions=undefined; first.pages=undefined;
                 }
               }
-              if (draft.nodes) {
-                draft.nodes.forEach((s, i) => {
-                  next[i].after = s.after.map((v) => next[v].id);
-                  next[i].mobile ||= !!s.mobile;
-                  next[i].dark ||= !!s.dark;
-                });
-                next[next.length - 1].after = next
-                  .slice(0, -1)
-                  .filter(
-                    (n) =>
-                      !next
-                        .slice(0, -1)
-                        .some((other) => other.after.includes(n.id)),
-                  )
-                  .map((n) => n.id);
-                order(next);
-              }
               if (mode === "graph") {
-                edit(next);
-                select(next[0].id); notify({panel:"node"});
-              } else open(next);
+                const same=JSON.stringify(graphContext(nodes))===JSON.stringify(graphContext(next));
+                if(same){propose(null);say(tr("步骤和参数未变化，已保留当前执行记录。"))}
+                else edit(next.length===nodes.length?next:arrange(next));
+                focusLoose("");select(next[0].id); notify({panel:"node"});
+              } else acceptStart(next);
             }}
           >
             {tr("采用草案")}
@@ -1676,8 +1863,16 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
             {title(r.labels[id] as Kind)} · {tr(status[item.state])}
           </strong>{" "}
           {item.note}
+          {r.labels[id]!=="report"&&nextCheck(item)&&<div className="wf-guidance">
+            <small>{tr(nextCheck(item))}</small>
+            {log?.id===r.id&&!working&&nodes.some(n=>n.id===id)&&<button className={button}
+              type="button" onClick={()=>{select(id);focusLoose("");notify({panel:"node",evidence:true});}}>
+              {tr("查看节点证据")}
+            </button>}
+          </div>}
           {item.detail && <div className="flow-result-detail">{item.detail}</div>}
           {item.output && <details><summary>UI · {tr("截图索引")} · {item.output.images.length}</summary>
+            {item.id&&<ProofImages ticket={item.id} images={item.output.images}/>}
             {item.output.images.map(im=><p key={im.key}><code>{im.key} · {im.sha256}</code></p>)}
           </details>}
           {item.id && (
@@ -1689,6 +1884,9 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
           )}
         </div>
       ))}
+      {previousRun?.id===r.id&&!working&&<button className={button} onClick={()=>{retry(r.id);prepare()}}>
+        {tr("预览完整复测")}
+      </button>}
       <small>
         {tr(
           "本机索引仅供定位，结论以原始报告为准。离开后运行中状态需另行核对。",
@@ -1920,10 +2118,16 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
           )}
           {mode === "start" ? (
             <>
-              {ai}
+              {library&&<TemplateLibrary close={()=>setLibrary(false)} personal={savedRows.map(({row,version:v})=>({
+                id:v.id,name:row.name||v.name,time:new Date(v.date).toLocaleString(),
+                route:v.nodes.map(n=>title(n.kind)).join(" → "),
+                use:()=>{try{fromTemplate(v.nodes,v.name+" · "+tr("副本"))}catch(e){say(String(e))}}
+              }))}/>}
+              {!library&&ai}
               <ExtensionMenu/>
-              {!guided && <><div className="wf-bar">
-                <h2>{tr("从模板开始")}</h2>
+              {!guided&&!library && <><div className="wf-bar">
+                <h2>{tr("测试类型")}</h2>
+                <button className={button} onClick={()=>setLibrary(true)}>{tr("模板库")}</button>
                 <button className={button} onClick={()=>open(chain([]))}>＋ {tr("空白工作流")}</button>
                 <button
                   className={button}
@@ -1969,7 +2173,7 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
                 </button>
               </div>
               <div className="wf-bar">
-                <h2>{tr("我的工作流")}</h2>
+                <h2 className="my-flows">{tr("我的工作流")}</h2>
                 <input ref={templateFile} type="file" hidden style={{display:"none"}} accept=".json"
                   onChange={e => {
                     const file = e.currentTarget.files?.[0];
@@ -2112,8 +2316,8 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
                 openInput={configureInput}
                 problem={problem}
                 nodeHint={n=>n.kind==="suite"?projectPath:undefined}
-                nodeStatus={n=>n.kind==="suite"&&scan?tr("扫描中"):pendingInput(n)?tr("待应用输入"):blocker(n)?.status || (n.kind==="suite" && suite?.method ?
-                  tr(({analysis:"源码分析",syntax:"仅语法",saved:"独立规则",examples:"补充样本",document:"文档示例"})[suite.method]):tr("已配置"))}
+                nodeStatus={n=>n.kind==="suite"&&scan?tr("扫描中"):pendingInput(n)?tr("待应用输入"):blocker(n)?.status || (impacted.has(n.id)?tr("需重新验证"):undefined) || (n.kind==="suite" && suite?.method ?
+                  tr(({analysis:"源码分析",logic:"函数逻辑检查",syntax:"仅语法",saved:"独立规则",examples:"补充样本",document:"文档示例"})[suite.method]):tr("已配置"))}
                 recent={recent}
                 wire={wire}
                 working={working}
@@ -2240,20 +2444,13 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
                             </label>
                             </>}
                             {!active.sample && port && (
-                              <button
-                                className={button}
-                                disabled={
-                                  !active.url ||
-                                  !!available("ui") ||
-                                  (!!paired && !code.trim())
-                                }
-                                onClick={() => discoverResources(active)}
-                              >
-                                {tr("发现页面与控件")}
-                              </button>
+                              <DiscoverControls key={JSON.stringify([active.id,active.url,offer?.ticket])}
+                                disabled={!active.url||!!available("ui")||!!paired&&!code.trim()}
+                                discover={labels=>discoverResources(active,labels)}/>
                             )}
-                            {!active.sample && <ScopePicker node={active}
-                              offer={offer?.id===active.id && offer.url===active.url ? offer : undefined}
+                            {offer?.id===active.id&&!validOffer&&!active.sample&&<small role="status">{tr("范围已改变，请重新发现页面与控件。")}</small>}
+                            {!active.sample && <ScopePicker node={active} port={port} code={code}
+                              offer={validOffer}
                               change={patch=>change(active.id,patch)} />}
                             <div className="node-switches">{catalog.ui.switches.map(
                               ({key:k,label}) => (
@@ -2448,7 +2645,12 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
                       <span><strong>{issue.status}</strong>{issue.text}</span><b>{issue.action} →</b>
                     </button>)}
                   </div>
-                  {!audit.issues.length && audit.plan.some(n=>n.quick&&!probes[n.id]) && <p role="status">{probeError||tr("正在核对 k6 版本")}</p>}
+                  {!!retest&&!debug&&<p className="wf-retest">
+                    {tr("复测来源")} · {retest.slice(0,8)} · {tr("本次将重新执行全部步骤，不复用历史结果。")}
+                    {impacted.size>0&&<small>{tr("受影响步骤")} · {nodes.filter(n=>impacted.has(n.id)).map(n=>n.alias||title(n.kind)).join(" → ")}</small>}
+                  </p>}
+                  {!audit.issues.length && audit.plan.some(n=>n.quick&&!probes[n.id]) && <p role="status">{probeError||tr("正在核对 k6 版本")}
+                    {probeError&&<button type="button" className={button} onClick={()=>{setConfirm(false);tryProbe(i=>i+1)}}>{tr("重新检查 k6")}</button>}</p>}
                   {!audit.issues.length && !audit.plan.some(n=>n.quick&&!probes[n.id]) && <>
                   <strong>{name}</strong>
                   <button type="button" className="wf-review-owner" onClick={()=>{inspect(false);setConfirm(false);workflowSettings()}}>
@@ -2463,7 +2665,10 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
                       {n.quick&&<small>{probes[n.id]?.version} · {probes[n.id]?.digest.slice(0,12)}</small>}{" "}
                       {n.inputs?.map(r=><small key={r.id} className="in-review">{tr(inputLabels[r.kind])} · v{r.version} · {tr(inputUsage[r.kind])} · {valueOfInput(n,r)}</small>)}
                       {n.kind==="ui" && !n.sample && !!n.actions?.length &&
-                        <small>{tr("入口交互")} · {n.actions.map(v=>{const t=JSON.parse(v);return t.test_id+(t.dialog_id?" → "+t.dialog_id:"")}).join(", ")}</small>}
+                        <span className="wf-approved-actions">
+                          {n.actions.map(v=><small key={v}>{actionLabel(JSON.parse(v))}</small>)}
+                          {n.actions.some(v=>JSON.parse(v).kind) && <small>{tr(recoveryNote)}</small>}
+                        </span>}
                       {n.kind === "suite" ? (
                         <span className="wf-cases">{[projectPath,suite?.detail].filter(Boolean).join("\n")}</span>
                       ) : (
@@ -2530,29 +2735,119 @@ function WorkflowDocument({host:input,visible,initial,opened:otherDocuments,publ
   );
 }
 
-function ScopePicker({node,offer,change}:{
-  node:Step; offer?:{pages:string[];actions:string[];resources:string[]};
+function ScopePicker({node,offer,change,port,code}:{
+  node:Step; offer?:Inventory; port?:TourPort|null;code:string;
   change:(patch:Partial<Step>)=>void;
 }) {
+  const actions=node.actions??[];
+  const selected:TourRow[]=actions.map(v=>JSON.parse(v));
+  const used=selected.reduce((n,t)=>n+(t.repeat??1),0);
+  function update(index:number,patch:TourRow){
+    change({actions:actions.map((v,i)=>i===index?JSON.stringify({...selected[i],...patch}):v)});
+  }
+  function move(index:number,direction:number){
+    const next=actions.slice();
+    const target=index+direction;
+    [next[target],next[index]]=[next[index],next[target]];
+    change({actions:next});
+  }
   return <div className="flow-candidates">
-    {(["pages","actions","resources"] as const).map(key=>{
+    {offer&&<DiscoverySummary offer={offer}
+      pages={[node.url&&localURL(node.url)?new URL(node.url).pathname:"/",...node.pages??[]]}
+      adopt={actions.length?undefined:values=>{
+      change({actions:values})
+    }}/> }
+    {!!offer?.paths.length&&<details className="wf-route-list" open>
+      <summary>{tr("页面路径")} · {offer.paths.length}</summary>
+      <small>{tr("各页独立打开。加入路径后，需再次确认发现范围。")}</small>
+      {offer.paths.map(({steps,loaded},i)=>{
+        const next=Array.from(new Set([...(node.pages??[]),...steps.slice(1)]));
+        const ready=next.length===(node.pages??[]).length;
+        return <div key={i}>
+          <span>{steps.join(" → ")}</span>
+          {loaded&&ready?<small>{tr("已加载")}</small>:ready?<small>{tr("待发现")}</small>:
+            <button className="button button-secondary" type="button" disabled={next.length>7}
+              onClick={()=>change({pages:next})}>{tr(next.length>7?"超出页面上限":"加入路径")}</button>}
+        </div>;
+      })}
+    </details>}
+    {(["resources","pages","actions"] as const).map(key=>{
       const current=key==="resources"?resourcePaths(node.resources):node[key]??[];
-      const options=Array.from(new Set([...current,...(offer?.[key]??[])]));
+      const options=Array.from(new Set([...current,...(offer?.[key]??[]).filter(v=>{
+        if(key!=="actions") return true;
+        const a=JSON.parse(v);
+        return (a.path===(node.url&&localURL(node.url)?new URL(node.url).pathname:"/")||node.pages?.includes(a.path)) &&
+          !selected.some(t=>t.path===a.path&&(t.test_id===a.test_id||a.ordinal!=null&&a.ordinal===t.ordinal));
+      })]));
       const max={pages:7,actions:10,resources:80}[key];
       if (!options.length) return null;
+      const fields=key==="actions"?options.filter(value=>{
+        const a=JSON.parse(value);
+        return !current.includes(value) && a.kind && a.kind!=="button" && !offer?.disabled.includes(a.path+":"+a.test_id);
+      }):[];
       return <details key={key} open={key!=="resources"}>
-        <summary>{tr({pages:"同源页面",actions:"入口交互",resources:"页面资源"}[key])} · {current.length}/{options.length}</summary>
+        <summary>{tr({pages:"同源页面",actions:"页面交互",resources:"页面资源"}[key])} · {current.length}/{options.length}</summary>
+        {key==="resources" && <small>{tr("勾选所需脚本和样式，再次发现控件。")}</small>}
+        {key==="actions" && <>
+          <small>{tr("按页面分别执行，同页按选择顺序操作。编号按页面控件顺序排列。")} {used}/12</small>
+          {!actions.length && offer && port && <InteractionDraft
+            key={JSON.stringify([offer.ticket,options,node.pages,node.resources])}
+            offer={offer} items={options} port={port} code={code} apply={next=>change({actions:next})}/>}
+          {selected.some(a=>a.kind) && <small>{tr(recoveryNote)}</small>}
+          {offer&&<FormChoices items={fields} offer={offer} remaining={Math.min(12-used,10-actions.length)}
+            add={list=>change({actions:[...actions,...list]})}/>}
+          {fields.length>0 && !fields.some(v=>{const a=JSON.parse(v);return offer?.fields[a.path+":"+a.test_id]}) && fields.length+used<=12 && current.length+fields.length<=10 &&
+            <button type="button" className="button button-secondary"
+              onClick={()=>change({actions:[...actions,...fields]})}>
+              {tr("选中可试填的表单控件")} · {fields.length}
+            </button>}
+        </>}
         {options.map(value=>{
-          const checked=current.includes(value);
+          const index=current.indexOf(value);
+          const checked=index>=0;
           const action=key==="actions"?JSON.parse(value):null;
-          return <label key={value}>
-            <input type="checkbox" checked={checked} disabled={!checked && current.length>=max}
-              onChange={()=>{
-                const next=checked?current.filter(v=>v!==value):[...current,value];
-                change(key==="resources"?{resources:next.join("\n")}:{[key]:next});
-              }}/>
-            {action ? action.path+" · "+action.test_id+(action.dialog_id?" → "+action.dialog_id:"") : value}
-          </label>;
+          const locked=key==="pages"&&selected.some(t=>t.path===value);
+          const slot=action?action.path+":"+action.test_id:value;
+          return <div key={slot} className="wf-scope-choice" data-active={checked&&!!action}>
+            <label>
+              <input type="checkbox" checked={checked}
+                disabled={locked||(!checked&&(current.length>=max||!!action&&used>=12))}
+                onChange={()=>{
+                  const next=checked?current.filter(v=>v!==value):[...current,value];
+                  change(key==="resources"?{resources:next.join("\n")}:{[key]:next});
+                }}/>
+              {action ? [localLabel(offer,action),actionLabel(action)].filter(Boolean).join(" · ") : value}
+            </label>
+            {locked && <small>{tr("先取消该页的交互，再移除页面。")}</small>}
+            {action && offer?.positions[slot] && <small>{offer.positions[slot]}</small>}
+            {action && offer?.fields[slot] && <small>{tr("表单")} {offer.fields[slot].form+1} · {tr(offer.fields[slot].required?"必填":"选填")}</small>}
+            {checked && action?.digest && offer?.actions.some(v=>{
+              const a=JSON.parse(v);
+              return a.path===action.path && a.ordinal===action.ordinal && a.digest!==action.digest;
+            }) && <small role="alert">{tr("请重新发现并确认变化的控件。")}</small>}
+            {checked && action && <>
+              {action.kind==="button" && <div className="wf-click-options">
+                <label>{tr("点击次数")}
+                  <select value={action.repeat} onChange={e=>update(index,{repeat:Number(e.target.value)})}>
+                    {[1,2,3,4,5].map(n=><option key={n} disabled={used-action.repeat+n>12}>{n}</option>)}
+                  </select>
+                </label>
+                <label>{tr("预期状态")}
+                  <select value={action.expect} onChange={e=>update(index,{expect:e.target.value})}>
+                    <option value="change">{tr("页面变化")}</option>
+                    <option value="disabled">{tr("最终禁用")}</option>
+                  </select>
+                </label>
+                <WatchEditor action={action} key={JSON.stringify([offer?.ticket,action.watch])}
+                  targets={offer?.results.filter(t=>t.path===action.path)??[]}
+                  update={patch=>update(index,patch)}/>
+              </div>}
+              {actions.length>1 && <div className="wf-action-order">
+                <button type="button" disabled={index===0} onClick={()=>move(index,-1)}>↑ {tr("上移")}</button>
+                <button type="button" disabled={index===actions.length-1} onClick={()=>move(index,1)}>↓ {tr("下移")}</button>
+              </div>}
+            </>}
+          </div>;
         })}
       </details>;
     })}

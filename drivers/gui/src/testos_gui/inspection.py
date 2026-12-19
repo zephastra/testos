@@ -90,6 +90,8 @@ async def observe(
             record("console_error")
 
     async def socket(route: Any) -> None:
+        if probe and probe.interacting:
+            probe.interrupted=True
         record("blocked_socket")
         await route.close()
 
@@ -108,9 +110,13 @@ async def observe(
             reason = "blocked_origin"
         elif req.is_navigation_request() and requests != 1:
             reason = "blocked_navigation"
+        elif probe and probe.interacting:
+            reason = "blocked_interaction"
         elif probe and not probe.allowed(req.url, requests == 1):
             reason = "blocked_path"
         if reason:
+            if probe and probe.interacting:
+                probe.interrupted = True
             kind = req.resource_type
             if kind not in ("script", "stylesheet", "image", "document", "font", "fetch", "xhr"):
                 kind = "other"

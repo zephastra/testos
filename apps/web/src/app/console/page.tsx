@@ -64,23 +64,7 @@ export default function SystemHome() {
           limit={4000}
         />
       }
-      quick={
-        <>
-            <Link href="/new-test"><Play size={15} />{tr("UI 测试")}</Link>
-            <button onClick={() => start(tr("验证核心业务流程"))}>
-            <Sparkles size={15} />
-            {tr("验证核心流程")}
-          </button>
-          <Link href="/ai-tests">
-            <Play size={15} />
-            {tr("回放已有测试")}
-          </Link>
-          <Link href="/runs">
-            <ScanSearch size={15} />
-            {tr("分析失败证据")}
-          </Link>
-        </>
-      }
+      quick={null}
       more={
         <Link href="/ai-tests">
           {tr("全部任务")}

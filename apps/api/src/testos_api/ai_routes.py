@@ -584,7 +584,7 @@ def diagnose(run_id: str, payload: DiagnosisRequest, context: Context) -> Any:
 
 class UIObservation(BaseModel):
     model_config = ConfigDict(extra="forbid",strict=True)
-    rule: str = Field(pattern=r"^(UI-0(0[1-9]|1[0-5])|CONSOLE)$")
+    rule: str = Field(pattern=r"^(UI-0(0[1-9]|1[0-7])|CONSOLE)$")
     value: int = Field(ge=1,le=2147483647)
     view: Literal["desktop","mobile"]
     theme: Literal["light","dark"]
@@ -685,6 +685,8 @@ def _diagnose_evidence(
                 "Each finding needs observation, hypothesis and evidence_ids citing supplied "
                 "metric IDs. Include at least one next check. UI events may overlap. "
                 "UI-008 is overflow in CSS pixels, UI-015 counts changed pixels. "
+                "UI-016 counts field validation or restoration failures. "
+                "UI-017 counts button state or visible change mismatches. "
                 "These are unverified local observations. No screenshot, URL or text supplied. "
                 "Distinguish observations from hypotheses. Never decide release or change checks."
             )

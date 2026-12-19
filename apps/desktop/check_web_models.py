@@ -296,6 +296,8 @@ with sync_playwright() as pw:
             if not req.get("digest"):
                 return dict(digest="fixture-only", payload={}, endpoint="fixture")
             return dict(observation="Fixture observation", evidence="#1", next="Review")
+        if req["op"] == "pick":
+            return "fixture"
         if req["op"] == "inspect":
             return dict(
                 root="fixture",
@@ -343,7 +345,7 @@ with sync_playwright() as pw:
     desktop.add_init_script("""window.__TAURI__={core:{
         invoke:(_,args)=>window.fixture(args.request)}}""")
     desktop.goto(Path("apps/desktop/dist/index.html").resolve().as_uri())
-    desktop.get_by_text("配置模型", exact=True).click()
+    desktop.locator(".os-rail").get_by_text("设置",exact=True).click()
     desktop.locator(".model-item").wait_for()
     for theme in ("light", "dark"):
         for client in (desktop, page):
@@ -401,7 +403,9 @@ with sync_playwright() as pw:
     for client in (home, desktop):
         composer = client.locator(".os-intent-composer")
         composer.locator("textarea").fill("测试网站 http://127.0.0.1:8123/orders，检查手机布局")
-        composer.locator("button").click()
+        if client==desktop:
+            composer.get_by_label("起草方式").select_option("manual")
+        composer.locator("button[type=submit]").click()
         client.locator(".mission").wait_for()
         assert not client.locator(".ui-studio").count()
         client.get_by_text("检查网站",exact=True).click()
@@ -558,7 +562,7 @@ with sync_playwright() as pw:
     desktop.locator(".workspace-card").first.wait_for()
     desktop.keyboard.press("Escape")
     desktop.locator(".os-brand").click()
-    desktop.get_by_text("订单重试回归", exact=True).first.click()
+    desktop.get_by_text("打开项目", exact=True).first.click()
     home.goto("https://testos.invalid/workspaces")
     desktop.locator(".pc-head").wait_for()
     if desktop.locator(".pc-drawer").count():
@@ -648,7 +652,8 @@ with sync_playwright() as pw:
     desktop.locator(".os-rail").get_by_text("新建测试", exact=True).click()
     home.locator(".agent-toggle").click()
     home.locator(".agent-panel textarea").fill("检查网站布局")
-    home.locator(".agent-plan").click()
+    home.locator(".agent-controls select").first.select_option("draft")
+    home.locator(".agent-controls + footer .button-primary").click()
     home.locator(".mission").wait_for()
     assert home.locator(".wf-ai textarea").first.input_value() == "检查网站布局"
     assert not home.locator(".wf-review,.wf-result").count()

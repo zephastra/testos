@@ -121,7 +121,7 @@ type Props = {
   edit: (next: Step[]) => void;
   icon: (k: Kind) => ReactNode;
   settings: (n: Step) => string | undefined;
-  signal?: {panel:"ai"|"node"};
+  signal?: {panel:"ai"|"node"|"log"};
   total: number;
   states?: Record<string, Proof>;
   status: (p: Proof) => string;
@@ -234,7 +234,7 @@ export function WorkflowCanvas({
   useLayoutEffect(()=>{show(states?"log":"")},[!!states]);
   useLayoutEffect(()=>{
     if(!signal)return;
-    show(signal.panel==="ai"?"ai":"");
+    show(signal.panel==="node"?"":signal.panel);
     if(signal.panel==="node"){
       toggle(true);surface.current?.closest(".flow-space")?.querySelector(".flow-inspector .node-scroll")?.scrollTo(0,0)
     }
@@ -325,7 +325,7 @@ export function WorkflowCanvas({
         {face(<Icon size={16}/>,tr(inputLabels[k]),"v"+version,detail||tr("待配置"),tr("输入节点"),
           draft?(c.uses.length?tr("待配置"):tr("未连接")):tr("已连接")+" · "+c.uses.length,open)}
         {pin("source",99,tr(inputLabels[k]),"out",k)}
-        {k==="samples"&&<small className="rf-format">{tr("整数输入 → 布尔预期")}</small>}
+        {k==="samples"&&<small className="rf-format">{tr("整数 → 整数或布尔值")}</small>}
         </>}})
   }
 
@@ -616,7 +616,7 @@ export function WorkflowCanvas({
                   const Icon=inputIcons[k];
                   return <button key={k} className="wf-row in-option" disabled={working} onClick={()=>chooseInput(k)}>
                   <Icon size={16}/><span><strong>{tr(inputLabels[k])}</strong>
-                  <small>{tr(({project:"选择本机源码目录",requirement:"记录需求和业务规则",samples:"整数输入 → 布尔预期",target:"网站地址",dataset:"页面路径",criterion:"引用 UI 验收规则"})[k])}</small></span><Plus size={14}/></button>
+                  <small>{tr(({project:"选择本机源码目录",requirement:"记录需求和业务规则",samples:"整数 → 整数或布尔值",target:"网站地址",dataset:"页面路径",criterion:"引用 UI 验收规则"})[k])}</small></span><Plus size={14}/></button>
                 })}
                 </section>}
                 {Object.entries(nodeGroups).map(([group, caption])=>{

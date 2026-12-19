@@ -133,9 +133,9 @@ export function projectTable(table: Table, p: Projection) {
       if (
         !/^-?\d+$/.test(value) ||
         Math.abs(Number(value)) > 1e15 + 1 ||
-        !/^(true|false)$/i.test(r[expected].trim())
+        !/^(true|false|-?\d+)$/i.test(r[expected].trim())
       )
-        throw Error("需要整数和 true 或 false · " + (start + i));
+        throw Error("预期结果应为整数或布尔值 · " + (start + i));
     } else if (
       value.length > 160 ||
       !/^\/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*\/?)?$/.test(

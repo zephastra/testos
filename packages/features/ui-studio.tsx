@@ -1,9 +1,9 @@
 "use client";
-import { askConfirm } from "@testos/ui/decision";
+import { VisualReview } from "./visual-review";
 import { goalUrl, localEntry } from "./site-intent";
 import {useAgentPage} from "./workspace-agent";
 import { useState, useRef, useEffect } from "react";
-import { TourFlow, explain, gapText, interaction } from "./tour-flow";
+import { TourFlow, explain, gapText, interaction, actionLabel, recoveryNote } from "./tour-flow";
 import { ScanLine, Play, ShieldCheck, Camera } from "lucide-react";
 import { translate as tr, useLocale } from "@testos/i18n";
 import type { TourPort, TourRow } from "@testos/platform/ui-tour";
@@ -69,8 +69,7 @@ export function UiStudio({
   const [pages, setPages] = useState<string[]>([]),
     [assets, setAssets] = useState<string[]>([]);
   const [actions, setActions] = useState<string[]>([]),
-    [progress, setProgress] = useState(""),
-    [vision, setVision] = useState("");
+    [progress, setProgress] = useState("");
   const [accepted, setAccepted] = useState(false);
   const mounted = useRef(true);
   const [activePlan, setActivePlan] = useState<TourRow>();
@@ -106,7 +105,6 @@ export function UiStudio({
   function reset() {
     setReport(undefined);
     setImage(undefined);
-    setVision("");
     setActions([]);
     setPages([]);
     setAssets([]);
@@ -154,7 +152,6 @@ export function UiStudio({
     setNotice("");
     setBusy(true);
     setImage(undefined);
-    setVision("");
     setProgress(tr("准备隔离浏览器"));
     let timer: ReturnType<typeof setInterval> | undefined;
     let polling = false;
@@ -209,41 +206,11 @@ export function UiStudio({
   async function view(n: TourRow) {
     setBusy(true);
     setNotice("");
-    setVision("");
     setImage(undefined);
     const ref = { ticket: report?.report.run_id, key: n.key, sha: n.sha256 };
     try {
-      const res = await send({ action: "image", ...ref });
-      setImage({ ...ref, src: res.image });
-    } catch (e) {
-      setNotice(String(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function analyze() {
-    if (!image) return;
-    setBusy(true);
-    setNotice("");
-    setVision("");
-    try {
-      const ref = { ticket: image.ticket, key: image.key, sha: image.sha };
-      const info = await send({ action: "provider", ...ref });
-      if (
-        await askConfirm(
-          tr("仅发送当前预览截图，可能含有业务信息。确认调用一次模型？") +
-            "\n" +
-            info.name,
-          tr("确认发送"),
-        )
-      ) {
-        const result = await send({
-          action: "vision",
-          ...ref,
-          approved: info.digest,
-        });
-        setVision(result.review);
-      }
+      const res = await send({ action: "image", hints:true, ...ref });
+      setImage({ ...ref, src: res.image, hints:res.hints });
     } catch (e) {
       setNotice(String(e));
     } finally {
@@ -415,13 +382,7 @@ export function UiStudio({
                           onChange={() => set(toggle(selected, v))}
                         />
                         {v.startsWith("{")
-                          ? JSON.parse(v).path +
-                            " · " +
-                            (JSON.parse(v).test_id || JSON.parse(v).kind) +
-                            " · " +
-                            (JSON.parse(v).dialog_id ||
-                              JSON.parse(v).ordinal ||
-                              "")
+                          ? actionLabel(JSON.parse(v))
                           : v}
                       </label>
                     ))}
@@ -436,6 +397,7 @@ export function UiStudio({
           views: options.mobile ? ["desktop","mobile"] : ["desktop"],
           themes: options.dark ? ["light","dark"] : ["light"],
         }} />}
+        {actions.some(v=>JSON.parse(v).kind) && <small>{tr(recoveryNote)}</small>}
         <label className="uit-consent">
           <input
             type="checkbox"
@@ -552,9 +514,10 @@ export function UiStudio({
                     {f.rule} · {tr(report.rules[f.rule])} × {f.value}
                   </p>
                 ))}
+              {typeof n.state.fresh_state==="boolean" && <p>{tr(n.state.fresh_state?"新会话与初始页面一致":"新会话未能核对初始状态")}</p>}
               {n.state.checks?.map((c: TourRow) => (
                 <p key={c.id} className={c.result === "FAIL" ? "tour-failure" : ""}>
-                  {report.plan?.toggles.filter((a: TourRow) => a.path === report.routes[n.page])[c.id]?.test_id ?? "#" + c.id}
+                  {report.plan?.toggles.filter((a: TourRow) => a.path === report.routes[n.page]).slice(c.id,c.id+1).map(actionLabel) ?? "#" + c.id}
                   {" · "}{interaction(c)} · {c.result}
                 </p>
               ))}
@@ -578,14 +541,7 @@ export function UiStudio({
                 <div>
                   {n.state.checks?.length > 0 && <small>{tr("页面截图在交互前采集。")}</small>}
                   <img src={image?.src} alt={n.key} />
-                  <button
-                    disabled={busy}
-                    className="button button-secondary"
-                    onClick={analyze}
-                  >
-                    {tr("AI 视觉复核")}
-                  </button>
-                  {vision && <p>{vision}</p>}
+                  {image&&<VisualReview key={image.sha} disabled={busy} image={image} send={send}/>}
                 </div>
               )}
             </details>

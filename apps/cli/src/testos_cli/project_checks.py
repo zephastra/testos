@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+from testos_kernel import example_logic, mutation
 from testos_kernel.strength import OPS, Contract, predicate, predicate_node, strength
 
 from .guided import review_files
@@ -34,6 +35,13 @@ def targets(files: dict[str, bytes]) -> list[Row]:
             try:
                 _, bound = predicate_node(fn)
             except (TypeError, ValueError, SyntaxError, RecursionError):
+                expr = mutation.expression(fn)
+                if expr and expr[0] in {"+", "-", "*"}:
+                    rows.append(
+                        dict(source=path, function=fn.name, probes=[-1, 0, 1], result="integer")
+                    )
+                    if len(rows) >= 32:
+                        return rows
                 continue
             rows.append(dict(source=path, function=fn.name, probes=[bound - 1, bound, bound + 1]))
             if len(rows) >= 32:
@@ -89,11 +97,14 @@ def describe(root: Path, data: Row, files: dict[str, bytes]) -> Row:
         snapshot=data["snapshot"],
         saved=saved_rule(root, files),
         targets=targets(files),
+        logic=[item for item, _ in example_logic.inventory(files, PRIVATE)],
         rules=[{k: r[k] for k in ("source", "line", "text")} for r in data["rules"][:30]],
     )
 
 
-def validate_cases(items: list[Row], requirement: str, probes: list[int]) -> list[Row]:
+def validate_cases(
+    items: list[Row], requirement: str, probes: list[int], *, numeric: bool = False
+) -> list[Row]:
     if not items or len(items) > 12:
         raise ValueError("需要 1 至 12 个边界样本")
     seen: set[int] = set()
@@ -104,7 +115,11 @@ def validate_cases(items: list[Row], requirement: str, probes: list[int]) -> lis
             type(value) is not int
             or abs(value) > 10**15 + 1
             or value in seen
-            or type(expected) is not bool
+            or (
+                type(expected) is not int or abs(expected) > 10**15 + 1
+                if numeric
+                else type(expected) is not bool
+            )
             or not isinstance(basis, str)
             or not basis.strip()
             or basis not in requirement
@@ -112,7 +127,7 @@ def validate_cases(items: list[Row], requirement: str, probes: list[int]) -> lis
             raise ValueError("用例参数、预期结果或需求引用无效")
         seen.add(value)
         rows.append(dict(input=value, expected=expected, basis=basis))
-    if not seen.intersection(probes):
+    if not numeric and not seen.intersection(probes):
         raise ValueError("缺少边界样本")
     return rows
 
@@ -151,6 +166,16 @@ def prepare(root: Path, req: Row) -> tuple[Row, dict[str, bytes]]:
         if not saved or saved != req["saved"]:
             raise ValueError("独立规则已变化，请重新扫描")
         plan["saved"] = saved
+    elif method == "logic":
+        target = req["target"]
+        text = req["requirement"]
+        if (not isinstance(text, str) or not 1 <= len(text.strip()) <= 1000
+                or PRIVATE.search(text) or not any(
+                    t == target for t, _ in example_logic.inventory(files, PRIVATE)
+                )):
+            raise ValueError("请核对目标函数并填写脱敏需求")
+        plan.update(target=target, requirement=text, raw=req["raw"],
+                    cases=example_logic.cases(req["raw"], target, PRIVATE))
     elif method == "examples":
         target = req["target"]
         text = req["requirement"]
@@ -162,13 +187,17 @@ def prepare(root: Path, req: Row) -> tuple[Row, dict[str, bytes]]:
             raise ValueError("请核对目标函数并填写脱敏需求")
         plan.update(target=target, requirement=text)
         if req.get("cases") is not None:
-            plan["cases"] = validate_cases(req["cases"], text, target["probes"])
+            plan["cases"] = validate_cases(
+                req["cases"], text, target["probes"], numeric=target.get("result") == "integer"
+            )
     else:
         raise ValueError("未知检查方式")
     return plan, files
 
 
 def model_draft(plan: Row, generate: Any, digest: str | None) -> Row:
+    if plan["target"].get("result") == "integer":
+        raise ValueError("请按独立需求填写整数预期或导入样本")
     payload = dict(requirement=plan["requirement"], probes=plan["target"]["probes"])
     reply = generate(payload, digest)
     if not isinstance(reply, dict):
@@ -189,8 +218,15 @@ def run(root: Path, plan: Row, files: dict[str, bytes], approved: str) -> Row:
     if key != approved:
         raise ValueError("计划已变化，请重新确认")
     syntax = review_files(files)
-    rows = []
-    if plan["method"] == "saved":
+    rows: list[Row] = []
+    if plan["method"] == "logic":
+        target = plan["target"]
+        tree = next((e for t, e in example_logic.inventory(files, PRIVATE) if t == target), None)
+        if tree is None:
+            raise ValueError("目标表达式已变化")
+        rows, stats = example_logic.evaluate(tree, target, plan["cases"])
+        gate = "BLOCK" if any(r["result"] == "MISMATCH" for r in rows) else "INCONCLUSIVE"
+    elif plan["method"] == "saved":
         saved = plan["saved"]
         rule = Contract.model_validate(saved["rule"])
         source = files[saved["source"]].decode("utf-8-sig")
@@ -205,11 +241,27 @@ def run(root: Path, plan: Row, files: dict[str, bytes], approved: str) -> Row:
         gate = evidence["gate"]
     elif plan["method"] == "examples":
         target = plan["target"]
-        op, bound = predicate(files[target["source"]].decode("utf-8-sig"), target["function"])
+        source = files[target["source"]].decode("utf-8-sig")
+        if target.get("result") == "integer":
+            definitions = [
+                f
+                for f in ast.parse(source).body
+                if isinstance(f, ast.FunctionDef) and f.name == target["function"]
+            ]
+            expr = mutation.expression(definitions[0]) if len(definitions) == 1 else None
+            if not expr or expr[0] not in {"+", "-", "*"}:
+                raise ValueError("目标表达式已变化")
+            op, bound = expr
+        else:
+            op, bound = predicate(source, target["function"])
         rows = [
-            dict(input=c["input"], expected=c["expected"], actual=OPS[op](c["input"], bound))
+            dict(
+                input=c["input"], expected=c["expected"], actual=mutation.OPS[op](c["input"], bound)
+            )
             for c in plan["cases"]
         ]
+        if any(abs(r["actual"]) > 2**53 - 1 for r in rows):
+            raise ValueError("输出超出可精确显示的整数范围")
         # Reviewed examples can surface counterexamples, never authorize release.
         gate = "BLOCK" if any(r["expected"] != r["actual"] for r in rows) else "INCONCLUSIVE"
     else:
@@ -223,6 +275,7 @@ def run(root: Path, plan: Row, files: dict[str, bytes], approved: str) -> Row:
         scope=plan["method"],
         gate=gate,
         rows=rows,
+        **({"logic": stats} if plan["method"] == "logic" else {}),
         **({"analysis": plan["analysis"]} if "analysis" in plan else {}),
         syntax=syntax,
         snapshot=plan["snapshot"],
