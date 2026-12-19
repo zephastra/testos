@@ -17,7 +17,7 @@ SITE = "https://testos.zephastra.com/registry/"
 
 
 def output(*args: str) -> str:
-    return subprocess.check_output(args, text=True).strip()
+    return subprocess.check_output(args, encoding="utf-8").strip()
 
 
 def inventory(folder: Path) -> dict[str, str]:
