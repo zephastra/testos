@@ -1,0 +1,10 @@
+    location ^~ /registry/ {
+        alias /etc/nginx/conf.d/testos-registry/current/;
+        index index.html;
+        autoindex off;
+        limit_except GET { deny all; }
+        add_header Access-Control-Allow-Origin "*" always;
+        add_header Cache-Control "no-store" always;
+        add_header X-Content-Type-Options "nosniff" always;
+        add_header Content-Security-Policy "default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'" always;
+    }
