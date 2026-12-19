@@ -6,7 +6,7 @@
 
 ## W4 专业测试
 
-- [ ] W4.UI · dev/next 集成检查、主流程体验走查、独立公开项目验证、缺陷修复与同条件复测。区分真实样本、植入对照和未测行为。
+- [x] W4.UI · [dev/next 集成、主流程走查与公开项目复测](docs/implementation-status.md#w4-project-review)。修复测试候选与执行范围混淆、Node 空执行误报通过、pytest 预期异常缺失未被识别。独立用户和正式盲测仍待验。
 
 - [x] W4.EXT [官方签名扩展目录上线](docs/implementation-status.md#w4-market) · 真实 Windows 客户端验证两版安装、执行、回退和卸载后证据保留。本机 Web 连接线上目录并模拟断网。未升级生产工作区。
 

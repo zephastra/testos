@@ -1,5 +1,13 @@
 # TestOS 实现状态
 
+<a id="w4-project-review"></a>
+
+## 2026-12-19 · W4.UI 产品走查与公开项目复测
+
+- [对照记录和复测方法](project-review-20261219.md) · [客户端集成 CI](https://github.com/zephastra/testos/actions/runs/50473247332) · [修复 CI](https://github.com/zephastra/testos/actions/runs/50476173492)。Windows 便携构建 `work/TestOS-Local-1797675604478763600`。本轮限 dev/next，未更新线上应用。
+- 桌面区分候选文件、纳入回放的文件与未匹配入口，显示 Jest / Vitest 线索。仅将直接引用 node:test 的候选文件纳入本地 Node 回放。运行时核对结构化事件和计数，空文件、跳过、TODO、取消及不完整证据不能通过。pytest 预期异常未抛出时，稳定复现的断言失败可阻断。修改执行器后须重新审查计划，保留原记录。
+- 13 组桌面走查通过，含驱动环境补齐后重跑。修复后双端构建及界面检查通过，39 项定向测试和单独补跑的 2 项 Windows 包测试通过。Vuex、toolz、FastAPI、Django 使用本机隔离样本，保留测试未覆盖的空输入变更、未操作的 UI 控件和 HTTP 判据限制。没有独立试用者、正式盲测、客户环境或新模型验收。
+
 <a id="w4-market"></a>
 
 ## 2026-12-19 · W4.EXT 官方签名扩展目录
