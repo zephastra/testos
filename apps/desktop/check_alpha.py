@@ -23,6 +23,11 @@ errors: list[str] = []
 
 @contextmanager
 def launch(scenario: str, stage: str, project: Path | None = None) -> Iterator[Page]:
+    if sys.platform != "win32":
+        raise SystemExit("The native TestOS Alpha check requires Windows and WebView2.")
+    info = subprocess.STARTUPINFO()
+    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
+    info.wShowWindow = 0  # SW_HIDE
     root = out / scenario
     profile = root / "profile"
     profile.mkdir(parents=True, exist_ok=True)
@@ -48,9 +53,6 @@ def launch(scenario: str, stage: str, project: Path | None = None) -> Iterator[P
             timeout=60,
         )
         assert json.loads(seed.stdout)["data"]["suite"]["cases"] > 0
-    info = subprocess.STARTUPINFO()
-    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    info.wShowWindow = 0  # SW_HIDE
     with sync_playwright() as pw:
         start = time.time()
         proc = subprocess.Popen([here / "TestOS.exe"], env=env, startupinfo=info)
