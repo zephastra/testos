@@ -6,6 +6,8 @@
 
 ## W4 专业测试
 
+- [x] W4.UI · [Windows 内部试用包与公开样本复测](docs/implementation-status.md#w4-native-alpha)。已核对 ZIP、实际 EXE 五组场景和三项公开源码及对照。补充测试暴露一处分隔符边界差异。保留六项开源复测结果、未判定和首次失败。原生选目录成功路径、独立新用户及 W4.UI.8 仍待复核。
+
 - [x] W4.UI · [节点与模板分栏、步骤视图和 TestOS 本机产品回归](docs/implementation-status.md#w4-editor-walkthrough)。修复首次创建工作空间后无法创建项目。565 项 Python 测试分组复核通过，双端编辑、隔离控制台与真实本机 k6 已验证。W4.UI.8 独立复核仍待验。
 
 - [x] W4.UI · [可审阅的工作流修订、本地输入与证据回查](docs/implementation-status.md#w4-guided-edit)。双端和隔离交互已检查，保留原有失败及未验项。

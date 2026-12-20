@@ -78,7 +78,12 @@ rev = next(
 )
 shell = "chromium_headless_shell-" + rev
 browser_root = Path(os.getenv("PLAYWRIGHT_BROWSERS_PATH", root / "work/browsers"))
-shutil.copytree(browser_root / shell, out / "modules" / "browsers" / shell)
+# A previously used headless shell can write logs next to its executable.
+shutil.copytree(
+    browser_root / shell,
+    out / "modules" / "browsers" / shell,
+    ignore=shutil.ignore_patterns("*.log", "*.dmp"),
+)
 for origin, package, tool in [
     ("apps/cli", "testos_cli", "guided"),
     ("apps/cli", "testos_cli", "ui_client"),

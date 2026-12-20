@@ -2030,7 +2030,11 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                     print("Visual preview, cancellation, mismatched hash, advice and reset OK")
                     sys.exit(0)
                 choices.get_by_text("/orders", exact=True).click()
-                choices.get_by_text("filters", exact=False).click()
+                page.get_by_text("范围已改变，请重新发现页面与控件。").first.wait_for()
+                assert "/orders" not in seen
+                click("发现页面与控件")
+                page.locator(".os-decision[open] .decision-accept").click()
+                choices.get_by_text("filters", exact=False).click(timeout=30000)
                 assert choices.locator("input:checked").count() == 2
                 panel = page.locator(".flow-inspector .input-editor")
                 panel.locator(":scope > summary").click()

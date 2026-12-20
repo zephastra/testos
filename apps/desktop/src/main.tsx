@@ -3,7 +3,7 @@ import { WindowControls } from "./WindowControls";
 import { Shell } from "@testos/features/layout";
 import { ExtensionCenter } from "@testos/features/extensions";
 import { AgentCenter } from "@testos/features/centers";
-import {readProject} from "./workflow-project";
+import {readProject,suiteDetails} from "./workflow-project";
 import { NewTest } from "@testos/features/new-test";
 import { Live } from "./Personal";
 import { Hub } from "./Hub";
@@ -204,7 +204,7 @@ function App() {
                 run:async()=>{
                   const r=await call("suite",{root,key:p.suite.id});
                   if(r.plan!==p.suite.id || !r.report) throw Error("INCONCLUSIVE");
-                  return {state:r.gate==="PASS"?"done":"review",business:r.gate==="PASS"||r.gate==="BLOCK"?r.gate:undefined,note:r.gate,id:r.path||r.report,hash:r.plan,detail:JSON.stringify(r.counts)};
+                  return {state:r.gate==="PASS"?"done":"review",business:r.gate==="PASS"||r.gate==="BLOCK"?r.gate:undefined,note:r.gate,id:r.path||r.report,hash:r.plan,detail:suiteDetails(r)};
                 }
               }:undefined} />
           ) : tab === 14 ? (

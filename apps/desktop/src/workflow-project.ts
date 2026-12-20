@@ -46,6 +46,41 @@ function scope(check: LocalCheck) {
     ),
   ].join("\n");
 }
+// Use the runner's fixed diagnostic categories. Keep paths, stdout and command lines
+// out of workflow summaries, including summaries the assistant may be asked to explain.
+export function suiteDetails(report: {
+  counts: Record<string, number>;
+  cases?: Array<{ status: string; runs?: Array<{ reason?: string }> }>;
+}): string {
+  const reasons = new Map<string, number>();
+  for (const item of report.cases || []) {
+    if (item.status !== "INCONCLUSIVE") continue;
+    const hints = new Set<string>();
+    for (const run of item.runs || []) {
+      if (!run.reason) continue;
+      const hint = run.reason;
+      if (hint.startsWith("PackageNotFoundError ·"))
+        hints.add(tr("缺少包的安装信息，请核对项目解释器和安装方式"));
+      else if (hint.startsWith("ModuleNotFoundError ·"))
+        hints.add(tr("缺少 Python 模块，请核对项目解释器和依赖"));
+      else if (hint.startsWith("缺少辅助脚本"))
+        hints.add(tr("缺少辅助脚本，请核对测试计划中的脚本路径和资源清单"));
+      else if (hint.startsWith("CalledProcessError ·"))
+        hints.add(tr("子进程运行失败，请核对命令依赖和执行环境"));
+      else if (hint.startsWith("FileNotFoundError ·"))
+        hints.add(tr("缺少文件，请检查测试数据及隔离目录中的项目资源"));
+      else if (hint.startsWith("有测试被跳过"))
+        hints.add(tr("有测试被跳过，请核对运行条件"));
+    }
+    for (const hint of hints) reasons.set(hint, (reasons.get(hint) || 0) + 1);
+  }
+  if (!reasons.size) return JSON.stringify(report.counts);
+  return [
+    Object.entries(report.counts).map(([key, n]) => key + " × " + n).join("  ·  "),
+    ...Array.from(reasons, ([hint, n]) => hint + " × " + n),
+  ].join("\n");
+}
+
 export async function readProject(
   root: string,
   python: string,
@@ -305,7 +340,7 @@ export async function readProject(
               note: r.gate,
               id: r.path || r.report,
               hash: r.plan,
-              detail: JSON.stringify(r.counts),
+              detail: suiteDetails(r),
             };
           },
         }

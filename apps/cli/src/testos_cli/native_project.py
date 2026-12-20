@@ -58,8 +58,14 @@ def diagnostic(log: bytes) -> str:
         return "TypeError · 运算遇到 None，请核对输入及空值处理"
     if "No module named pytest" in text:
         return "缺少 pytest，请检查项目环境的测试依赖"
+    if re.search(r"\bPackageNotFoundError:\s*No package metadata was found for ", text):
+        return "PackageNotFoundError · 缺少包的安装信息，请核对项目解释器和安装方式"
+    if re.search(r"can't open file [^\r\n]+\[Errno 2\]", text):
+        return "缺少辅助脚本，请核对测试计划中的脚本路径和资源清单"
     if "FileNotFoundError" in text:
         return "FileNotFoundError · 缺少文件，请检查测试数据及隔离目录中的项目资源"
+    if re.search(r"\bCalledProcessError:", text):
+        return "CalledProcessError · 子进程运行失败，请核对命令依赖和执行环境"
     if " skipped" in text:
         return "有测试被跳过，请核对运行条件"
     if "settings are not configured" in text:

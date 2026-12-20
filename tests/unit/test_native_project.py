@@ -54,6 +54,22 @@ def test_pytest_diagnostic(sample):
     assert "django" in native_project.diagnostic(b"No module named 'django'")
 
 
+@pytest.mark.parametrize(
+    ("log", "hint"),
+    [
+        (b"importlib.metadata.PackageNotFoundError: No package metadata was found for PRIVATE",
+         "缺少包的安装信息"),
+        (b"python.exe: can't open file 'C:/PRIVATE.py': [Errno 2] No such file", "缺少辅助脚本"),
+        (b"subprocess.CalledProcessError: Command 'PRIVATE' failed", "子进程运行失败"),
+        (b"python: can't open file 'PRIVATE': [Errno 13] Permission denied", "未取得完整执行证据"),
+    ],
+)
+def test_safe_dependency_diagnostics(log, hint):
+    result = native_project.diagnostic(log)
+    assert hint in result
+    assert "PRIVATE" not in result
+
+
 def test_draft_fallback(sample, monkeypatch):
     from testos_cli.autonomous import relevance
 

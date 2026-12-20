@@ -1,4 +1,10 @@
 const messages: Record<string,string> = {
+  "缺少 Python 模块，请核对项目解释器和依赖": "A Python module is missing. Check the project interpreter and dependencies.",
+  "缺少包的安装信息，请核对项目解释器和安装方式": "Package metadata is missing. Check the project interpreter and installation.",
+  "缺少辅助脚本，请核对测试计划中的脚本路径和资源清单": "A helper script is missing. Check script paths and resources in the test plan.",
+  "子进程运行失败，请核对命令依赖和执行环境": "A subprocess failed. Check command dependencies and the runtime environment.",
+  "缺少文件，请检查测试数据及隔离目录中的项目资源": "A file is missing. Check test data and resources in the isolated directory.",
+  "有测试被跳过，请核对运行条件": "Some tests were skipped. Check the run requirements.",
   "本机快速测量支持 1–5 个并发用户。更高负载请使用团队性能回归，并选择已批准的场景。": "Local checks support 1–5 concurrent users. For higher loads, use team performance regression with an approved scenario.",
   "按依赖顺序排列，编号与画布一致。": "Sorted by dependency, with the same numbers as the canvas.",
   "画布编号": "Canvas number",
