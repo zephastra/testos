@@ -8,6 +8,7 @@ import { askConfirm } from "@testos/ui/decision";
 import { useContext, useState, useEffect, useRef, useMemo } from "react";
 import {
   Sparkles,
+  ArrowLeft,
   ArrowRight,
   Boxes,
   ShieldCheck,
@@ -583,12 +584,15 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
         .map((n) => "− " + title(n.kind)),
     ];
   }
-  function fromTemplate(plan:unknown,label:string){
+  function templateStructure(plan:unknown){
     const safe=parseSteps(plan).map(({alias,inputs,quick,...n})=>({
       ...n,url:"",resources:"",pages:undefined,actions:undefined,ref:""
     }));
     order(safe);
-    open(safe,label);
+    return safe;
+  }
+  function fromTemplate(plan:unknown,label:string){
+    open(templateStructure(plan),label);
     say(tr("已导入结构，需重新设置目标和回归。"));
   }
   async function importFile(f?: File) {
@@ -858,10 +862,10 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
     select(id);
     link("");
   }
-  function insert(v: Version) {
+  function insert(v: Version, structureOnly=false) {
     try {
-      const source = order(v.nodes);
-      if (v.suiteId && source.some(n=>n.kind==="suite") && v.suiteId!==suite?.id)
+      const source = order(structureOnly ? templateStructure(v.nodes) : v.nodes);
+      if (!structureOnly && v.suiteId && source.some(n=>n.kind==="suite") && v.suiteId!==suite?.id)
         throw Error(tr("项目计划已变化，请重新审查项目。"));
       const ids = new Map(source.map((n) => [n.id, crypto.randomUUID()]));
       const refs=new Map<string,string>();
@@ -885,7 +889,9 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
         ...additions,
       ];
       edit(arrange(merged));
+      focusLoose("");
       select(additions[0].id);
+      notify({panel:"node"});
     } catch (e) {
       say(String(e));
     }
@@ -1911,6 +1917,7 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
           <button
             className={button}
             disabled={working||inspecting}
+            aria-label={tr(mode==="ui"?"返回工作流":"返回测试方式")}
             onClick={() => {
               if(scanRef.current)stopScan();
               show(mode==="ui"?"graph":"start");
@@ -1918,7 +1925,8 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
               if(!guided && mode!=="ui"){propose(null);pair("");}
             }}
           >
-            {tr(mode==="ui"?"返回工作流":"返回测试方式")}
+            <ArrowLeft size={16} className="back-icon"/>
+            <span className="back-label">{tr(mode==="ui"?"返回工作流":"返回测试方式")}</span>
           </button>
         )}
       </header>
@@ -2337,8 +2345,13 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
                 status={(item) => item.verdict ?? tr(status[item.state])}
                 ai={ai}
                 results={log && evidence(log)}
-                versions={versions}
-                insert={insert}
+                templates={close=><TemplateLibrary append close={close} personal={versions.map(v=>({
+                  id:v.id,name:v.name,time:new Date(v.date).toLocaleString(),
+                  route:v.nodes.map(n=>title(n.kind)).join(" → "),
+                  use:()=>{close();insert(v,true)},
+                  configured:()=>{close();insert(v)}
+                }))}/>}
+                viewEvidence={id=>{focusLoose("");select(id);notify({panel:"node",evidence:true})}}
                 error={say}
                 inspector={(close,showLog)=>selectedInput?<LooseEditor key={selectedInput.id} item={selectedInput} nodes={nodes} target={selected}
                   unsupported={!!project&&!project.checks?.targets.length}

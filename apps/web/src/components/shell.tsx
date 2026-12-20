@@ -75,6 +75,7 @@ export function Shell({ children }: { children: React.ReactNode }) {
       ...history.data.map(r=>({source:"run" as const,id:r.id,name:r.scenario_id,time:r.started_at||"",end:r.finished_at||undefined,environment:r.environment,status:r.execution_status,result:r.outcome,validity:r.validity,decision:r.release_decision,open:()=>router.push("/runs/"+encodeURIComponent(r.id))})),
       ...tasks.data.map(t=>({source:"ai" as const,id:t.id,name:t.data.request.goal,time:t.created_at,status:t.status,related:t.data.runs.map(r=>r.id),open:()=>router.push("/workspace?task="+encodeURIComponent(t.id))}))],
       recordsError:history.error||tasks.error||"",
+      refreshDirectory:()=>{spaces.reload();projects.reload()},
       teams:projects.data,workspaces:spaces.data,manage:hasRole(session.roles,["owner","admin"]),error:projects.error||"",
       create:async (name,workspace_id)=>{
         const result=await request<Project>("/projects",session.access_token,{method:"POST",body:JSON.stringify({id:crypto.randomUUID(),name,workspace_id})});

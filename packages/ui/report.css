@@ -470,8 +470,7 @@
 .input-editor .in-choices {
   grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-.in-choices button,
-.in-option {
+.in-choices button {
   background: var(--surface-soft);
   color: var(--text);
   padding: 8px;
@@ -479,8 +478,7 @@
   border-radius: 8px;
   font: inherit;
 }
-.in-choices button[aria-pressed="true"],
-.in-option:hover {
+.in-choices button[aria-pressed="true"] {
   border-color: var(--primary);
   color: var(--primary);
 }
@@ -498,20 +496,6 @@
   stroke-dasharray: 5 4;
   opacity: 0.8;
 }
-.in-library {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 7px;
-  margin: 10px 0;
-}
-.in-library small {
-  grid-column: 1/-1;
-  color: var(--muted);
-}
-.in-option {
-  font-size: 12px;
-}
-
 @container (max-width:780px) {
   .ev-body {
     grid-template-columns: min(var(--ev-left), 31%) 6px minmax(0, 1fr);

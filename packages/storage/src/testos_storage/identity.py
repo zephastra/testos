@@ -408,7 +408,7 @@ def list_projects(tenant_id: str) -> list[Project]:
 
 def create_project(tenant_id: str, workspace_id: str, project_id: str, name: str) -> Project:
     with tenant_scope(tenant_id), SessionLocal() as session:
-        workspace = session.get(WorkspaceModel, (tenant_id, workspace_id))
+        workspace = session.get(WorkspaceModel, {"id": workspace_id, "tenant_id": tenant_id})
         if workspace is None:
             raise KeyError("workspace not found")
         model = ProjectModel(

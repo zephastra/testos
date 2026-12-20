@@ -1,5 +1,6 @@
 "use client";
 import { Projects } from "@testos/features/catalog";
+import { useProjects } from "@testos/features/project-space";
 import { translate as tr, useLocale } from "@/lib/i18n";
 import { FolderKanban, Network, Plus } from "lucide-react";
 import { useState } from "react";
@@ -11,6 +12,7 @@ import type { Project, Workspace } from "@/lib/types";
 export default function WorkspacesPage() {
   useLocale();
   const { session } = useAuth();
+  const { port } = useProjects();
   const canManage = hasRole(session?.roles ?? [], ["owner"]);
   const workspaces = useData<Workspace[]>("/workspaces", []);
   const projects = useData<Project[]>("/projects", []);
@@ -36,6 +38,7 @@ export default function WorkspacesPage() {
         session?.access_token,
         { method: "POST", body: JSON.stringify(payload) },
       );
+      port.refreshDirectory?.();
       workspaces.reload();
       projects.reload();
       setOpen(false);

@@ -417,3 +417,17 @@
     scroll-behavior: auto !important;
   }
 }
+
+@media(max-width:530px) {
+  .os-shell .os-topbar:not(:has(.os-frame)) {gap:4px;padding-inline:5px}
+  .os-shell .os-topbar .os-brand strong {
+    position:absolute;
+    width:1px;
+    height:1px;
+    overflow:hidden;
+    clip-path:inset(50%);
+  }
+  .os-shell .os-topbar .os-command {min-width:30px;justify-content:center;padding-inline:4px}
+  .os-shell .os-topbar .px-switch {padding-inline:5px}
+  .os-shell .os-topbar .syncbutton {font-size:0;gap:0;padding-inline:8px}
+}

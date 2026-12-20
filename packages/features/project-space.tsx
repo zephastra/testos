@@ -65,6 +65,7 @@ type Port = {
   pick?: () => Promise<string>;
   teams?: Team[];
   workspaces?: { id: string; name: string }[];
+  refreshDirectory?: () => void;
   manage?: boolean;
   create?: (name: string, workspace: string) => Promise<Team>;
   edit?: (item: Team) => Promise<void>;

@@ -47,7 +47,6 @@
 .os-shell .react-flow__minimap.flow-map svg {width:132px;height:82px}
 .os-shell .flow-stage .react-flow__attribution {font-size:9px;bottom:0;right:5px; color:var(--muted);background:transparent}
 .os-shell .flow-stage .react-flow__attribution a{color:inherit}
-.os-shell .flow-stage .flow-library .in-library .in-option {display:grid;grid-template-columns:18px minmax(0,1fr) 16px}
 .flow-stage .react-flow__nodesselection-rect {pointer-events:none}
 .rf-menu {position:absolute;z-index:30;display:grid;padding:5px;width:156px;border:var(--hairline);border-radius:10px;background:var(--surface);box-shadow:var(--shadow)}
 .os-shell .rf-menu button {border:0;text-align:left;padding:9px 12px;border-radius:6px;color:var(--text);background:none}
@@ -71,8 +70,25 @@
   .wf-project-badge {width:36px}
 }
 @container (max-width:760px) {
-  .os-shell .test-start[data-mode="graph"] .wf-actions .wf-project-badge {grid-column:1; grid-row:1; margin-left:110px}
-  .os-shell .test-start[data-mode="graph"] .wf-actions input[aria-label] {margin-left:150px;max-width:calc(100% - 150px)}
+  .os-shell .test-start[data-mode="graph"] .wf-actions .wf-project-badge {grid-column:1; grid-row:1; margin-left:120px}
+  .os-shell .test-start[data-mode="graph"] .wf-actions input[aria-label] {margin-left:160px;max-width:calc(100% - 160px)}
+}
+.os-shell .test-start > header .back-icon {display:none}
+@container (max-width:510px) {
+  .os-shell .test-start.wf[data-mode="graph"] > fieldset > .wf-actions {
+    grid-template-columns:repeat(4,minmax(0,1fr));
+    padding-inline:6px;
+  }
+  .os-shell .test-start.wf[data-mode="graph"] .wf-actions .wf-project-badge {margin-left:44px}
+  .os-shell .test-start.wf[data-mode="graph"] .wf-actions input[aria-label] {margin-left:84px;max-width:calc(100% - 84px)}
+  .os-shell .test-start.wf[data-mode="graph"] .wf-actions .button {
+    padding-inline:3px;white-space:normal;min-width:0;line-height:1.2;
+  }
+  .os-shell .test-start.wf[data-mode="graph"] .wf-actions .button svg {display:none}
+  .os-shell .test-start.wf[data-mode="graph"] .wf-actions .button-primary {margin-inline-start:0}
+  .os-shell .test-start.wf[data-mode="graph"] > header {left:6px}
+  .os-shell .test-start.wf[data-mode="graph"] > header .back-label {display:none}
+  .os-shell .test-start.wf[data-mode="graph"] > header .back-icon {display:block}
 }
 .flow-stage[data-narrow=true] .flow-tip {display:none}
 .flow-stage[data-narrow=true] .flow-dock {right:12px;left:auto;transform:none}

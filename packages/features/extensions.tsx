@@ -797,7 +797,12 @@ const example = {
   ],
 };
 
-export function TemplateLibrary({close,personal}:{close:()=>void;personal:{id:string;name:string;route:string;time:string;use:()=>void}[]}){
+export function TemplateLibrary({close,personal,append=false}:{
+  close:()=>void;
+  personal:{id:string;name:string;route:string;time:string;use:()=>void;configured?:()=>void}[];
+  append?:boolean;
+}){
+
   const {choices,choose,show}=useExtensions();
   const [market,update]=useState<Market>();
   const [status,state]=useState("idle");
@@ -826,24 +831,33 @@ export function TemplateLibrary({close,personal}:{close:()=>void;personal:{id:st
   const list=tab==="installed"?installed:tab==="stars"?[...entries,...installed.filter(e=>!available.some(m=>m.id===e.manifest.id))]:entries;
   const items=list.filter(({manifest:m,recipe:r})=>(tab!=="stars"||stars.includes(m.id+"/"+r.id))&&
     [tr(r.name),m.name,routeOf(r)].join(" ").toLowerCase().includes(filter.trim().toLowerCase()));
-  return <section className="template-browser">
+  const own=personal.filter(p=>(p.name+" "+p.route).toLowerCase().includes(filter.trim().toLowerCase()));
+  return <section className="template-browser" aria-label={tr("模板库")}>
     <div className="wf-bar">
       <h2>{tr("模板库")}</h2>
+      {append&&<button className="button button-secondary" onClick={()=>show()}>
+        <Blocks size={15}/>{tr("浏览扩展模板")}
+      </button>}
       <button className="button button-secondary" disabled={status==="sync"} onClick={()=>void sync()}>{tr("刷新官方模板")}</button>
       <button className="button button-secondary" onClick={close} aria-label={tr("关闭模板库")}><X size={16}/></button>
     </div>
+    {append&&<small>{tr("模板会追加到当前工作流，保留已有步骤。插入后仍需确认执行。")}</small>}
     <small role="status">{tr(status==="sync"?"正在验证目录":status==="offline"?"无法更新，保留本机目录":status==="online"?"官方签名":market?"已验证缓存":"内置目录")}</small>
     <div className="wf-bar">
-      {["official","installed","personal","stars"].map((id,i)=><button key={id} className={"button "+(tab===id?"button-primary":"button-secondary")} onClick={()=>switchTab(id)}>{tr(["官方模板","已安装","我的模板","已收藏"][i])}</button>)}
+      {["official","installed","personal","stars"].map((id,i)=><button key={id} aria-pressed={tab===id} className={"button "+(tab===id?"button-primary":"button-secondary")} onClick={()=>switchTab(id)}>{tr(["官方模板","已安装","我的模板","已收藏"][i])}</button>)}
       <input type="search" aria-label={tr("搜索模板")} placeholder={tr("搜索模板")} value={filter} onChange={e=>search(e.target.value)}/>
     </div>
     {tab==="personal"?<>
-      <small>{tr("复用已保存的工作流结构，不复制目标、数据和执行授权。")}</small>
+      <small>{tr(append?"插入结构会清除目标和输入。连同配置插入会保留原参数和输入，两者都不会复制执行授权。":"复用已保存的工作流结构，不复制目标、数据和执行授权。")}</small>
       <div className="template-grid">
         {!personal.length&&<p>{tr("保存工作流后，可在这里重新打开任一版本。")}</p>}
-        {personal.filter(p=>(p.name+" "+p.route).toLowerCase().includes(filter.trim().toLowerCase())).map(p=>
+        {!!personal.length&&!own.length&&<p>{tr("暂无匹配模板")}</p>}
+        {own.map(p=>
           <article key={p.id}><small>{p.time}</small><strong>{p.name}</strong><p>{p.route}</p>
-            <button className="button button-secondary" onClick={p.use}>{tr("使用模板")}</button>
+            <div className="wf-bar">
+              <button className="button button-primary" onClick={p.use}>{tr(append?"插入结构":"使用模板")}</button>
+              {p.configured&&<button className="button button-secondary" onClick={p.configured}>{tr("连同配置插入")}</button>}
+            </div>
           </article>)}
       </div>
     </>:<div className="template-grid">
@@ -861,7 +875,7 @@ export function TemplateLibrary({close,personal}:{close:()=>void;personal:{id:st
               const next=star?stars.filter(v=>v!==id):[...stars,id];
               favorite(next);try{localStorage.setItem(key,JSON.stringify(next))}catch{/* session only */}
             }}>{tr(star?"取消收藏":"收藏")}</button>
-            <button className="button button-primary" onClick={()=>{if(choice){choose(choice);close()}else show(m.id)}}>{tr(choice?"使用模板":"查看与安装")}</button>
+            <button className="button button-primary" onClick={()=>{if(choice){choose(choice);close()}else show(m.id)}}>{tr(choice?(append?"插入模板":"使用模板"):"查看与安装")}</button>
           </div>
         </article>
       })}

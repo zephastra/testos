@@ -14,6 +14,8 @@ export function quickSummary(n: Step) {
 }
 export function quickGap(n: Step) {
   const q = n.quick!;
+  if (!Number.isInteger(q.users) || q.users<1 || q.users>5)
+    return tr("本机快速测量支持 1–5 个并发用户。更高负载请使用团队性能回归，并选择已批准的场景。");
   let url;
   try {
     url = new URL(n.url);
@@ -32,9 +34,7 @@ export function quickGap(n: Step) {
   if (!/^[\p{L}\p{N}_ .-]{1,60}$/u.test(q.contains) || !q.contains.trim())
     return tr("请填写公开的响应关键字");
   if (
-    ![q.users, q.seconds, q.p95, q.errors].every(Number.isInteger) ||
-    q.users < 1 ||
-    q.users > 5 ||
+    ![q.seconds, q.p95, q.errors].every(Number.isInteger) ||
     q.seconds < 3 ||
     q.seconds > 30 ||
     q.p95 < 1 ||

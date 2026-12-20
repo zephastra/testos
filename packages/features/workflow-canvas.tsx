@@ -1,5 +1,6 @@
 "use client";
-import {ExtensionMenu,useExtensions,recipeTitle,routeOf} from "./extensions";
+import {useExtensions} from "./extensions";
+import {WorkflowSteps} from "./workflow-steps";
 import {
   useState,
   useEffect,
@@ -13,7 +14,7 @@ import {
   Maximize,
   ZoomIn,
   ZoomOut,
-  Workflow,
+  PanelsTopLeft,
   PanelRight,
   ListOrdered,
   LayoutGrid,
@@ -31,7 +32,6 @@ import {
   type Kind,
   type Step,
   type Proof,
-  type Version,
 } from "@testos/platform/workflow";
 
 
@@ -128,8 +128,8 @@ type Props = {
   ai: ReactNode;
   results: ReactNode;
   inspector: (onClose: () => void, onLog: () => void) => ReactNode;
-  versions: Version[];
-  insert: (v: Version) => void;
+  templates: (close:()=>void)=>ReactNode;
+  viewEvidence: (id:string)=>void;
   error: (s: string) => void;
 };
 export function WorkflowCanvas({
@@ -156,15 +156,15 @@ export function WorkflowCanvas({
   ai,
   results,
   inspector,
-  versions,
-  insert,
+  templates,
+  viewEvidence,
   error,
 }: Props) {
   const extensions=useExtensions();
   const surface = useRef<HTMLDivElement>(null);
   const [side, setSide] = useState(360),
     [visible, toggle] = useState(true);
-  const [drawer, show] = useState<"library" | "ai" | "log" | "">("");
+  const [drawer, show] = useState<"library" | "templates" | "ai" | "log" | "">("");
   const [query, search] = useState(""),
     [where, place] = useState<Point>();
   const [folded, fold] = useState<string[]>([]);
@@ -226,11 +226,11 @@ export function WorkflowCanvas({
   fitting.current=autoFit;
   const identity=[...nodes.map(n=>n.id),...cards.map(s=>s.ref.id)].sort().join("/");
   useLayoutEffect(()=>{
-    if(!flow||!surface.current||list)return;
+    if(!flow||!surface.current)return;
     const observer=new ResizeObserver(()=>{if(surface.current)resize(surface.current.clientWidth);if(fitNext.current)fitting.current()});
     observer.observe(surface.current);fitting.current();
     return ()=>observer.disconnect()
-  },[flow,list,identity]);
+  },[flow,identity]);
   useLayoutEffect(()=>{show(states?"log":"")},[!!states]);
   useLayoutEffect(()=>{
     if(!signal)return;
@@ -336,18 +336,14 @@ export function WorkflowCanvas({
   }
   function protectedId(id:string){return nodes.some(n=>n.id===id&&catalog[n.kind].protected)}
   function zoom(f:number){fitNext.current=false;void flow?.zoomTo(zoomLevel*f)}
-  const matchingInputs=(Object.keys(inputLabels) as InputKind[]).filter(k=>!wire&&!pending&&tr(inputLabels[k]).toLowerCase().includes(query.trim().toLowerCase()));
+  const descriptions:Record<InputKind,string>={
+    project:"选择本机源码目录",requirement:"记录需求和业务规则",samples:"整数 → 整数或布尔值",
+    target:"网站地址",dataset:"页面路径",criterion:"引用 UI 验收规则"
+  };
+  const matchingInputs=(Object.keys(inputLabels) as InputKind[]).filter(k=>!wire&&!pending&&[tr(inputLabels[k]),tr(descriptions[k]),k].join(" ").toLowerCase().includes(query.trim().toLowerCase()));
   function chooseInput(k:InputKind){
-    show("");steps(false);toggle(true);clear();
+    show("");toggle(true);clear();
     compose(k,undefined,where?{x:where.x-W/2,y:where.y-H/2}:undefined)
-  }
-  let ordered = nodes;
-  if (list) {
-    try {
-      ordered = order(nodes);
-    } catch {
-      /* Allow users to reconnect incomplete drafts. */
-    }
   }
   const options = (Object.keys(catalog) as Kind[]).filter(
     (k) => (!pending||accepts({kind:k,quick:k==="performance"&&measure?{}:undefined} as Step,pending.ref.kind))&&(!wire||(!catalog[k].protected&&((k!=="assertion"&&k!=="metric")||nodes.some(n=>n.id===wire&&n.kind==="ui"))))&&
@@ -360,7 +356,7 @@ export function WorkflowCanvas({
   function pick(k: Kind) {
     if (catalog[k].protected) {
       const report = nodes.find(n=>n.kind===k);
-      if (report) {mark([]);focus(report.id);autoFit()}
+      if (report) {mark([]);focus(report.id);if(!list)autoFit()}
       link("");
     } else {
       if(nodes.length>=24) return;
@@ -369,33 +365,56 @@ export function WorkflowCanvas({
     }
     show("");
   }
+  function switchView(next:boolean) {
+    if (list===next) return;
+    clear();show("");steps(next);
+  }
+  const groups=[
+    {id:"inputs",caption:"输入节点",items:matchingInputs.map(k=>{
+      const Icon=inputIcons[k];
+      return {key:k,icon:<Icon size={16}/>,name:inputLabels[k],description:descriptions[k],
+        disabled:working,locked:false,choose:()=>chooseInput(k)};
+    })},
+    ...Object.entries(nodeGroups).map(([id,caption])=>({id,caption,
+      items:options.filter(k=>catalog[k].group===id).map(k=>({
+        key:k,icon:icon(k),name:catalog[k].title,locked:catalog[k].protected,
+        description:catalog[k].protected?"系统节点 · 点击定位":catalog[k].detail,
+        disabled:!catalog[k].protected&&(working||nodes.length>=24),choose:()=>pick(k)
+      }))
+    }))
+  ].filter(g=>g.items.length);
   const actions = (
     <div className="wf-tools">
-      <button
-        className={btn}
-        onClick={() => (drawer === "library" ? show("") : library())}
-      >
-        <Plus size={16} />
-        {tr("节点库")}
+      <button className={btn} aria-expanded={drawer==="library"}
+        onClick={() => {if(drawer==="library"){show("");clear()}else library()}}>
+        <Plus size={16} />{tr("节点库")}
       </button>
-      <button className={btn} onClick={() => steps(!list)}>
-        {list ? <LayoutGrid size={16} /> : <ListOrdered size={16} />}
-        {tr(list ? "画布" : "步骤")}
+      <button className={btn} aria-expanded={drawer==="templates"}
+        onClick={()=>{clear();show(drawer==="templates"?"":"templates")}}>
+        <PanelsTopLeft size={15}/>{tr("模板库")}
       </button>
+      <div className="wf-views" role="group" aria-label={tr("工作流视图")}>
+        <button className={btn} aria-pressed={!list} onClick={()=>switchView(false)}>
+          <LayoutGrid size={15} />{tr("画布")}
+        </button>
+        <button className={btn} aria-pressed={list} onClick={()=>switchView(true)}>
+          <ListOrdered size={15} />{tr("步骤")}
+        </button>
+      </div>
       {!list && (
         <button
           className={btn}
           title={tr("自动排列")}
           onClick={() => {
             try {
-              clear();const data=arrange(nodes);moveNodes(data,{});requestAnimationFrame(()=>fitting.current());
+              show("");clear();const data=arrange(nodes);moveNodes(data,{});requestAnimationFrame(()=>fitting.current());
             } catch (e) {
               error(tr((e as Error).message));
             }
           }}
         >
           <Network size={16} />
-          {tr("自动排列")}
+          <span>{tr("自动排列")}</span>
         </button>
       )}
       <button
@@ -417,6 +436,9 @@ export function WorkflowCanvas({
     <div
       className="wf-layout flow-space"
       onKeyDown={(e) => {
+        if(e.key==="Escape" && (drawer==="templates"||drawer==="library")){
+          e.stopPropagation();show("");clear();return;
+        }
         if(e.target instanceof Element&&e.target.closest("input,textarea,select,[contenteditable]"))return;
         if(e.key==="Delete"||e.key==="Backspace"){
           const pin=edges.find(edge=>edge.id===selectedEdge)?.data?.pin;
@@ -431,10 +453,10 @@ export function WorkflowCanvas({
         }
       }}
     >
-    <div className="flow-stage" data-narrow={width<=720} data-small={width<=460}>
+    <div className="flow-stage" data-list={list} data-narrow={width<=720} data-small={width<=460}
+      data-compact-tools={width<=620} data-slim={width<=475} data-mini={width<=370}>
       {actions}
-      {!list ? (
-<div className="wf-scroll" data-canvas="" ref={surface} tabIndex={0}
+      <div className="wf-scroll" inert={list} aria-hidden={list} data-canvas="" ref={surface} tabIndex={0}
   onDoubleClick={e=>{if((e.target as Element).classList.contains("react-flow__pane"))library(flow?.screenToFlowPosition({x:e.clientX,y:e.clientY}))}}>
   <ReactFlow<GraphNode,GraphEdge> key={epoch} nodes={graphical} edges={edges} nodeTypes={nodeTypes}
     minZoom={0.035} maxZoom={2.5} onInit={setFlow} nodeExtent={[[-positionLimit,-positionLimit],[positionLimit+W,positionLimit+H]]}
@@ -484,32 +506,10 @@ export function WorkflowCanvas({
     <button disabled={working||protectedId(menu.id!)} onClick={()=>{removeNode(menu.id!);clear()}}>{tr("删除节点")}</button></>}
   </div>}
 </div>
-        ) : (
-          <div className="flow-list">
-            {ordered.map((n, i) => (
-              <button
-                key={n.id}
-                className="wf-row"
-                aria-pressed={active?.id === n.id}
-                onClick={() => focus(n.id)}
-              >
-                {icon(n.kind)}
-                <strong>
-                  {i + 1} · {n.alias?.trim() || title(n)}
-                </strong>
-                <span>{settings(n)}</span>
-                <small>
-                  {tr("上游依赖")} ·{" "}
-                  {n.after
-                    .map((id) => ordered.findIndex((s) => s.id === id) + 1)
-                    .join(", ") || "—"}
-                </small>
-                {states?.[n.id] && status(states[n.id])}
-              </button>
-            ))}
-          </div>
-        )}
-
+        {list&&<WorkflowSteps nodes={nodes} states={states} active={sourceId||active?.id}
+          inputs={cards.map(c=>({id:c.ref.id,kind:c.ref.kind,draft:loose.some(d=>d.id===c.ref.id),targets:c.uses.map(n=>n.id)}))}
+          problem={problem} nodeStatus={nodeStatus} settings={settings} status={status} icon={icon}
+          focus={focus} editSource={editSource} viewEvidence={viewEvidence} add={()=>library()}/>}
         {!list && (
           <>
             <div className="flow-zoom">
@@ -530,11 +530,11 @@ export function WorkflowCanvas({
                 <Maximize size={16} />
               </button>
             </div>
-            <small className="flow-tip">
+            {width>900&&<small className="flow-tip">
               {wire
                 ? tr("点击输入端连接或断开执行依赖")
                 : tr("双击添加 · 右键管理连线 · Shift 框选")}
-            </small>
+            </small>}
           </>
         )}
         <div className="flow-dock">
@@ -553,7 +553,9 @@ export function WorkflowCanvas({
             {tr("执行日志")} · {Object.values(states ?? {}).filter(p=>p.state!=="running").length}/{total}
           </button>
         </div>
-        {drawer && (
+        {drawer==="templates" ? <div className="flow-float flow-templates">
+          {templates(()=>show(""))}
+        </div> : drawer && (
           <section className={"flow-float flow-" + drawer}>
             <header>
               <strong>
@@ -597,7 +599,8 @@ export function WorkflowCanvas({
                         !e.nativeEvent.isComposing
                       ) {
                         e.preventDefault();
-                        if(matchingInputs.length&&query.trim())chooseInput(matchingInputs[0]);else if(options.length)pick(options[0]);
+                        const first=groups[0]?.items[0];
+                        if(query.trim()&&first&&!first.disabled)first.choose();
                       }
                     }}
                   />
@@ -608,61 +611,22 @@ export function WorkflowCanvas({
                     title={tr(catalog[k].title)} aria-label={tr("最近使用")+" · "+tr(catalog[k].title)}>{icon(k)}</button>)}
                 </div>}
 
-                {!!matchingInputs.length&&<section className="node-group in-library">
-                <button className="node-group-title" aria-expanded={!!query.trim()||!folded.includes("inputs")} onClick={()=>fold(folded.includes("inputs")?folded.filter(k=>k!=="inputs"):[...folded,"inputs"])}>
-                  <ChevronRight size={14}/>{tr("输入节点")}<small>{matchingInputs.length}</small>
-                </button>
-                {(!!query.trim()||!folded.includes("inputs"))&&matchingInputs.map(k=>{
-                  const Icon=inputIcons[k];
-                  return <button key={k} className="wf-row in-option" disabled={working} onClick={()=>chooseInput(k)}>
-                  <Icon size={16}/><span><strong>{tr(inputLabels[k])}</strong>
-                  <small>{tr(({project:"选择本机源码目录",requirement:"记录需求和业务规则",samples:"整数 → 整数或布尔值",target:"网站地址",dataset:"页面路径",criterion:"引用 UI 验收规则"})[k])}</small></span><Plus size={14}/></button>
-                })}
-                </section>}
-                {Object.entries(nodeGroups).map(([group, caption])=>{
-                  const matches=options.filter(k=>catalog[k].group===group);
-                  if (!matches.length) return null;
-                  const open=!!query.trim() || !folded.includes(group);
-                  return <section className="node-group" key={group} data-group={group}>
+                {groups.map(({id,caption,items})=>{
+                  const open=!!query.trim()||!folded.includes(id);
+                  return <section key={id} className={"node-group"+(id==="inputs"?" in-library":"")} data-group={id}>
                     <button className="node-group-title" aria-expanded={open} disabled={!!query.trim()}
-                      onClick={()=>fold(open?[...folded,group]:folded.filter(g=>g!==group))}>
-                      <ChevronRight size={14}/>{tr(caption)}<small>{matches.length}</small>
+                      onClick={()=>fold(open?[...folded,id]:folded.filter(g=>g!==id))}>
+                      <ChevronRight size={14}/>{tr(caption)}<small>{items.length}</small>
                     </button>
-                    {open && matches.map(k=><button key={k} className="wf-row" disabled={!catalog[k].protected && nodes.length>=24}
-                      onClick={()=>pick(k)}>
-                      {icon(k)}<span><strong>{tr(catalog[k].title)}</strong>
-                      <small>{tr(catalog[k].protected ? "系统节点 · 点击定位" : catalog[k].detail)}</small></span>
-                      {catalog[k].protected ? <LockKeyhole size={14}/> : <Plus size={14}/>}
+                    {open&&items.map(item=><button key={item.key} className={"wf-row"+(id==="inputs"?" in-option":"")}
+                      disabled={item.disabled} onClick={item.choose}>
+                      {item.icon}<span><strong>{tr(item.name)}</strong><small>{tr(item.description)}</small></span>
+                      {item.locked?<LockKeyhole size={14}/>:<Plus size={14}/>}
                     </button>)}
-                  </section>
+                  </section>;
                 })}
-                {!wire&&!pending&&<ExtensionMenu compact filter={query}/>}
-                {!options.length && !matchingInputs.length && (wire||pending||!extensions.choices.some(c=>(recipeTitle(c)+" "+c.bundle.manifest.name+" "+routeOf(c.recipe)).toLowerCase().includes(query.trim().toLowerCase()))) && <p>{tr("未找到匹配节点")}</p>}
-                <small>
-                  {nodes.length} / 24 · {tr("新节点自动连接汇总报告")}
-                </small>
-                {!wire&&!pending && !!versions.length && (
-                  <details>
-                    <summary>{tr("插入已保存工作流")}</summary>
-                    {versions
-                      .filter((v) =>
-                        v.name.toLowerCase().includes(query.toLowerCase()),
-                      )
-                      .map((v) => (
-                        <button
-                          key={v.id}
-                          className="wf-row"
-                          onClick={() => {
-                            insert(v);
-                            show("");
-                          }}
-                        >
-                          <Workflow size={16} />
-                          {v.name} · {v.id.slice(0, 8)}
-                        </button>
-                      ))}
-                  </details>
-                )}
+                {!groups.length&&<p>{tr("未找到匹配节点")}</p>}
+                <small>{nodes.length} / 24 · {tr("新节点自动连接汇总报告")}</small>
               </>
             ) : drawer === "ai" ? (
               ai

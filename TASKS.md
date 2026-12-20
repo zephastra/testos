@@ -6,6 +6,8 @@
 
 ## W4 专业测试
 
+- [x] W4.UI · [节点与模板分栏、步骤视图和 TestOS 本机产品回归](docs/implementation-status.md#w4-editor-walkthrough)。修复首次创建工作空间后无法创建项目。565 项 Python 测试分组复核通过，双端编辑、隔离控制台与真实本机 k6 已验证。W4.UI.8 独立复核仍待验。
+
 - [x] W4.UI · [可审阅的工作流修订、本地输入与证据回查](docs/implementation-status.md#w4-guided-edit)。双端和隔离交互已检查，保留原有失败及未验项。
 - [x] W4.UI · [真实规划复查、授权发现、依赖与完整复测](docs/implementation-status.md#w4-discovery-retest)。原 6/8 保留，另获授权的 4/4 次复查符合预期。两个 Python 项目与 Vuex 本机复跑，保留跳过和不确定结论。W4.UI.8 仍待独立复核。
 

@@ -468,7 +468,67 @@ with sync_playwright() as pw:
         library = client.locator(".flow-library")
         assert library.locator(".node-group").count()==4
         assert library.locator(".node-group.in-library .wf-row").count()==6
-        client.screenshot(path=f"work/node-library-{platform}.png",animations="disabled")
+        assert not library.locator(".ext-menu").count()
+        assert library.locator(".node-group .wf-row").evaluate_all("""rows=>{
+            const first=rows[0].getBoundingClientRect();
+            return rows.every((el,i)=>{
+              const r=el.getBoundingClientRect();
+              return r.x===first.x && r.width===first.width &&
+                (!i||r.top>=rows[i-1].getBoundingClientRect().bottom-0.5);
+            });
+        }""")
+        client.screenshot(path=f"work/w51-node-library-{platform}.png",animations="disabled")
+        library.locator(".in-library .node-group-title").click()
+        assert not library.locator(".in-option").count()
+        library.locator("input").fill("需求")
+        assert library.locator(".in-option").count()==1
+        library.locator("input").fill("")
+        library.locator(".in-library .node-group-title").click()
+        tools=client.locator(".flow-stage .wf-tools")
+        tools.get_by_text("模板库",exact=True).click()
+        templates=client.locator(".flow-templates")
+        assert not library.count()
+        templates.get_by_label("搜索模板").fill("missing-template-111")
+        templates.get_by_text("暂无匹配模板",exact=True).wait_for()
+        templates.get_by_label("搜索模板").fill("")
+        client.screenshot(path=f"work/w51-templates-{platform}.png",animations="disabled")
+        tools.get_by_text("步骤",exact=True).click()
+        sheet=client.locator(".flow-list")
+        assert sheet.locator(".step-record").count()==2 and not templates.count()
+        client.screenshot(path=f"work/w51-steps-{platform}.png",animations="disabled")
+        # Shrink the usable stage with its inspector open. A clipped icon must not
+        # leave the title in a 32 px grid track, and the two top bars must stay clear.
+        previous_size = client.viewport_size
+        assert previous_size
+        locale = client.locator(".os-language select")
+        for language in ("en-US", "zh-CN"):
+            locale.select_option(language, force=True)
+            for width in (390, 870, 980):
+                client.set_viewport_size(dict(width=width, height=720))
+                client.wait_for_function("""() => {
+                    const stage=document.querySelector('.flow-stage');
+                    const narrow=stage.clientWidth<=475;
+                    return stage.dataset.slim===String(narrow);
+                }""")
+                assert sheet.locator(".step-description").first.evaluate(
+                    "n=>n.clientWidth>=120 && n.scrollWidth<=n.clientWidth+1"
+                ), (platform, language, width)
+                assert client.locator(".test-start[data-mode=graph]").evaluate("""w=>{
+                    const rect=s=>w.querySelector(s).getBoundingClientRect();
+                    return rect(':scope > header button').right <= rect('.wf-project-badge').left &&
+                      rect('.wf-tools').bottom <= rect('.flow-list').top &&
+                      rect('.wf-actions .button-primary').right<=innerWidth &&
+                      [...w.querySelectorAll('.wf-actions button')].every(
+                        el=>el.scrollWidth<=el.clientWidth+1 && el.scrollHeight<=el.clientHeight+1
+                      );
+                }"""), (platform, language, width)
+                if language=="en-US" and width==870:
+                    client.screenshot(path=f"work/w51-narrow-en-{platform}.png",animations="disabled")
+        client.set_viewport_size(previous_size)
+        sheet.locator(".step-chip").first.click()
+        assert mobile.is_checked()
+        tools.get_by_text("画布",exact=True).click()
+        tools.get_by_text("节点库",exact=True).click()
         library.get_by_text("汇总报告",exact=True).click()
         assert not panel.locator(".node-delete").count() and fixed_footer()
         assert client.locator(".wf-node").count()==2
@@ -776,7 +836,15 @@ with sync_playwright() as pw:
     home.locator(".ext-menu").get_by_text("窄屏适配检查", exact=True).first.click()
     home.locator(".react-flow__node").first.wait_for()
     assert home.locator(".react-flow__node").count() == 2
+    home.locator(".wf-tools").get_by_text("模板库", exact=True).click()
+    library = home.locator(".flow-templates")
+    library.get_by_text("已安装", exact=True).click()
+    installed = library.locator("article").filter(has_text="窄屏适配检查")
+    installed.get_by_text("插入模板", exact=True).click()
+    home.wait_for_function("document.querySelectorAll('.react-flow__node').length===3")
     assert not home.locator(".wf-review").count()
+    home.get_by_text("撤销", exact=True).first.click()
+    home.wait_for_function("document.querySelectorAll('.react-flow__node').length===2")
     home.goto("https://testos.invalid/new-test")
     print("Web extension discovery, installation and compilation OK")
     form = home.locator(".test-start")

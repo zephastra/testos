@@ -700,6 +700,12 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         if "--logic" in sys.argv:
             requirement = "Only scores strictly above the threshold qualify."
         page.locator(".loose-form textarea").fill(requirement)
+        click("步骤")
+        pending = page.locator(".flow-list .step-loose .step-chip")
+        assert "未连接" in pending.inner_text()
+        pending.click()
+        assert page.locator(".loose-form textarea").input_value()==requirement
+        click("画布")
         page.locator(".in-source[data-loose=true]").wait_for()
         page.screenshot(path="work/ux-input.png")
         page.locator(".loose-form").locator("../..").get_by_text("完成",exact=True).click()
@@ -773,8 +779,11 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         page.locator(".wf-tile").filter(has_text="性能测试").click()
         assert "性能测试" in field.input_value()
         field.fill("Local smoke")
+        local_hits: list[str] = []
+
         class LoopbackHandler(BaseHTTPRequestHandler):
             def do_GET(self) -> None:
+                local_hits.append(self.path)
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(b"ready")
@@ -785,13 +794,22 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             page.locator(".wf-quick input").nth(0).fill(url)
             page.locator(".wf-quick input").nth(1).fill("ready")
             assert field.input_value()=="Local smoke"
+            users = page.locator('.wf-quick input[type="number"]').first
+            users.fill("100")
+            click("预览并执行")
+            audit = page.locator(".wf-review")
+            audit.get_by_text("本机快速测量支持 1–5",exact=False).wait_for()
+            assert not local_hits and not audit.locator("input").count()
+            assert "quick_run" not in operations
+            audit.locator("header button").click()
+            users.fill("1")
             page.screenshot(path="work/ux-quick.png")
             click("预览并执行")
             page.locator(".wf-review input").check()
             assert "Local smoke" in page.locator(".wf-review").inner_text()
             click("运行工作流")
             page.locator(".wf-result").filter(has_text="PASS").first.wait_for()
-            assert operations.count("quick_run")==1
+            assert operations.count("quick_run")==1 and local_hits
             server.shutdown()
         print("Blank canvas, loose input, session recovery, binding, Python only, naming, k6 OK")
         sys.exit(0)
@@ -1706,9 +1724,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
                     edges_before = page.locator(".react-flow__edge").evaluate_all(
                         "es=>es.map(e=>e.dataset.id).sort()"
                     )
-                    click("节点库")
-                    page.locator(".ext-menu summary:visible").first.click()
-                    page.get_by_text("浏览扩展模板", exact=True).first.click()
+                    click("模板库")
+                    page.locator(".flow-templates").get_by_text("浏览扩展模板", exact=True).click()
                     picker = page.locator("dialog.ext-detail[open]")
                     picker.get_by_label("选择扩展包").select_option("testos.assert")
                     picker.get_by_text("提取已验证控件数", exact=True).wait_for()
@@ -2308,6 +2325,13 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         assert suite_result.get_attribute("data-state") == "review"
         assert "BLOCK" in suite_result.inner_text() and '"BLOCK":1' in suite_result.inner_text()
         assert '"PASS":1' in suite_result.inner_text()
+        click("步骤")
+        recorded = page.locator(".flow-list .step-record").first
+        assert recorded.locator(".step-status").inner_text()=="BLOCK"
+        recorded.locator(".step-evidence").click()
+        page.locator(".flow-inspector").get_by_text("BLOCK",exact=False).first.wait_for()
+        click("画布")
+        page.locator(".flow-dock button").last.click()
         suite_result.get_by_text("查看节点证据",exact=True).click()
         page.locator(".flow-inspector").get_by_text("BLOCK",exact=False).first.wait_for()
         page.locator(".agent-toggle").click()
@@ -2579,9 +2603,16 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         page.wait_for_function("document.querySelectorAll('.react-flow__edge').length===2")
         assert nodes.count() == 3 and screen.locator(".react-flow__edge").count() == 2
         click("撤销")
+        view = surface.locator(".react-flow__viewport")
+        transform = view.evaluate("el=>el.style.transform")
         click("步骤")
         assert page.locator(".flow-list .wf-row").count() == 2
+        assert not surface.is_visible() and surface.evaluate("el=>el.inert")
+        assert surface.evaluate("el=>getComputedStyle(el).opacity==='0'")
+        page.locator(".flow-list .step-chip").first.click()
+        assert "UI 自动巡检" in props.locator(".node-header").inner_text()
         click("画布")
+        assert view.evaluate("el=>el.style.transform")==transform
         divider = props.get_by_role("separator").bounding_box()
         assert divider
         move_between(divider["x"] + 2, divider["y"] + 80, divider["x"] - 55, divider["y"] + 80)
@@ -2604,11 +2635,18 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         )
         click("保存新版本")
         page.locator(".notice button").click()
-        click("节点库")
-        click("插入已保存工作流")
-        page.locator(".flow-library details").filter(
-            has_text="插入已保存工作流"
-        ).locator("button").first.click()
+        click("模板库")
+        templates = page.locator(".flow-templates")
+        templates.get_by_text("我的模板", exact=True).click()
+        templates.get_by_text("插入结构", exact=True).first.click()
+        assert page.locator(".wf-node[data-kind=ui]").count() == 2
+        assert not page.locator(".flow-inspector input[type=url]").input_value()
+        assert not page.locator(".wf-review").count()
+        click("撤销")
+        click("模板库")
+        templates.get_by_text("我的模板", exact=True).click()
+        templates.get_by_text("连同配置插入", exact=True).first.click()
+        assert page.locator(".flow-inspector input[type=url]").input_value()=="http://127.0.0.1:1/"
         page.wait_for_function("document.querySelectorAll('.react-flow__edge').length===2")
         assert nodes.count() == 3 and screen.locator(".react-flow__edge").count() == 2
         assert nodes.evaluate_all("els=>new Set(els.map(e=>e.dataset.id)).size") == 3
