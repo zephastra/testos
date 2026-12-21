@@ -21,11 +21,12 @@ def test_toggle_evidence(start: bool) -> None:
         ToggleObservation.model_validate(dict(before=start, observed=1, after=start))
 
 
-@pytest.mark.skipif(sys.platform != "win32", reason="Windows required")
 @pytest.mark.parametrize(
     ("style", "expected"), [(3, "PASS"), (2, "FAIL"), (3 | 0x08000000, "DENIED"), (0, "DENIED")]
 )
 def test_owned_window(style: int, expected: str) -> None:
+    if sys.platform != "win32":
+        pytest.skip("Windows required")
     ui = ctypes.WinDLL("user32")
     create = ui.CreateWindowExW
     create.restype = w.HWND
