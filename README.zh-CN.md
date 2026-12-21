@@ -49,6 +49,7 @@ uv run testos start
 | --- | --- |
 | 验证业务需求 | [需求与用例](docs/test-traceability.md) · 固定人工确认的规则，按原文生成验收草稿 |
 | 检查 GitHub PR | [变更分析](docs/change-impact.md) · 找出受影响的回归与未映射文件 |
+| 测试本地服务 | [本地专业测试](docs/professional-testing.md) · 没有指标时先测延迟，或同时核对浏览器、API、k6 和 SQLite 证据 |
 | 复现一次失败 | [工作台](docs/os-workspace.md) · 查看 Playwright 步骤、截图与 k6 指标 |
 | 连接开发 Agent | [CI 与 MCP](docs/regressions-and-integrations.md) · 通过限权工具执行已经审批的回归 |
 | 判断是否放行 | [发布门禁](docs/change-impact.md) · 对比基线、核对部署证明，区分业务失败与证据不足 |

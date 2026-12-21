@@ -45,6 +45,7 @@ Use **Agent** to draft a plan locally or request model planning. Check the text 
 | --- | --- |
 | Test a requirement | Freeze an approved criterion, draft acceptance cases from its text, and review the expected behavior. |
 | Review a pull request | Map changed paths to requirements, inspect affected regressions, and see unmapped files. |
+| Check a local service | [Measure latency without a preset target or check browser, API, k6 and SQLite evidence together](docs/professional-testing.md) using the CLI. |
 | Reproduce a failure | Replay browser flows with Playwright or measure HTTP operations with k6. Inspect recorded checks, screenshots and metrics. |
 | Connect an agent | Use scoped MCP tools to list, submit and inspect approved regressions. Fixed replays do not require another model call. |
 | Decide whether to ship | Compare runs under matching conditions, inspect candidate deployment proof and distinguish failures from missing evidence. |

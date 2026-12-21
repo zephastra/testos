@@ -6,7 +6,40 @@
 
 ## W4 专业测试
 
-- [x] W4.UI · [Windows 内部试用包与公开样本复测](docs/implementation-status.md#w4-native-alpha)。已核对 ZIP、实际 EXE 五组场景和三项公开源码及对照。补充测试暴露一处分隔符边界差异。保留六项开源复测结果、未判定和首次失败。原生选目录成功路径、独立新用户及 W4.UI.8 仍待复核。
+<a id="w4-professional"></a>
+
+按[总路线图](ROADMAP.md)逐项核验。已有范围的通过记录保留，扩展能力单独验收。2026-12-21 [合并专项回归](docs/implementation-status.md#w4-professional) 400 项通过，0 失败、0 跳过。真实客户端事件仍需复核。勾选仅表示对应的限定范围已核验。
+
+- [x] W4.P4 / P7 / P8 / P9 [本机连续验证与控件对照](docs/implementation-status.md#w4-form-sequence)。浏览器与自有 Windows 复选框共用判定。连续表单的三种错误阻断、两种缺证停止、关联复测、恢复、Web 保存引用、桌面执行和 Agent 回读已核验。限同一条新记录和受管副本。
+- [ ] W4.P4 / P9 陌生业务预期仍需人工核对。真实模型四份合成建议中两份未得到可用结果，授权已耗尽。后续经授权核查失败类型与边界样本。项目方提供可恢复副本、测试角色、写入许可、独立业务预期与试用者后恢复外部验收。
+- [x] W4.P4 / P9 [三类开源应用隔离基线](docs/implementation-status.md#w4-oss-ui)。17 个登记页面，51 份记录，25 对同计划比较。保留 1 次已确认误报、3 个页面的快照缺口和白板资源限制。独立写入对照不计作自主测试。
+- [x] W4.P4 / P9 [隔离应用中的角色会话、范围探索与可逆控件](docs/implementation-status.md#w4-role-session)。两类开源应用、两种适配器角色、过期停止及 18 对计划已核对。保留 Trac 的选项复位失败与两项未验证。
+- [x] W4.P4 / P9 [控件行为与跨页独立回读](docs/implementation-status.md#w4-control-effects)。Trac 命令式选择与原失败分开核对。19 次合成跨页试验，8 次阻断、4 次证据不足、7 次关联复测通过。受管副本均恢复或未变，限单次提交。
+- [x] W4.P4 / P8 / P9 [通用界面验证的本机范围](docs/implementation-status.md#w4-universal-ui)。状态和动作契约、限额发现、约束推导、独立核验、缺证阻断、跨驱动复核、增量计划和 MCP 只读交接。101 个已登记页面、2 个已知反例与同范围复测、3 类上游隔离页面已复查。保留原失败，不能据此批准全站或替代外部验收。
+- [x] W4.P4 / P9 [本地表单写入与恢复](docs/implementation-status.md#w4-form)。已核对离线表单、独立回读、受管副本恢复、保留原失败的同范围复测和 MCP 只读交接。11 次合成试验与 106 项相关回归，限于已审核的本地应用和 SQLite 副本。
+- [x] W4.P4 / P9 [本机动态表单验证](docs/implementation-status.md#w4-form-client)。离线核对 Fetch / XHR 的请求与计划，同应用角色和副本下独立回读。React 和 Vue 共 6 组植入故障与关联复测。129 项相关回归通过，已重新核验原生表单的 11 份旧报告。限于经审核的单文件脚本及受管副本。
+- [ ] W4.P4 / P9 下一项是独立项目方授权的可恢复环境验收。由项目方提供已隔离的测试应用、可回滚数据、测试角色与独立预期，确认写入范围、核对方式及恢复证明后再运行。缺条件保持 NOT_RUN。真实 Agent 与独立试用继续按 P8 / P9 记录。
+- [x] W4.P2 / P4–P6 / P8 / P9 本机入口。[画布、联合验证和 Agent 交接](docs/implementation-status.md#w4-workflow-local)已核对，桌面原始阻断保留，限定一次的 MCP 复测通过。仅合成服务和协议级调用。Web 无本机执行权限。不替代下列独立验收。
+- [x] W4.P1 [专业测试能力审计](docs/professional-audit-20261220.md)。沿实际调用路径复查十一项能力、限制和证据。
+- [ ] W4.P2 k6。[五种负载、限额、保护、历史对比与无指标观测](docs/professional-testing.md)已在本机核验。已复查两次 30 分钟单用户观测，首次负载机饱和无效，复跑 30 个窗口完整。本次同一服务四段各 30 分钟均有效，共 7122 次请求，段间空档 8.60 秒。未设延迟目标，保留 INCONCLUSIVE。连续多小时与真实容量仍需获准的环境及指标。
+- [x] W4.P3 API 本机限定范围。OpenAPI 3 JSON 候选、GET 顶层契约、显式白名单参数、上一步数据核对、正反例、同计划复测。鉴权、复杂嵌套和写入不在范围内。
+- [ ] W4.P4 Playwright。已复查授权交互、窄屏和主题、原图核验、基线与复测。动态文字定位、未批准变化阻断与计时页复测已核对。陌生站点的登录会话和独立业务验收待验。
+- [x] W4.P5 数据与资源本机限定范围。已核验 SQLite 行数、整数合计与可选的逐键摘要，可选进程的 CPU 时间与驻留内存逐阶段记录。无多进程或外部数据库结论。
+- [x] W4.P6 多驱动本机限定范围。[同一计划](tests/integration/test_local_verification_e2e.py)串联浏览器、接口、负载和数据，HTTP 结果符合预期而合计改变时阻断。另有[两种结构](tests/integration/test_local_consistency_e2e.py)核验接口与数据库不符、等总量互换及缺证。
+- [ ] W4.P7 环境。[受管 SQLite 副本](docs/adr/0052-local-recovery-and-retest.md)已验证自动复位、初态污染阻断、独占租约、失败后停测与手动恢复。外部系统需环境负责人提供获准的复位范围和复核条件。
+- [ ] W4.P8 Agent。已通过离线跨进程回读和防重复执行。本轮新增两次真实 Codex CLI 限定修复，均同计划 BLOCK → PASS，第二次回读复测结果。首个调用前有连接异常，另有通用工具事件，保留 REVIEW。由客户端维护方复核事件含义，另行授权后才能新增会话。陌生项目与 WorkBuddy 未验。
+- [ ] W4.P9 独立验证。FastAPI、Vuex 后新增 Datasette 0.65.1 本机适配验证，[15 次运行](docs/implementation-status.md#w4-professional)已复查。动态计时文本曾导致无法判定。本轮保留计时文字完成另 15 次核验。新增 `plan-local` 只读草案和四个开源包目录扫描。仍缺独立使用者记录首次接入时间和干预成本。
+- [ ] W4.P10 [四组对照](docs/professional-testing.md)。[合成预实验](docs/professional-testing.md#pilot-w58)中自测漏掉重复读取错误，TestOS 未覆盖出库写入，原始候选未发现缺陷。正式对照 NOT_RUN，等待独立保管样本、复核人、固定版本与同额授权。保留 V1–V5。
+
+- [x] W4.UI · [十项通用能力审计](docs/testing-audit-20261220.md)。265 项本机专项回归通过。分开记录静态发现、可执行测试、受控样本和未验证范围。
+- [x] W4.UI · [合成对照设计与封存](scripts/logic_pilot/corpus.py)。10 题、20 个隐藏故障、三组各 40 条补测。限定数据、预算和评分，不占正式试验席位。
+- [x] W4.UI · [Codex 补测对照和离线回放](docs/implementation-status.md#w4-logic-pilot)。未发现原始实现缺陷。三组均补上 4 个自测缺口，合并检出为 20、18、18。TestOS 组没有显示额外检出优势。未启动真实项目单人工程试验和正式 V1–V5。
+
+- [x] W4.UI · [隔离 Windows 原生选目录与本地验收准备](docs/implementation-status.md#w4-picker-trial)。首页、一键测试、工作流三处选择器及报告回读经实测。已核对无答案试用包、WorkBuddy 故障与正常对照、SQLite 合成订单。
+- [x] W4.UI · [WebView2 启动兼容、异常提示和 Windows 安装维护](docs/implementation-status.md#w4-windows-recovery)。隔离系统复现旧版首次失败，新版无外部路径指定进入工作台，完成真实选目录、报告回读、升级、回退、切回与卸载。并行负载下启动与首报均超时，单独自动化复测达标。
+- [ ] W4.UI · [独立 Windows 试用](docs/local-pilot.md)仍需设备负责人提供正常登记的干净 Windows 和非开发试用者。保留首次计时，另核实跨版本报告兼容。L2.8、W4.UI.8、W4.UI.9 和 W4.3 保留各自验收条件。
+
+- [x] W4.UI · [Windows 内部试用包与公开样本复测](docs/implementation-status.md#w4-native-alpha)。已核对 ZIP、实际 EXE 五组场景和三项公开源码及对照。补充测试暴露一处分隔符边界差异。保留六项开源复测结果、未判定和首次失败。原生选目录由上项补验，独立新用户及 W4.UI.8 仍待复核。
 
 - [x] W4.UI · [节点与模板分栏、步骤视图和 TestOS 本机产品回归](docs/implementation-status.md#w4-editor-walkthrough)。修复首次创建工作空间后无法创建项目。565 项 Python 测试分组复核通过，双端编辑、隔离控制台与真实本机 k6 已验证。W4.UI.8 独立复核仍待验。
 

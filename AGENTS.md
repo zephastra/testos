@@ -7,6 +7,12 @@ Read [the vision](VISION.md), [the roadmap](ROADMAP.md), [architecture](docs/arc
 - Use isolated fixtures for automated verification. Never put credentials or private traces in source, prompts or reports. Document compatibility and recovery for protocol or storage changes.
 - Run relevant checks and report skipped integrations. Update the status page for changed capabilities. Record substantial design changes in docs/adr and adjust priorities only in ROADMAP.md.
 
+## Professional testing
+
+- Build local-first testing infrastructure that coding agents can use. Make the smallest useful path available without requiring the canvas. Reuse the same execution and evidence contracts across entry points.
+- Keep load generation bounded and explicitly approved. Separate measurement without a target threshold from acceptance. Record recovery, cleanup and missing evidence. Never infer distinct accounts, capacity or business correctness from request counts.
+- Validate general behavior on isolated targets with different business rules. When comparing agents, include a control with the same professional tools and measure setup, interventions, execution cost, reproducibility and reuse as well as defects.
+
 ## Delivery discipline
 
 - Before planning or editing, read [TASKS.md](TASKS.md), ROADMAP.md and the current status. Identify the single active phase, task ID, evidence required and stopping condition. Resume that task on “continue”. Never infer a phase change from a new idea, a design discussion, a passing fixture or an unrelated edit in the working tree.
