@@ -64,13 +64,18 @@ def test_reject_without_using_grant(tmp_path, context, monkeypatch, fault):
         auth["reason"] = "modified"
         (folder / "approval.json").write_text(json.dumps(auth))
     if fault == "expired":
-        for key, minutes in [("requested_at", 12), ("approved_at", 11), ("expires_at", 1)]:
-            auth[key] = (datetime.now(UTC) - timedelta(minutes=minutes)).isoformat()
+        # Use one timestamp so that the approved lifetime is exact on high-resolution clocks.
+        expired = datetime.now(UTC) - timedelta(minutes=1)
+        approved = expired - timedelta(minutes=rt.MINUTES)
+        auth.update(
+            requested_at=approved.isoformat(),
+            approved_at=approved.isoformat(),
+            expires_at=expired.isoformat(),
+        )
         grant = rt.fingerprint(auth)
         folder = folder.parent / grant
         folder.mkdir()
         rt.write(folder / "approval.json", auth)
-    if fault == "expired":
         assert rt.status(tmp_path, RID, SHA, grant)["state"] == "EXPIRED"
     if fault == "changed_plan":
         monkeypatch.setattr(rt, "original", lambda *args: (dict(plan="7" * 64), {}, ""))
