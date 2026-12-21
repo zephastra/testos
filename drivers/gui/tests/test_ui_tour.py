@@ -9,7 +9,7 @@ import pytest
 from fastapi import HTTPException
 from testos_api import ai_routes as ai
 from testos_cli.main import app
-from testos_cli.ui_report import validate_previous
+from testos_cli.ui_report import validate_previous, validate_replay
 from testos_cli.ui_tour import (
     diagnosis_request,
     evaluate_replay,
@@ -134,6 +134,11 @@ def test_three_versions(tmp_path: Path) -> None:
         validate_previous(path, "wrong", signature(spec, True))
     with pytest.raises(ValueError):
         validate_previous(path, h, signature(plan(depth=0), True))
+    assert validate_replay(path, h, signature(spec, True)) == old
+    key = broken["runs"][0]["nodes"][0]["key"]
+    (path / f"{key}.png").write_bytes(b"bad")
+    with pytest.raises(ValueError, match="digest"):
+        validate_replay(path, h, signature(spec, True))
     next(base.glob("*.png")).write_bytes(b"bad")
     _, stale, _ = execute(spec, tmp_path, "fixed", base, sha)
     assert stale["status"] == "INCOMPLETE"

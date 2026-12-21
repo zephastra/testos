@@ -91,7 +91,8 @@ def control_summary(value: Any, *, labels: bool = False) -> list[Row]:
             or not 0 <= item["page"] < 8
             or type(item["disabled"]) is not bool
             or item["type"]
-            not in ("text", "textarea", "search", "email", "checkbox", "select", "button", "toggle")
+            not in ("text", "textarea", "search", "email", "checkbox", "select", "button",
+                    "toggle","length","range","number","tab","radio","date","time")
         ):
             raise ValueError("Invalid control summary")
     return value

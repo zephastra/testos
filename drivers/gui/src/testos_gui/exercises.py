@@ -6,31 +6,132 @@ from collections.abc import Callable
 from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from testos_contracts.ui_state import SelectEffect, ToggleObservation, command_matches
 
 from .observations import Watch, compare, read_result
+from .surface import EXTENDED, SPECIAL, capture, interact
 
 
 class Exercise(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     path: str
     test_id: str
-    kind: Literal["text", "textarea", "search", "email", "checkbox", "select", "button"]
+    kind: Literal[
+        "text",
+        "textarea",
+        "search",
+        "email",
+        "checkbox",
+        "radio",
+        "date",
+        "time",
+        "select",
+        "button",
+        "tab",
+        "number",
+        "range",
+        "length",
+    ]
     ordinal: int = Field(ge=0, le=499)
     digest: str = Field(pattern="^[a-f0-9]{64}$")
     repeat: int = Field(default=1, ge=1, le=5)
-    expect: Literal["restore", "change", "disabled"]
+    expect: Literal["restore", "change", "disabled", "command"]
     cents: int | None = Field(default=None, ge=1, le=999999999)
 
     @model_validator(mode="after")
     def validate_action(self) -> Self:
         if self.test_id != f"{self.kind}-{self.ordinal}":
             raise ValueError("Inconsistent control identity")
-        if self.kind == "button":
+        if self.expect == "command":
+            if not isinstance(self, CommandExercise) or self.repeat != 1 or self.cents is not None:
+                raise ValueError("A single command needs an approved field effect")
+        elif self.kind == "button":
             if self.expect == "restore":
                 raise ValueError("Confirm the button outcome")
         elif self.expect != "restore" or self.repeat != 1 or self.cents is not None:
             raise ValueError("Fields require one round trip")
         return self
+
+
+class CommandExercise(Exercise):
+    """A reviewed command must create one specific new input in the same form."""
+
+    effect: SelectEffect
+
+    @model_validator(mode="after")
+    def command_only(self) -> Self:
+        if self.kind != "select" or self.expect != "command":
+            raise ValueError("A command requires a select and an independent effect")
+        return self
+
+
+# Examine names in this document only. Never interpolate a name as a selector.
+COMMAND_SAMPLE = """(el, rule) => {
+ if (!el.isConnected || el.closest('[data-private],[inert],[hidden],[aria-disabled=true]'))
+   return null;
+ const options = Array.from(el.options).filter(o => o.value === rule.option);
+ const targets = Array.from(document.querySelectorAll("input,textarea,select"))
+   .filter(t => t.name === rule.target);
+ const t = targets[0];
+ const usable = targets.length === 1 && t.form === el.form &&
+   (t.localName === "input" ? t.type : t.localName) === rule.kind &&
+   !t.matches(':disabled') && !t.readOnly && !t.closest(
+      '[data-private],[inert],[hidden],[contenteditable],[aria-disabled=true],[aria-hidden=true]')
+   && t.getClientRects().length > 0 && getComputedStyle(t).visibility === 'visible'
+   && !/password|secret|token|otp|credit.card|cc-|webauthn|transaction/i.test(
+      [t.id,t.name,t.autocomplete].join(" "));
+ return {selected:el.selectedIndex, count:targets.length, usable,
+    option:options.length === 1 && !options[0].matches(':disabled') ? options[0].index : -1};
+}"""
+
+
+async def command(
+    page: Any,
+    element: Any,
+    op: CommandExercise,
+    check: dict[str, Any],
+    interrupted: Callable[[], bool],
+) -> str | None:
+    rule = op.effect.model_dump()
+    check["expected"]["effect"] = rule
+    actual = check["actual"]
+    start = await element.evaluate(COMMAND_SAMPLE, rule)
+    if (
+        not start
+        or start["count"] != 0
+        or start["option"] < 0
+        or start["selected"] == start["option"]
+        or interrupted()
+    ):
+        return "command_precondition"
+    actual["absent_before"] = True
+    await element.select_option(value=op.effect.option, timeout=900)
+    check["executed"] = True
+    actual["completed"] = 1
+    previous = None
+    for _ in range(10):
+        await asyncio.sleep(0.08)
+        current = await element.evaluate(COMMAND_SAMPLE, rule)
+        if interrupted() or not current:
+            return "interaction_incomplete"
+        if current == previous and current["usable"] and current["selected"] == start["selected"]:
+            break
+        previous = current
+    check["observed"] = (await capture(page, SELECTOR)).state
+    await asyncio.sleep(0.16)
+    if (
+        interrupted()
+        or await element.evaluate(COMMAND_SAMPLE, rule) != current
+        or (await capture(page, SELECTOR)).state != check["observed"]
+    ):
+        return "command_unstable"
+    actual.update(
+        reset=current["selected"] == start["selected"],
+        matches=current["count"],
+        usable=current["usable"],
+    )
+    check["result"] = "PASS" if command_matches(actual) else "FAIL"
+    return None
 
 
 class WatchedExercise(Exercise):
@@ -123,13 +224,21 @@ SNAPSHOT = rf"""async cents=>{{
 
 
 async def discover(
-    page: Any, path: str, hints: dict[str, str] | None = None
+    page: Any, path: str, hints: dict[str, str] | None = None, *, explore: bool = False
 ) -> list[Exercise]:
     result: list[Exercise] = []
-    for item in await page.evaluate(LABEL_OFFER if hints is not None else OFFER):
+    items = await page.evaluate(LABEL_OFFER if hints is not None else OFFER)
+    if explore:
+        special = await page.evaluate(
+            f"""async ()=>Promise.all(Array.from(document.querySelectorAll('{SELECTOR}'))
+             .slice(0,500).map(async (e,i)=>
+                (await ({SPECIAL})(e,i)) || (e.matches('[role=tab]')?false:null)))"""
+        )
+        items = [old if new is None else new for new, old in zip(special, items, strict=True)]
+    for item in items:
         if item:
             ordinal, kind, digest = item[:3]
-            if hints is not None and len(result) < 30 and short_label(item[3]):
+            if hints is not None and len(result) < 30 and len(item) > 3 and short_label(item[3]):
                 hints[path + ":" + digest] = item[3]
             result.append(
                 Exercise(
@@ -145,7 +254,12 @@ async def discover(
 
 
 async def exercise(
-    page: Any, op: Exercise, check: dict[str, Any], interrupted: Callable[[], bool]
+    page: Any,
+    op: Exercise,
+    check: dict[str, Any],
+    interrupted: Callable[[], bool],
+    *,
+    explore: bool = False,
 ) -> str | None:
     actual: dict[str, Any] = {"completed": 0}
     check.update(
@@ -162,7 +276,9 @@ async def exercise(
         if interrupted():
             return "interaction_incomplete"
         element = await page.locator(SELECTOR).nth(op.ordinal).element_handle(timeout=650)
-        if not element or await element.evaluate(IDENTIFY, op.ordinal) != [
+        if not element or await element.evaluate(
+            SPECIAL if op.kind in EXTENDED else IDENTIFY, op.ordinal
+        ) != [
             op.ordinal,
             op.kind,
             op.digest,
@@ -174,6 +290,10 @@ async def exercise(
             actual["disabled"] = True
             check["result"] = "FAIL"
             return None
+        if isinstance(op, CommandExercise):
+            return await command(page, element, op, check, interrupted)
+        if op.kind in EXTENDED:
+            return await interact(page, element, op.kind, check, interrupted, SELECTOR)
         if op.kind == "button":
             before, present = await page.evaluate(SNAPSHOT, op.cents)
             if not i and present:
@@ -220,18 +340,34 @@ async def exercise(
         else:
             if op.kind == "checkbox":
                 initial = await element.is_checked()
-                await element.set_checked(not initial, timeout=900)
+                await element.click(timeout=900)
                 check["executed"] = True
-                actual["changed"] = await element.is_checked() != initial
+                observed = await element.is_checked()
+                if explore:
+                    check["observed"] = (await capture(page, SELECTOR)).state
                 await element.set_checked(initial, timeout=900)
-                actual["restored"] = await element.is_checked() == initial
+                toggle = ToggleObservation(
+                    before=initial, observed=observed, after=await element.is_checked()
+                )
+                actual.update(toggle.checks())
+                if toggle.outcome() != "PASS":
+                    actual["completed"] += 1
+                    check["result"] = toggle.outcome()
+                    return None if actual["restored"] else "restore_failed"
             elif op.kind == "select":
                 index, other = await element.evaluate("""e=>[e.selectedIndex,
                     Array.from(e.options).find(o=>!o.selected&&!o.matches(':disabled')).index]""")
+                if explore:
+                    before_count = await page.locator(SELECTOR).count()
                 await element.select_option(index=other, timeout=900)
                 check["executed"] = True
                 actual["changed"] = await element.evaluate("e=>e.selectedIndex") == other
-                await element.select_option(index=index, timeout=900)
+                if explore:
+                    check["observed"] = (await capture(page, SELECTOR)).state
+                if explore and not actual["changed"]:
+                    check["control_delta"] = await page.locator(SELECTOR).count() - before_count
+                if await element.evaluate("e=>e.selectedIndex") != index:
+                    await element.select_option(index=index, timeout=900)
                 actual["restored"] = await element.evaluate("e=>e.selectedIndex") == index
             else:
                 value = "testos@example.test" if op.kind == "email" else "testos"
@@ -243,6 +379,8 @@ async def exercise(
                 actual["valid"] = (await element.evaluate(validity))[2] is True
                 if start[0]:
                     actual["required_empty"] = start[1] is True
+                if explore:
+                    check["observed"] = (await capture(page, SELECTOR)).state
                 await element.fill("", timeout=900)
                 actual["restored"] = (
                     await element.input_value() == "" and await element.evaluate(validity) == start

@@ -15,9 +15,10 @@ from testos_gui.tour import Tour, fixtures, run_tour
 from testos_kernel.ui_review import RULES, RULESET, review
 
 from .ui_report import fingerprint, render
+from .ui_tour import pin_map, signature
 
 Row = dict[str, Any]
-IMAGE_KEY = re.compile(r"(chromium|firefox|webkit)-(desktop|mobile)-(light|dark)-p[0-9]{1,2}")
+IMAGE_KEY = re.compile(r"(chromium|firefox|webkit)-(desktop|mobile)-(light|dark)-p[0-9]{1,3}")
 
 
 def save(folder: Path, name: str, value: Row) -> None:
@@ -27,6 +28,8 @@ def save(folder: Path, name: str, value: Row) -> None:
 
 
 def identity(plan: Tour, sample: bool) -> str:
+    if plan.explore:
+        return signature(plan, sample)
     value = {
         "rules": RULESET,
         "scope": "sample" if sample else "loopback",
@@ -36,10 +39,15 @@ def identity(plan: Tour, sample: bool) -> str:
 
 
 def prepare(req: Row) -> tuple[Tour, bool]:
+    if "session" in req:
+        raise ValueError("Isolated test sessions require local CLI approval")
     sample = req.get("sample") is True
     url = "http://127.0.0.1/" if sample else str(req.get("url", "")).strip()
     origin = local_origin(url)
     path = urlsplit(url).path or "/"
+    explore = req.get("explore")
+    if explore is not None and (sample or explore != "state-v1"):
+        raise ValueError("Invalid exploration mode")
     if sample:
         raw = {
             "pages": ["/", "/orders"],
@@ -60,7 +68,9 @@ def prepare(req: Row) -> tuple[Tour, bool]:
             "views": ["desktop", "mobile"] if req.get("mobile") else ["desktop"],
             "themes": ["light", "dark"] if req.get("dark") else ["light"],
             "pixels": req.get("pixels") is True,
-            "max_pages": 8,
+            "max_pages": 128 if explore else 8,
+            "depth":10 if explore else 2,
+            "explore":explore,
         }
     )
     return plan, sample
@@ -71,6 +81,7 @@ def execute_local(root: Path, req: Row, previous: Row | None = None) -> Row:
     if action not in ("discover", "run", "preview"):
         raise ValueError("Unsupported operation")
     plan, sample = prepare(req)
+    plan, executable = pin_map(plan)
     sha = identity(plan, sample)
     labels = req.get("labelHints") is True
     if labels and (
@@ -98,7 +109,9 @@ def execute_local(root: Path, req: Row, previous: Row | None = None) -> Row:
     # Ephemeral side channel for the requesting editor only. Never merge into the report.
     hints: dict[str, str] = {}
     runs, images = asyncio.run(
-        run_tour(plan, progress=progress, label_hints=hints)
+        run_tour(plan, progress=progress, label_hints=hints if labels else None,
+                 chromium_path=executable)
+        if executable else run_tour(plan, progress=progress, label_hints=hints)
         if labels else run_tour(plan, fixtures(True) if sample else None, progress=progress)
     )
     progress({"stage": "report"})
@@ -148,6 +161,7 @@ def execute_local(root: Path, req: Row, previous: Row | None = None) -> Row:
             "plan_hash": sha,
             "report_sha256": report_hash,
             "observations": data["findings"],
+            **({"map":data["state_map"]["counts"]} if "state_map" in data else {}),
             "checks": [
                 {
                     "key": n["key"],
@@ -335,6 +349,7 @@ def dispatch(root: Path, req: Row) -> Row:
             "mobile": "mobile" in plan.views,
             "dark": "dark" in plan.themes,
             "pixels": plan.pixels,
+            "explore": plan.explore,
         }
         (folder / "retest.consumed").touch(exist_ok=False)
         return execute_local(root, args, old)

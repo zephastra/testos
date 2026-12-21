@@ -11,13 +11,23 @@ import yaml
 from .accept import register_accept
 from .agent_commands import register_agent
 from .autonomous import register_flow
+from .form_check import form_check, form_result
+from .load_history import performance_result
+from .local_api import api_check
 from .local_check import register
+from .local_fixture import fixture_copy, fixture_reset
+from .local_load import performance
+from .local_plan import plan_local
+from .local_retest import approve_retest, retest_local, retest_status
+from .local_series import series_result
+from .local_verification import verification_result, verify_local
 from .project_commands import register_center
 from .review import register_review
 from .runtime_commands import register_runtime
 from .start import register_start
 from .ui_connect import connect as connect_ui
 from .ui_inspect import ui_inspect
+from .ui_map import ui_map
 from .ui_tour import ui_tour
 
 app = typer.Typer(help="TestOS command line interface")
@@ -31,7 +41,22 @@ register_runtime(app)
 register_flow(app)
 app.command("ui-inspect")(ui_inspect)
 app.command("ui-tour")(ui_tour)
+app.command("ui-map")(ui_map)
 app.command("ui-connect")(connect_ui)
+app.command("performance")(performance)
+app.command("performance-result")(performance_result)
+app.command("performance-series")(series_result)
+app.command("plan-local")(plan_local)
+app.command("api-check")(api_check)
+app.command("approve-retest")(approve_retest)
+app.command("retest-local")(retest_local)
+app.command("retest-status")(retest_status)
+app.command("form-check")(form_check)
+app.command("form-result")(form_result)
+app.command("fixture-copy")(fixture_copy)
+app.command("fixture-reset")(fixture_reset)
+app.command("verify-local")(verify_local)
+app.command("verification-result")(verification_result)
 
 
 @app.command("performance-compare")
@@ -71,10 +96,17 @@ def performance_lab(
     except (OSError, ValueError, ImportError, RuntimeError) as exc:
         typer.echo(f"INCONCLUSIVE: {exc}", err=True)
         raise typer.Exit(2) from exc
-    typer.echo(json.dumps({
-        "gate": result["gate"], "regressions": result["regressions"],
-        "warnings": result["warnings"], "report": str((folder / "report.html").resolve()),
-    }, ensure_ascii=False))
+    typer.echo(
+        json.dumps(
+            {
+                "gate": result["gate"],
+                "regressions": result["regressions"],
+                "warnings": result["warnings"],
+                "report": str((folder / "report.html").resolve()),
+            },
+            ensure_ascii=False,
+        )
+    )
     raise typer.Exit({"PASS": 0, "BLOCK": 1, "INCONCLUSIVE": 2}[result["gate"]])
 
 
@@ -385,14 +417,30 @@ def mcp_stdio(
         "--project",
         exists=True,
         file_okay=False,
-        help="Bind one trusted Git root for read-only check status.",
+        help="Bind one trusted Git root for check status or an approved retest.",
     ),
+    verification: str = typer.Option("", help="Expose one pinned local verification for review."),
+    verification_sha: str = typer.Option("", "--verification-sha"),
+    local_only: bool = typer.Option(
+        False, "--local-only", help="Only project counts or one pinned result. No execution tools."
+    ),
+    measurement: str = typer.Option(
+        "", help="Bind load, series, ui or form with :ID:SHA and --local-only."
+    ),
+    retest_grant: str = typer.Option("", help="Only expose one local result and its fixed retest."),
 ) -> None:
     """Expose scoped regression tools to external Agents over MCP stdio."""
     try:
         from testos_cli.mcp_server import run as serve
 
-        serve(project=project)
+        serve(
+            project=project,
+            verification=verification,
+            verification_sha=verification_sha,
+            retest_grant=retest_grant,
+            local_only=local_only,
+            measurement=measurement,
+        )
     except ValueError as exc:
         raise typer.BadParameter(str(exc)) from exc
     except ImportError as exc:

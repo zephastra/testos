@@ -11,16 +11,52 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 
-from .exercises import SELECTOR, SNAPSHOT, Exercise, WatchedExercise, discover, exercise
+from .dynamic import DynamicText, approved_pixel_changes, snapshot
+from .exercises import (
+    SELECTOR,
+    SNAPSHOT,
+    CommandExercise,
+    Exercise,
+    WatchedExercise,
+    discover,
+    exercise,
+)
 from .inspection import local_origin, observe
 from .observations import results
+from .session import START, RoleSession, SessionScope
+from .surface import EXTENDED, capture
 
 Record = dict[str, Any]
 AXE_SHA = "880970c081707360e64f34cea25ff91892f5bc95675b0776925b9709dd8a68bb"
 DEFAULT_AXE = "work/ui-tools/node_modules/axe-core/axe.min.js"
 ROUTE = re.compile(r"/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(?:/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*/?)?")
+STATIC_KINDS = {
+    "stylesheet": {".css"},
+    "script": {".js", ".mjs"},
+    "image": {".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".webp", ".avif"},
+    "font": {".woff", ".woff2", ".ttf", ".otf"},
+}
+
+
+def static_kind(path: str, kind: str) -> bool:
+    """Only suggest simple same-origin asset paths with a matching browser resource type."""
+    return (
+        len(path) <= 160
+        and bool(ROUTE.fullmatch(path))
+        and not path.endswith("/")
+        and Path(path).suffix.lower() in STATIC_KINDS.get(kind, set())
+    )
+
+
 ENGINE = Literal["chromium", "firefox", "webkit"]
 THEME = Literal["light", "dark"]
 VIEW = Literal["desktop", "mobile"]
@@ -40,23 +76,66 @@ class Tour(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     version: Literal[1] = 1
     origin: str
-    pages: list[str] = Field(min_length=1, max_length=20)
+    runtime: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+    explore: Literal["state-v1"] | None = None
+    pages: list[str] = Field(min_length=1, max_length=128)
     assets: list[str] = Field(default_factory=list, max_length=80)
-    toggles: list[Toggle | Exercise | WatchedExercise] = Field(default_factory=list, max_length=10)
+    session: SessionScope | None = None
+    toggles: list[Toggle | Exercise | WatchedExercise | CommandExercise] = Field(
+        default_factory=list, max_length=120
+    )
     engines: list[ENGINE] = Field(default=["chromium"], min_length=1, max_length=3)
     themes: list[THEME] = Field(default=["light"], min_length=1, max_length=2)
     views: list[VIEW] = Field(default=["desktop"], min_length=1, max_length=2)
-    depth: int = Field(default=2, ge=0, le=5)
-    max_pages: int = Field(default=6, ge=1, le=20)
+    depth: int = Field(default=2, ge=0, le=10)
+    max_pages: int = Field(default=6, ge=1, le=128)
     discover: bool = False
+    dynamic_text: list[DynamicText] = Field(default_factory=list, max_length=6)
+
     pixels: bool = False
     axe: bool = False
     data_revision: str = Field(default="unspecified", pattern="^[a-zA-Z0-9_-]{1,64}$")
+
+    @model_serializer(mode="wrap")
+    def legacy_scope(self, handler: SerializerFunctionWrapHandler) -> Record:
+        data: Record = handler(self)
+        if self.session is None:
+            data.pop("session", None)
+        if not self.runtime:
+            data.pop("runtime", None)
+        if self.explore is None:
+            data.pop("explore", None)
+        if not self.dynamic_text:
+            data.pop("dynamic_text", None)
+        return data
 
     @model_validator(mode="after")
     def validate_scope(self) -> Self:
         if local_origin(self.origin) != self.origin:
             raise ValueError("Canonical loopback origin required")
+        if any(r.path not in self.pages for r in self.dynamic_text) or len(
+            {(r.path, r.tag, r.ordinal) for r in self.dynamic_text}
+        ) != len(self.dynamic_text):
+            raise ValueError("Dynamic text must use distinct locations on approved pages")
+        if self.session:
+            routes = self.session.routes
+            if (
+                not self.explore
+                or not self.discover
+                or len(self.views) * len(self.themes) != 1
+                or self.pixels
+                or self.dynamic_text
+                or self.axe
+                or self.data_revision == "unspecified"
+                or START in routes
+                or START in self.assets
+                or len(set(routes)) != len(routes)
+                or not set(self.pages) <= set(routes)
+                or set(routes).intersection(self.assets)
+                or any(len(p) > 160 or not ROUTE.fullmatch(p) for p in routes)
+                or any(not any(static_kind(p, k) for k in STATIC_KINDS) for p in self.assets)
+            ):
+                raise ValueError("Invalid isolated role, route or resource scope")
         paths = self.pages + self.assets
         if any(len(p) > 160 or not ROUTE.fullmatch(p) for p in paths):
             raise ValueError("Only simple absolute paths are accepted")
@@ -70,9 +149,39 @@ class Tour(BaseModel):
         ):
             if len(set(values)) != len(values):
                 raise ValueError("Duplicate entries")
-        if sum(t.repeat if isinstance(t, Exercise) else 1 for t in self.toggles) > 12:
+        if (self.runtime and not self.explore) or (self.explore and self.engines != ["chromium"]):
+            raise ValueError("State maps require Chromium")
+        if not self.explore and (
+            max(len(self.pages), self.max_pages) > 20
+            or self.depth > 5
+            or len(self.toggles) > 10
+            or any(isinstance(t, Exercise) and t.kind in EXTENDED for t in self.toggles)
+        ):
+            raise ValueError("State exploration requires explicit opt-in")
+        if (
+            self.explore
+            and (len(self.pages) > 20 or len(self.toggles) > 10)
+            and (len(self.views) * len(self.engines) * len(self.themes) > 1)
+        ):
+            raise ValueError("Use one profile for large maps")
+
+        def cost(t: Toggle | Exercise) -> int:
+            return t.repeat if isinstance(t, Exercise) else 1
+
+        if sum(cost(t) for t in self.toggles) > (120 if self.explore else 12) or any(
+            len(ops) > 10 or sum(cost(t) for t in ops) > 12
+            for p in self.pages
+            if (ops := [t for t in self.toggles if t.path == p])
+        ):
             raise ValueError("Interaction budget exceeded")
         for t in self.toggles:
+            if isinstance(t, CommandExercise) and (
+                not self.explore
+                or not self.discover
+                or self.data_revision == "unspecified"
+                or sum(x.path == t.path for x in self.toggles) != 1
+            ):
+                raise ValueError("Use one isolated command on its page and pin the data revision")
             if isinstance(t, Exercise):
                 continue
             if (t.aria_digest is None) != (t.ordinal is None) or (t.aria_digest and t.dialog_id):
@@ -108,7 +217,7 @@ STRUCTURE = """({pages,ids,dialogs})=>{
  const items=[], links=[];
  for(const e of Array.from(all).slice(0,500)){
    const tag=e.tagName.toLowerCase();
-   const index=tag==='a'?pages.indexOf(e.href):-1;
+   const index=tag==='a'&&!e.hasAttribute('download')?pages.indexOf(e.href):-1;
    if(tag==='a')links.push(index);
    let i=tag==='summary'?ids.indexOf(e.parentElement.dataset.testid):
       tag==='button'?ids.indexOf(e.dataset.testid):-1;
@@ -197,7 +306,9 @@ class Probe:
     def __init__(self, plan: Tour, path: str, mock: dict[str, str] | None, axe: str | None):
         self.plan, self.path, self.mock, self.axe = plan, path, mock, axe
         self.links: list[int] = []
+        self.session: RoleSession | None = None
         self.resources: set[str] = set()
+        self.static: dict[str, str] = {}
         self.info: Record = {}
         self.label_hints: dict[str, str] | None = None
         self.image: bytes | None = None
@@ -208,12 +319,16 @@ class Probe:
         self.gaps: list[str] = []
         self.stage: Callable[[str], None] | None = None
 
-    def allowed(self, url: str, first: bool) -> bool:
+    def allowed(self, url: str, first: bool, kind: str = "") -> bool:
         if first:
             return url == self.plan.origin + self.path
+        if not url.startswith(self.plan.origin + "/"):
+            return False
         path = url.removeprefix(self.plan.origin)
         if path in self.plan.assets:
-            return True
+            return not self.plan.session or static_kind(path, kind)
+        if self.plan.session:
+            return False
         if (
             self.plan.discover
             and len(self.resources) < 40
@@ -222,15 +337,40 @@ class Probe:
             and path not in self.plan.pages
         ):
             self.resources.add(path)
+            if self.plan.explore and static_kind(path, kind):
+                self.static[path] = kind
         return False
 
     async def collect(self, page: Any) -> None:
         if self.stage:
             self.stage("layout")
         operations = [t for t in self.plan.toggles if t.path == self.path]
-        interactive = any(isinstance(t, Exercise) for t in operations)
-        if interactive:
+        interactive = bool(self.plan.explore and operations) or any(
+            isinstance(t, Exercise) for t in operations
+        )
+        rules = [rule for rule in self.plan.dynamic_text if rule.path == self.path]
+        if rules or self.plan.discover:
+            snap = await snapshot(page, rules, self.plan.discover)
+            if snap.get("hints"):
+                self.info["dynamic_candidates"] = [
+                    dict(path=self.path, **hint) for hint in snap["hints"]
+                ]
+            if rules:
+                if "error" in snap:
+                    self.gaps.append(snap["error"])
+                    return
+                self.info["dynamic_text"] = snap["found"]
+                self.initial = snap["hash"]
+        if interactive and not rules:
             self.initial = (await page.evaluate(SNAPSHOT, None))[0]
+        if self.plan.explore:
+            self.info["surface"] = (await capture(page, SELECTOR)).model_dump()
+            self.info["inventory"] = await page.evaluate("""()=>({
+              forms:document.forms.length,
+              canvases:document.querySelectorAll('canvas').length,
+              buttons:document.querySelectorAll('button,input[type=button],input[type=submit],'+
+                '[role=button]').length
+            })""")
         if self.rechecking:
             return
         ids = [t.test_id if isinstance(t, Toggle) else "" for t in operations]
@@ -246,9 +386,13 @@ class Probe:
         self.info.update(state)
         if self.plan.discover or interactive or any(t.ordinal is not None for t in operations):
             offered = candidates(await page.evaluate(CANDIDATES), self.path)
+            if self.plan.session:
+                # Authenticated tours never export application-specific element identifiers.
+                offered = [t for t in offered if t.aria_digest]
             choices = (
-                await discover(page, self.path, self.label_hints)
-                if self.plan.discover or interactive else []
+                await discover(page, self.path, self.label_hints, explore=bool(self.plan.explore))
+                if self.plan.discover or interactive
+                else []
             )
             self.info["candidates"] = [
                 t.model_dump_json(exclude_none=True) for t in [*offered, *choices][:30]
@@ -270,7 +414,9 @@ class Probe:
                 self.info["fields"] = [
                     [i, form, required]
                     for i, form, required in fields[:30]
-                    if type(i) is int and type(form) is int and 0 <= form < 32
+                    if type(i) is int
+                    and type(form) is int
+                    and 0 <= form < 32
                     and type(required) is bool
                 ]
                 positions = await page.evaluate(
@@ -298,10 +444,12 @@ class Probe:
                 elif op.aria_digest and op.ordinal is not None and op in offered:
                     state["items"][op.ordinal][1] = pos
         if self.plan.discover:
-            possible = await page.evaluate("""()=>Array.from(document.links).slice(0,150)
-                .filter(a=>a.origin===location.origin && !a.search && !a.hash && !a.download)
+            possible = await page.evaluate("""()=>Array.from(document.links).slice(0,500)
+                .filter(a=>a.origin===location.origin && !a.search && !a.hash && !a.username &&
+                   !a.password && !a.hasAttribute('download') &&
+                   a.href===location.origin+a.pathname)
                 .map(a=>a.pathname.slice(0,161))""")
-            self.info["suggested_pages"] = list(
+            paths = list(
                 dict.fromkeys(
                     v
                     for v in possible
@@ -311,7 +459,12 @@ class Probe:
                     and v not in self.plan.pages
                     and v not in self.plan.assets
                 )
-            )[:15]
+            )
+            if self.plan.session:
+                scoped = [v for v in paths if v in self.plan.session.routes]
+                self.info["outside_role_count"] = len(paths) - len(scoped)
+                paths = scoped
+            self.info["suggested_pages"] = paths[: 127 if self.plan.explore else 15]
         busy = page.locator('[aria-busy="true"]:visible')
         if await busy.count():
             await asyncio.sleep(0.8)
@@ -349,10 +502,22 @@ class Probe:
             first = await shot()
             hints = await page.evaluate(VISUAL_HINTS)
             await asyncio.sleep(0.12)
-            if first == await shot():
+            second = await shot()
+            stable = first == second
+            if rules:
+                after = await snapshot(page, rules, False)
+                if after.get("hash") != self.initial or after.get("found") != snap["found"]:
+                    self.gaps.append("dynamic_text_unstable")
+                    return
+                changes = 0 if stable else approved_pixel_changes(first, second, snap["found"])
+                stable = changes >= 0
+                if stable:
+                    self.info["dynamic_pixels"] = changes
+            if stable:
                 self.image = first
                 self.info["visual_hints_v1"] = [
-                    [kind, cell] for kind, cell in hints[:12]
+                    [kind, cell]
+                    for kind, cell in hints[:12]
                     if kind in ("clipping", "overlap")
                     and cell in ("NW", "N", "NE", "W", "C", "E", "SW", "S", "SE")
                 ]
@@ -362,6 +527,8 @@ class Probe:
             self.stage("controls")
         checks: list[Record] = []
         self.info["checks"] = checks
+        if self.session and self.session.failure:
+            return
         if interactive:
             self.interacting = True
             await page.context.set_offline(True)
@@ -382,10 +549,29 @@ class Probe:
                     self.gaps.append("control_changed")
                     break
                 try:
-                    reason = await exercise(page, op, action, lambda: self.interrupted)
+                    if self.plan.explore:
+                        action["before"] = (await capture(page, SELECTOR)).state
+                    reason = await exercise(
+                        page, op, action, lambda: self.interrupted, explore=bool(self.plan.explore)
+                    )
                     await asyncio.sleep(0.15)
+                    if self.plan.explore:
+                        action["after"] = (await capture(page, SELECTOR)).state
+                        if (
+                            isinstance(op, CommandExercise)
+                            and action["result"] == "PASS"
+                            and (
+                                action["after"] != action["observed"]
+                                or action["before"] == action["observed"]
+                            )
+                        ):
+                            action["result"] = "UNTESTED"
+                            reason = "command_unstable"
+                        if op.kind == "button":
+                            action["observed"] = action["after"]
                     if self.interrupted:
                         action["result"] = "UNTESTED"
+                        self.gaps.append("interaction_incomplete")
                         break
                     if reason:
                         self.gaps.append(reason)
@@ -428,6 +614,8 @@ class Probe:
                 self.gaps.append("precondition")
                 continue
             try:
+                if self.plan.explore:
+                    check["before"] = (await capture(page, SELECTOR)).state
                 await summary.click(timeout=1200)
                 check["executed"] = True
                 if op.aria_digest:
@@ -437,6 +625,8 @@ class Probe:
                     opened = await element.get_attribute("open", timeout=500) is not None
                 check["opened"] = opened
                 if opened:
+                    if self.plan.explore:
+                        check["observed"] = (await capture(page, SELECTOR)).state
                     after = await page.evaluate(STRUCTURE, args)
                     check["expanded_items"] = after["items"]
                     check["new_controls"] = max(0, after["total"] - state["total"])
@@ -456,6 +646,8 @@ class Probe:
                     closed = op in candidates(await page.evaluate(CANDIDATES), self.path)
                 else:
                     closed = await element.get_attribute("open", timeout=500) is None
+                if self.plan.explore:
+                    check["after"] = (await capture(page, SELECTOR)).state
                 check["closed"] = closed
                 check["result"] = "PASS" if opened and closed else "FAIL"
                 if not closed:
@@ -477,13 +669,20 @@ async def traverse(
     images: dict[str, bytes],
     progress: Callable[[Record], None] | None = None,
     label_hints: dict[str, str] | None = None,
+    session: RoleSession | None = None,
 ) -> Record:
+    if bool(session) != bool(plan.session):
+        raise ValueError("Missing isolated session")
     width, height = SIZES[view]
     queue = deque([(0, 0)])
     seen = {0}
     rows: list[Record] = []
     edges = []
-    while queue and len(rows) < plan.max_pages:
+    # Preserve completed observations and mark the remaining scope on budget exhaustion.
+    deadline = asyncio.get_running_loop().time() + 540
+    while queue and len(rows) < plan.max_pages and not (session and session.failure):
+        if plan.explore and asyncio.get_running_loop().time() >= deadline:
+            break
         index, depth = queue.popleft()
         path = plan.pages[index]
         key = f"{profile}-p{index}"
@@ -504,6 +703,7 @@ async def traverse(
             stage("navigate")
 
         async def visit(target: Probe) -> Record:
+            target.session = session
             context = await browser.new_context(
                 viewport={"width": width, "height": height},
                 color_scheme=theme,
@@ -521,18 +721,28 @@ async def traverse(
                 await context.close()
 
         result = await visit(probe)
-        if probe.interacting:
+        if probe.interacting and not (session and session.failure):
             recheck = Probe(plan, path, mock, None)
             recheck.rechecking = True
             verification = await visit(recheck)
-            recovered = (
-                not verification["gaps"]
+            recovery = dict(
+                loaded=not verification["gaps"]
                 and verification["navigation"] == "loaded"
-                and probe.initial is not None
-                and recheck.initial == probe.initial
+                and not recheck.gaps,
+                snapshot=probe.initial is not None and recheck.initial == probe.initial,
+                surface=not plan.explore
+                or recheck.info.get("surface") == probe.info.get("surface"),
             )
+            recovered = all(recovery.values())
+            if plan.explore and not recovered:
+                probe.info["recovery_mismatch"] = [k for k, ok in recovery.items() if not ok]
             probe.info["fresh_state"] = recovered
             checks = probe.info.get("checks", [])
+            for check in checks:
+                if check.get("expected", {}).get("state") == "command":
+                    # An intentional new field remains until the independent reload.
+                    check["settled"] = check.pop("after", None)
+                    check["after"] = recheck.info.get("surface", {}).get("state")
             if not recovered:
                 probe.gaps.append("restore_failed")
             if result["gaps"] or not recovered:
@@ -550,8 +760,29 @@ async def traverse(
                             "reason": "prior_step",
                         }
                     )
+        if session and session.failure:
+            probe.gaps.append(session.failure)
+            for action in probe.info.get("checks", []):
+                if action["result"] == "PASS":
+                    action["result"] = "UNTESTED"
+        if plan.explore and result["navigation"] != "loaded":
+            for check in probe.info.get("checks", []):
+                if check["result"] == "PASS":
+                    check["result"] = "UNTESTED"
         if plan.discover:
             probe.info["suggested_assets"] = sorted(probe.resources)
+            if plan.explore and probe.static:
+                probe.info["static_candidates"] = probe.static
+        if plan.explore:
+            if "surface" not in probe.info:
+                probe.gaps.append("missing_surface")
+            for check in probe.info.get("checks", []):
+                if check["result"] == "PASS" and (
+                    not all(check.get(k) for k in ("before", "observed", "after"))
+                    or (check["kind"] != "button" and check["before"] != check["after"])
+                ):
+                    check["result"] = "UNTESTED"
+                    probe.gaps.append("state_mismatch")
         result["gaps"].extend(probe.gaps)
         result["actions_executed"] = sum(c["executed"] for c in probe.info.get("checks", []))
         result["assertions_verified"] = sum(
@@ -585,23 +816,31 @@ async def traverse(
                 queue.append((dest, depth + 1))
             edges.append({"from": index, "to": dest, "reason": reason})
     return {
+        **({"explore": plan.explore} if plan.explore else {}),
+        **({"session": session.evidence()} if session else {}),
         "profile": profile,
         "engine_version": browser.version,
         "os": platform.platform(),
         "viewport": [width, height],
         "nodes": rows,
         "edges": edges,
-        "unreached": sorted(set(range(len(plan.pages))) - seen),
+        "unreached": sorted(set(range(len(plan.pages))) - {row["page"] for row in rows}),
     }
 
 
 async def run_tour(
-    plan: Tour, mock: dict[str, str] | None = None,
+    plan: Tour,
+    mock: dict[str, str] | None = None,
     progress: Callable[[Record], None] | None = None,
-    *, label_hints: dict[str, str] | None = None,
+    *,
+    label_hints: dict[str, str] | None = None,
+    chromium_path: str | None = None,
+    allow_session: bool = False,
 ) -> tuple[list[Record], dict[str, bytes]]:
     from playwright.async_api import async_playwright
 
+    if plan.session and (not allow_session or mock is not None or label_hints is not None):
+        raise ValueError("Role sessions require explicit local approval")
     axe = None
     if plan.axe:
         try:
@@ -619,12 +858,20 @@ async def run_tour(
                 for view in plan.views:
                     for theme in plan.themes:
                         profile = f"{name}-{view}-{theme}"
+                        client = None
                         try:
                             if not browser:
                                 browser = await getattr(pw, name).launch(
-                                    headless=True, timeout=15000
+                                    headless=True,
+                                    timeout=15000,
+                                    executable_path=chromium_path if name == "chromium" else None,
                                 )
-                            async with asyncio.timeout(90):
+                            session = None
+                            if plan.session:
+                                client = await pw.request.new_context()
+                                session = RoleSession(plan.origin, plan.session, client)
+                                await session.open()
+                            async with asyncio.timeout(600 if plan.explore else 90):
                                 runs.append(
                                     await traverse(
                                         browser,
@@ -637,11 +884,13 @@ async def run_tour(
                                         images,
                                         progress,
                                         label_hints,
+                                        session,
                                     )
                                 )
                         except Exception as exc:
                             runs.append(
                                 {
+                                    **({"explore": plan.explore} if plan.explore else {}),
                                     "profile": profile,
                                     "unavailable": type(exc).__name__,
                                     "nodes": [],
@@ -649,6 +898,9 @@ async def run_tour(
                                     "unreached": list(range(len(plan.pages))),
                                 }
                             )
+                        finally:
+                            if client is not None:
+                                await client.dispose()
             finally:
                 if browser:
                     await browser.close()

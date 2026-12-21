@@ -16,7 +16,7 @@ from testos_gui.tour import Tour, fixtures, run_tour
 from testos_kernel.ui_review import RULESET, review
 
 from .agent_hook import digest, read
-from .ui_report import compare, fingerprint, render, validate_previous
+from .ui_report import compare, fingerprint, render, validate_previous, validate_replay
 
 Record = dict[str, Any]
 
@@ -59,6 +59,18 @@ def diagnose(findings: list[Record]) -> Record:
             .json()
         )
         return value
+
+
+def pin_map(plan: Tour) -> tuple[Tour, str | None]:
+    if not plan.explore:
+        return plan, None
+    from .local_verification import browser_pin
+
+    engine, executable = browser_pin()
+    runtime = digest(engine)
+    if plan.runtime and runtime != plan.runtime:
+        raise ValueError("Browser changed. Review a new discovery plan")
+    return Tour.model_validate(dict(plan.model_dump(), runtime=runtime)), executable
 
 
 def signature(plan: Tour, sample: bool) -> str:
@@ -107,7 +119,17 @@ def execute(
     baseline_sha: str = "",
     previous: Record | None = None,
     ai: bool = False,
+    *,
+    chromium_path: str | None = None,
+    allow_session: bool = False,
 ) -> tuple[Path, Record, str]:
+    if plan.session and (not allow_session or sample or ai):
+        raise ValueError("Isolated test session requires approval")
+    if plan.explore:
+        current, executable = pin_map(plan)
+        if plan != current or (chromium_path and chromium_path != executable):
+            raise ValueError("Unpinned exploration")
+        chromium_path = executable
     plan_hash = signature(plan, bool(sample))
     approved = None
     if baseline:
@@ -122,7 +144,14 @@ def execute(
         previous["plan_hash"] != plan_hash or previous.get("baseline") != baseline_sha
     ):
         raise ValueError("复测必须使用相同计划与视觉基线")
-    runs, images = asyncio.run(run_tour(plan, fixtures(sample == "broken") if sample else None))
+    mock = fixtures(sample == "broken") if sample else None
+    runs, images = asyncio.run(
+        run_tour(plan, mock, chromium_path=chromium_path, allow_session=True)
+        if plan.session
+        else run_tour(plan, mock, chromium_path=chromium_path)
+        if chromium_path
+        else run_tour(plan, mock)
+    )
     for run in runs:
         for node in run["nodes"]:
             key = node["key"]
@@ -174,6 +203,7 @@ def execute(
         "report_sha256": sha,
         "status": data["status"],
         "observations": data["findings"],
+        **({"map": data["state_map"]["counts"]} if "state_map" in data else {}),
         "failed_checks": [
             {
                 "profile_page": node["key"],
@@ -209,6 +239,7 @@ def wait_for_signal(folder: Path, sha: str, seconds: int) -> bool:
 
 def ui_tour(
     plan_file: Path | None = typer.Option(None, "--plan"),
+    explore: str = typer.Option("", "--explore", help="Preview a local state map from one URL"),
     approve: str = typer.Option("", "--approve"),
     sample: str = typer.Option("", "--sample"),
     matrix: bool = typer.Option(False, "--matrix"),
@@ -219,10 +250,13 @@ def ui_tour(
     replay_sha: str = typer.Option("", "--replay-sha"),
     ai: bool = typer.Option(False, "--diagnose"),
     watch: int = typer.Option(0, "--watch", min=0, max=600),
+    test_session: bool = typer.Option(
+        False, "--test-session", help="Allow an isolated, approved test role"
+    ),
 ) -> None:
     """Preview a local UI plan, approve its hash, or use --sample clean|broken|fixed."""
     if (
-        bool(plan_file) == bool(sample)
+        sum(map(bool, (plan_file, sample, explore))) != 1
         or sample not in ("", "broken", "clean", "fixed")
         or matrix
         and not sample
@@ -231,10 +265,15 @@ def ui_tour(
         or watch
         and sample
     ):
-        raise typer.BadParameter("Check plan/sample, matrix and baseline/replay SHA options")
+        raise typer.BadParameter("Check plan/explore/sample, matrix and baseline/replay SHA")
     try:
-        if plan_file:
-            plan = Tour.model_validate(read(plan_file))
+        if explore:
+            from .ui_client import prepare
+
+            initial, _ = prepare(dict(url=explore, explore="state-v1", action="discover"))
+            plan, _ = pin_map(initial)
+        elif plan_file:
+            plan, _ = pin_map(Tour.model_validate(read(plan_file)))
         else:
             plan = Tour.model_validate(
                 {
@@ -250,31 +289,46 @@ def ui_tour(
                 }
             )
         sha = signature(plan, bool(sample))
+        if plan.session and (watch or ai):
+            raise ValueError("Role sessions cannot use watch or remote diagnosis")
         if not sample and not approve:
             typer.echo(plan.model_dump_json(indent=2))
-            typer.echo("仅可信隔离站点。确认所有 GET、折叠操作、截图和预算后使用 --approve " + sha)
+            if plan.session:
+                typer.echo("仅隔离测试适配器，GET /__testos__/session 需 --test-session")
+            typer.echo("仅可信隔离站点。确认所有 GET、操作、截图和预算后使用 --approve " + sha)
             return
         if not sample and sha != approve:
             raise ValueError("计划审批摘要不符")
-        original = validate_previous(replay, replay_sha, sha) if replay else None
+        if bool(plan.session) != test_session:
+            raise ValueError("Mismatch between plan and --test-session")
+        original = validate_replay(replay, replay_sha, sha) if replay else None
         for attempt in range(2):
             folder, data, report_sha = execute(
-                plan, evidence_dir, sample, baseline, baseline_sha, original, ai and not attempt
+                plan,
+                evidence_dir,
+                sample,
+                baseline,
+                baseline_sha,
+                original,
+                ai and not attempt,
+                allow_session=test_session,
             )
             typer.echo(
                 f"{data['status']} {data.get('retest', '')} {(folder / 'report.html').resolve()}"
             )
             typer.echo(f"SHA256 {report_sha}")
+            if "state_map" in data:
+                typer.echo(json.dumps(data["state_map"]["counts"]))
             if attempt or not watch or data["status"] != "REVIEW":
                 break
             typer.echo("等待外部 Agent 写入 retest.request，最多自动复测一次")
             if not wait_for_signal(folder, report_sha, watch):
                 typer.echo("未收到匹配的修复信号，保留原结论")
                 break
-            original = validate_previous(folder, report_sha, sha)
+            original = validate_replay(folder, report_sha, sha)
         if data.get("retest") == "NOT_COMPARABLE":
             raise typer.Exit(2)
         raise typer.Exit({"OBSERVED": 0, "REVIEW": 1, "INCOMPLETE": 2}[data["status"]])
-    except (ValueError, KeyError, OSError, ImportError) as exc:
+    except (ValueError, TypeError, KeyError, OSError, ImportError) as exc:
         typer.echo(f"无法执行：请核对计划、依赖和证据摘要 ({type(exc).__name__})", err=True)
         raise typer.Exit(2) from exc

@@ -1,0 +1,105 @@
+{
+  "version": 2,
+  "steps": [
+    {
+      "source": "sample_policy_v1",
+      "role": "editor",
+      "page": "/new",
+      "submit": "/save/new",
+      "readback": "/summary",
+      "form_id": "change",
+      "output_id": "sum",
+      "fields": {
+        "id": 3,
+        "score": 7,
+        "note": "case-text"
+      },
+      "table": "samples",
+      "key": "id",
+      "column": "score",
+      "api_field": [
+        "sum"
+      ],
+      "metric": "total",
+      "operation": "create",
+      "record": 3,
+      "before": null,
+      "after": 7,
+      "expected_status": 200,
+      "journey": {
+        "entry": "/home",
+        "form_link": "add",
+        "result_link": "overview",
+        "result": "/overview",
+        "output_id": "counted",
+        "sample": "demo"
+      }
+    },
+    {
+      "source": "sample_policy_v1",
+      "role": "editor",
+      "page": "/edit",
+      "submit": "/save/edit",
+      "readback": "/summary",
+      "form_id": "change",
+      "output_id": "sum",
+      "fields": {
+        "id": 3,
+        "score": 4,
+        "note": "case-text"
+      },
+      "table": "samples",
+      "key": "id",
+      "column": "score",
+      "api_field": [
+        "sum"
+      ],
+      "metric": "total",
+      "operation": "update",
+      "record": 3,
+      "before": 7,
+      "after": 4,
+      "expected_status": 200,
+      "journey": {
+        "entry": "/home",
+        "form_link": "edit",
+        "result_link": "overview",
+        "result": "/overview",
+        "output_id": "counted",
+        "sample": "demo"
+      }
+    },
+    {
+      "source": "sample_policy_v1",
+      "role": "editor",
+      "page": "/remove",
+      "submit": "/save/remove",
+      "readback": "/summary",
+      "form_id": "change",
+      "output_id": "sum",
+      "fields": {
+        "id": 3
+      },
+      "table": "samples",
+      "key": "id",
+      "column": "score",
+      "api_field": [
+        "sum"
+      ],
+      "metric": "total",
+      "operation": "delete",
+      "record": 3,
+      "before": 4,
+      "after": null,
+      "expected_status": 200,
+      "journey": {
+        "entry": "/home",
+        "form_link": "remove",
+        "result_link": "overview",
+        "result": "/overview",
+        "output_id": "counted",
+        "sample": "demo"
+      }
+    }
+  ]
+}

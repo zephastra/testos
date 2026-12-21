@@ -6,9 +6,7 @@ from .operations import operation_urls, operations_for
 
 
 def compile_scenario(scenario: PerformanceScenario) -> str:
-    stages = [
-        {"duration": stage.duration, "target": stage.target} for stage in scenario.stages
-    ]
+    stages = [{"duration": stage.duration, "target": stage.target} for stage in scenario.stages]
     operations = operations_for(scenario)
     thresholds: dict[str, list[str]] = {}
     for slo in scenario.slo:
@@ -22,9 +20,18 @@ def compile_scenario(scenario: PerformanceScenario) -> str:
     }
 
     if operations:
+        receipt = (
+            ", testos_sample: String(__VU) + '-' + String(__ITER)"
+            if scenario.driver_options.get("receipt_clock")
+            else ""
+        )
+        policy = (
+            " responseCallback: http.expectedStatuses({min: 200, max: 299})," if receipt else ""
+        )
         vu_tag = (
-            ", {testos_vu: String(__VU)}"
-            if scenario.driver_options.get("min_participating_vus") else ""
+            ", {testos_vu: String(__VU)" + receipt + "}"
+            if scenario.driver_options.get("min_participating_vus")
+            else ""
         )
         # With the stages shortcut k6 reads the initial count from top-level vus.
         options["vus"] = scenario.stages[0].target
@@ -47,7 +54,7 @@ export default function () {{
   for (let index = 0; index < steps.length; index++) {{
     const step = steps[index];
     const response = http.get(step.url, {{
-      timeout: '5s', redirects: 0, tags: {{ name: step.id, operation: step.id }},
+      timeout: '5s', redirects: 0,{policy} tags: {{ name: step.id, operation: step.id{receipt} }},
     }});
     const statusOk = response.status >= 200 && response.status < 300;
     const assertionOk = statusOk && String(response.body || '').includes(step.contains);
@@ -64,7 +71,7 @@ export default function () {{
       }} catch (_) {{ consistent = false; }}
     }}
     const result = !statusOk ? 1 : !assertionOk ? 2 : !consistent ? 3 : 0;
-    operationResult.add(result, {{ operation: step.id }});
+    operationResult.add(result, {{ operation: step.id{receipt} }});
     if (result !== 0 || index === steps.length - 1) {{
       workflowFailed.add(result !== 0{vu_tag});
     }}

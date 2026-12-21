@@ -33,7 +33,11 @@ def selected_binary() -> str:
 
 
 class K6Runner:
-    def __init__(self, binary: str | None = None) -> None:
+    def __init__(
+        self, binary: str | None = None, *, isolated: bool = False, capture_cpu: bool = False
+    ) -> None:
+        self.capture_cpu = capture_cpu
+        self.isolated = isolated
         self.binary: str = binary or os.getenv("K6_BIN") or selected_binary()
 
     def run(
@@ -50,6 +54,29 @@ class K6Runner:
         script_path.write_text(script, encoding="utf-8")
 
         env = os.environ.copy()
+        config_args = []
+        if self.isolated:
+            # Local professional runs must not inherit k6 options or a proxy.
+            env = {
+                k: v
+                for k, v in env.items()
+                if k.upper()
+                in {
+                    "SYSTEMROOT",
+                    "PATH",
+                    "TMP",
+                    "TEMP",
+                    "TMPDIR",
+                    "LANG",
+                    "HOME",
+                    "USERPROFILE",
+                }
+            }
+            env["K6_NO_USAGE_REPORT"] = "true"
+            config = context.workdir / "k6-local.json"
+            with config.open("x", encoding="utf8") as stream:
+                stream.write("{}")
+            config_args = ["--config", str(config), "--no-usage-report", "--address", ""]
         env["TARGET_URL"] = str(scenario.target_url)
 
         timed_out = False
@@ -57,18 +84,23 @@ class K6Runner:
         generator_cpu_max: float | None = None
         cpu_sustained_current_seconds = 0.0
         cpu_sustained_max_seconds: float | None = None
+        samples: list[tuple[float, float, float]] = []
+        if self.capture_cpu:
+            psutil.cpu_percent(interval=None)  # Prime the per-thread counters before measuring.
         last_cpu_sample_at = time.monotonic()
         measurement_start = scenario.measurement.start_after_seconds
         measurement_end = measurement_start + scenario.steady_state_seconds
 
-        with stdout_path.open("w", encoding="utf-8") as stdout, stderr_path.open(
-            "w", encoding="utf-8"
-        ) as stderr:
+        with (
+            stdout_path.open("w", encoding="utf-8") as stdout,
+            stderr_path.open("w", encoding="utf-8") as stderr,
+        ):
             process_started_at = time.monotonic()
             process = subprocess.Popen(
                 [
                     self.binary,
                     "run",
+                    *config_args,
                     "--summary-export",
                     str(summary_path),
                     "--out",
@@ -79,36 +111,44 @@ class K6Runner:
                 stderr=stderr,
                 env=env,
             )
-            while process.poll() is None:
-                if context.cancel_event.is_set():
-                    cancelled = True
-                    process.terminate()
-                    break
-                if time.time() >= context.deadline.timestamp():
-                    timed_out = True
-                    process.terminate()
-                    break
-                sampled_at = time.monotonic()
-                elapsed_seconds = sampled_at - process_started_at
-                sample_seconds = sampled_at - last_cpu_sample_at
-                last_cpu_sample_at = sampled_at
-                if measurement_start <= elapsed_seconds < measurement_end:
-                    cpu = psutil.cpu_percent(interval=None) / 100.0
-                    generator_cpu_max = max(generator_cpu_max or 0.0, cpu)
-                    if cpu > scenario.validity.generator_cpu_max:
-                        cpu_sustained_current_seconds += sample_seconds
-                    else:
-                        cpu_sustained_current_seconds = 0.0
-                    cpu_sustained_max_seconds = max(
-                        cpu_sustained_max_seconds or 0.0, cpu_sustained_current_seconds
-                    )
-                time.sleep(0.05)
-
             try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=5)
+                while process.poll() is None:
+                    if context.cancel_event.is_set():
+                        cancelled = True
+                        break
+                    if time.time() >= context.deadline.timestamp():
+                        timed_out = True
+                        break
+                    sampled_at = time.monotonic()
+                    elapsed_seconds = sampled_at - process_started_at
+                    sample_seconds = sampled_at - last_cpu_sample_at
+                    last_cpu_sample_at = sampled_at
+                    if measurement_start <= elapsed_seconds < measurement_end:
+                        cpu = psutil.cpu_percent(interval=None) / 100.0
+                        if self.capture_cpu:
+                            samples.append((elapsed_seconds, sample_seconds, cpu))
+                        generator_cpu_max = max(generator_cpu_max or 0.0, cpu)
+                        if cpu > scenario.validity.generator_cpu_max:
+                            cpu_sustained_current_seconds += sample_seconds
+                        else:
+                            cpu_sustained_current_seconds = 0.0
+                        cpu_sustained_max_seconds = max(
+                            cpu_sustained_max_seconds or 0.0, cpu_sustained_current_seconds
+                        )
+                    time.sleep(0.05)
+
+            finally:
+                if process.poll() is None:
+                    process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+
+        if self.capture_cpu:
+            with (context.workdir / "generator.json").open("x", encoding="utf8") as stream:
+                json.dump(samples, stream, allow_nan=False, separators=(",", ":"))
 
         return K6RunResult(
             summary_path=summary_path,

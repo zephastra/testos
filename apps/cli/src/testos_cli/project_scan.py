@@ -175,6 +175,7 @@ def scan(
     *,
     inventory: dict[str, bytes] | None = None,
     http: list[dict[str, str]] | None = None,
+    openapi: list[Path] | None = None,
     progress: Callable[[str, int, int], None] | None = None,
 ) -> Record:
     root = root.resolve(strict=True)
@@ -253,6 +254,14 @@ def scan(
             ext = path.suffix.lower()
             if name.startswith(".") or PRIVATE.search(rel):
                 continue
+            if (
+                openapi is not None
+                and len(openapi) < 5
+                and name.lower() in {"openapi.json", "swagger.json"}
+                and not path.is_symlink()
+                and path.resolve() == path
+            ):
+                openapi.append(path)
             resource = (
                 (rel in extra and ext in {".json", ".csv", ".html", ".xml", ".yaml", ".yml"})
                 or (ext == ".html" and "templates" in path.parts)

@@ -2,6 +2,8 @@
 
 from typing import Any
 
+from .ui_map import state_map
+
 Record = dict[str, Any]
 RULESET = "ui-1"
 RULES = {
@@ -52,6 +54,9 @@ def review(runs: list[Record], pages: int) -> Record:
             if "-desktop-" in run["profile"] and not n["gaps"]:
                 desktop[n["key"]] = n["metrics"].get("overflow_px")
     for run in runs:
+        session = run.get("session")
+        if session and session["failure"]:
+            gaps.append({"key": run["profile"], "reason": session["failure"]})
         for page in run["unreached"]:
             gaps.append({"key": run["profile"], "reason": f"unreached:p{page}"})
         if run.get("unavailable"):
@@ -80,7 +85,14 @@ def review(runs: list[Record], pages: int) -> Record:
                         "key": key,
                         "ordinal": i,
                         "control": tag,
-                        "method": "点击并检查已确认的状态变化"
+                        "method": "选择命令并核对新增字段、选项复位及重新加载"
+                        if check.get("expected", {}).get("state")=="command"
+                        else "切换单选项并复原" if check.get("kind")=="radio"
+                        else "核对日期或时间约束并复原" if check.get("kind") in ("date","time")
+                        else "切换选项卡并恢复选择" if check.get("kind")=="tab"
+                        else "拖动滑块并核对恢复" if check.get("kind")=="range"
+                        else "验证原生输入边界并还原" if check.get("kind") in ("length","number")
+                        else "点击并检查已确认的状态变化"
                         if check.get("kind") == "button"
                         else "用合成值试填或切换后恢复初始状态"
                         if "expected" in check
@@ -147,6 +159,7 @@ def review(runs: list[Record], pages: int) -> Record:
                 if value:
                     findings.append({"key": key, "rule": rule, "value": value})
     return {
+        **({"state_map": state_map(runs)} if any(r.get("explore") for r in runs) else {}),
         "ruleset": RULESET,
         "findings": findings,
         "coverage": totals,

@@ -1,4 +1,4 @@
-"""Desktop-only bounded, explicitly approved loopback HTTP measurements."""
+"""Local bounded, explicitly approved loopback HTTP measurements."""
 
 import hashlib
 import json
@@ -20,17 +20,50 @@ from .engine_store import packages
 from .project_scan import Record, fingerprint
 
 
-def dispatch(home: Path, req: Record) -> Record:
-    url = req["url"]
-    options = req["quick"]
+def local_path(url: str) -> str:
     if not re.fullmatch(
         r"http://127\.0\.0\.1:[1-9][0-9]{0,4}(?:/[a-zA-Z0-9_-][a-zA-Z0-9_./-]*|/)?", url
     ):
         raise ValueError("Only HTTP on 127.0.0.1 with an explicit port")
     parsed = urlsplit(url)
     path = parsed.path or "/"
-    if not parsed.port or parsed.port < 1024 or len(path) > 160:
+    if (
+        not parsed.port
+        or parsed.port < 1024
+        or len(path) > 160
+        or "//" in path
+        or {".", ".."} & set(path.split("/"))
+    ):
         raise ValueError("Invalid loopback port or path")
+    return path
+
+
+def bind_engine(adapter: K6Adapter) -> Record:
+    probe = adapter.probe()
+    if not probe.available or not probe.fingerprint or not probe.version:
+        raise ValueError("k6 unavailable · 请在驱动中心检查 k6")
+    executable = shutil.which(adapter.engine.runner.binary)
+    if not executable:
+        raise ValueError("k6 unavailable")
+    binary = Path(executable).resolve(strict=True)
+    adapter.configure({"executable_path": str(binary)})
+
+    def engine_sha() -> str:
+        with binary.open("rb") as stream:
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+
+    return dict(
+        driver=adapter.manifest.version,
+        version=probe.version,
+        engine=probe.fingerprint,
+        sha256=engine_sha(),
+    )
+
+
+def dispatch(home: Path, req: Record) -> Record:
+    url = req["url"]
+    options = req["quick"]
+    path = local_path(url)
     if set(options) != {"users", "seconds", "p95", "errors", "contains"}:
         raise ValueError("Invalid measurement")
     for field, low, high in (
@@ -78,33 +111,18 @@ def dispatch(home: Path, req: Record) -> Record:
             and name not in ("K6_NO_USAGE_REPORT", "K6_BIN", "K6_HOME", "K6_CATALOG")
         ):
             del os.environ[name]
-    probe = adapter.probe()
-    if not probe.available or not probe.fingerprint or not probe.version:
-        raise ValueError("k6 unavailable · 请在驱动中心检查 k6")
-    executable = shutil.which(adapter.engine.runner.binary)
-    if not executable:
-        raise ValueError("k6 unavailable")
-    binary = Path(executable).resolve(strict=True)
-    adapter.configure({"executable_path": str(binary)})
-
-    def engine_sha() -> str:
-        with binary.open("rb") as stream:
-            return hashlib.file_digest(stream, "sha256").hexdigest()
-
+    engine = bind_engine(adapter)
     spec = plan.model_dump(mode="json", exclude={"created_at"})
     request = ExecutionRequest(kind="performance", spec=spec)
     adapter.validate(request)
     binding = dict(
-        driver=adapter.manifest.version,
-        version=probe.version,
-        engine=probe.fingerprint,
-        sha256=engine_sha(),
+        **engine,
         node="desktop-loopback",
         spec=spec,
     )
     digest = fingerprint(binding)
     if req["op"] == "quick_preview":
-        return dict(digest=digest, version=probe.version)
+        return dict(digest=digest, version=engine["version"])
     if req["op"] != "quick_run" or req.get("approved") != digest:
         raise ValueError("Plan or k6 changed. Review again.")
 
@@ -124,7 +142,7 @@ def dispatch(home: Path, req: Record) -> Record:
     (directory / "plan.json").write_text(json.dumps(binding), "utf8")
     adapter.prepare(ctx)
     try:
-        if adapter.probe().fingerprint != probe.fingerprint or engine_sha() != binding["sha256"]:
+        if bind_engine(adapter) != engine:
             raise ValueError("k6 changed")
         result = adapter.execute(ctx, request)
         obs = result.performance

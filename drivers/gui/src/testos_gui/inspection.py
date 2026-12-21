@@ -112,7 +112,7 @@ async def observe(
             reason = "blocked_navigation"
         elif probe and probe.interacting:
             reason = "blocked_interaction"
-        elif probe and not probe.allowed(req.url, requests == 1):
+        elif probe and not probe.allowed(req.url, requests == 1, req.resource_type):
             reason = "blocked_path"
         if reason:
             if probe and probe.interacting:
@@ -126,6 +126,13 @@ async def observe(
             return
         pending += 1
         try:
+            if probe and probe.session:
+                try:
+                    await probe.session.serve(route, requests==1)
+                except Exception:
+                    probe.session.stop("session_transport_failure")
+                    raise
+                return
             if probe and probe.mock is not None:
                 body = probe.mock.get(urlsplit(req.url).path)
                 await route.fulfill(
@@ -185,8 +192,13 @@ async def observe(
             ):
                 raise ValueError("invalid browser measurements")
             metrics = dict(zip(FIELDS, values, strict=True))
-            if probe and navigation == "loaded" and page.url == url:
-                await probe.collect(page)
+            if (probe and navigation == "loaded" and page.url == url
+                and not (probe.session and probe.session.failure)):
+                if probe.session and (pending or counts["over_budget"] or
+                    any(code.startswith("blocked_") for code in counts)):
+                    probe.session.stop("session_resource_incomplete")
+                else:
+                    await probe.collect(page)
     except Exception:
         navigation = "incomplete"
     gaps = [name for name in counts if name.startswith("blocked_") or name == "over_budget"]

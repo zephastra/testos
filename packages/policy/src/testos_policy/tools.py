@@ -144,6 +144,12 @@ def _validate_schema_value(value: object, schema: dict[str, object], path: str) 
 ToolHandler = Callable[[ToolInvocation, AccessContext], object]
 
 
+def tool_result_digest(result: object) -> str:
+    """Canonical representation shared by execution and offline receipt verification."""
+    canonical = json.dumps(result, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 def _invocation_digest(invocation: ToolInvocation) -> str:
     payload = {
         "request_hash": agent_request_hash(invocation.request),
@@ -343,11 +349,7 @@ class ToolExecutor:
             with self._lock:
                 self._tool_calls[tool.name] = self._tool_calls.get(tool.name, 0) + 1
             result = handler(invocation, context)
-            digest = hashlib.sha256(
-                json.dumps(result, sort_keys=True, separators=(",", ":"), default=str).encode(
-                    "utf-8"
-                )
-            ).hexdigest()
+            digest = tool_result_digest(result)
             self.budget.settle(reservation_id)
             reservation_id = None
             return self._finish(
