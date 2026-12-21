@@ -359,3 +359,27 @@
   .wf details.wf-box { padding: 10px 14px; }
   .wf-scroll { min-height: 260px; }
 }
+
+.wf-local, .wf-local fieldset, .wf-local label {display:grid; gap:8px; min-width:0}
+.wf-local {overflow-wrap:anywhere}
+.wf-local fieldset {margin:0; padding:0; border:0; gap:12px}
+.wf-local fieldset>strong {border-top:1px solid var(--border); padding-top:12px}
+.wf-local .wf-local-pair {display:grid; grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.wf-local small,.wf-local-read p {color:var(--muted); line-height:1.6; font-size:12px}
+.wf-local input:not([type=checkbox]), .wf-local select,.wf-local textarea {min-width:0; width:100%}
+.wf-local .button input[hidden] {display:none}
+.wf-local pre,.wf-local-scope,.wf-local-read code {display:block; white-space:pre-wrap; overflow-wrap:anywhere;
+  font-size:12px; line-height:1.6; padding:10px; background:var(--primary-soft); border-radius:8px; margin:8px 0}
+.wf-local pre,.wf-local-scope {max-height:32vh;overflow:auto}
+.wf-local-read summary,.wf-local summary {cursor:pointer;color:var(--primary);margin-block:8px}
+
+.wf-reviewed-node {margin-block:12px;overflow-wrap:anywhere;line-height:1.65}
+.wf-reviewed-node .wf-local-scope {max-height:none}
+.wf-reviewed-node>small {display:block;color:var(--muted)}
+
+.wf-sequence {display:grid; min-width:0; gap:12px; overflow-wrap:anywhere}
+.wf-sequence p {margin:0; font-size:13px; line-height:1.6; color:var(--muted)}
+.wf-sequence details[open]>*+* {margin-top:10px}
+.wf-sequence code {display:block; white-space:pre-wrap; font-size:12px; overflow-wrap:anywhere}
+.wf-sequence .wf-bounds {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px}
+.wf-sequence [role=status] {border-left:2px solid currentColor; padding-left:10px}

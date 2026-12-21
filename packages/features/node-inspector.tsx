@@ -2,7 +2,7 @@
 import {useState, useLayoutEffect, type ReactNode} from "react";
 import {X, Trash2, Play, Bot, LockKeyhole, Settings2, FileText, ArrowDownToLine, ArrowUpFromLine} from "lucide-react";
 import {translate as tr} from "@testos/i18n";
-import {capabilities, nodeGroups, type Step, type Proof, type Asset} from "@testos/platform/workflow";
+import {capabilities, stepDriver, nodeGroups, type Step, type Proof, type Asset} from "@testos/platform/workflow";
 
 import {inputKindsFor, inputLabels, inputUsage, type InputKind} from "@testos/platform/inputs";
 
@@ -37,7 +37,7 @@ export function NodeInspector({configureInput,node,nodes,icon,proof,time,partial
   return <>
     <header className="node-header" data-group={spec.group}>
       {icon}
-      <div><strong>{tr(spec.title)}</strong><small>{tr(nodeGroups[spec.group])} · {spec.driver}</small></div>
+      <div><strong>{tr(spec.title)}</strong><small>{tr(nodeGroups[spec.group])} · {stepDriver(node)}</small></div>
       <button onClick={settings} title={tr("工作流属性")} aria-label={tr("编辑工作流属性")}><Settings2 size={16}/></button>
       <button aria-label={tr("收起属性")} onClick={close}><X size={16}/></button>
     </header>

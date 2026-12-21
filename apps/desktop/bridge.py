@@ -89,6 +89,23 @@ def evidence(root: Path, path: Path, report: Record) -> Record:
 
 def dispatch(req: Record) -> Any:
     op = req["op"]
+    if op=="professional" and req.get("action")=="form_suggest":
+        from testos_cli.form_suggest import AnonymousForm, suggest
+        sys.path.insert(0,str(BASE))
+        import local_models
+
+        folder=history_file().parent
+        active=local_models.profiles({"op":"models"},folder)["active"]
+        if not active:
+            raise ValueError("请先在设置中添加默认模型")
+        provider=local_models.profiles({"op":"assistant","id":active},folder)
+        return suggest(AnonymousForm.model_validate(req["form"]),provider,req.get("approved",""))
+    if op == "professional":
+        if (BASE / "modules" / "browsers").is_dir():
+            os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(BASE / "modules" / "browsers")
+        from testos_cli.professional import dispatch as professional
+
+        return professional(history_file().parent, req)
     if op in ("quick_preview", "quick_run"):
         from testos_cli.quick_performance import dispatch as measure
         return measure(history_file().parent, req)

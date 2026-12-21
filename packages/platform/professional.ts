@@ -1,0 +1,57 @@
+import type { Proof, Step } from "./workflow";
+
+export const profiles = {
+  steady: "恒定负载",
+  step: "阶梯负载",
+  stress: "渐增压力",
+  spike: "突发负载",
+  soak: "稳定性观测",
+} as const;
+export type Profile = keyof typeof profiles;
+export type LocalResult = {
+  id: string;
+  plan: string;
+  gate: "PASS" | "BLOCK" | "INCONCLUSIVE";
+  release: "UNDECIDED";
+  lifecycle?: {operation:"create"|"update"|"delete";business:string}[];
+  discrepancies?: string[];
+  steps?: { ui: string; api: string; load: string };
+  recovery?: string;
+  consistency?: string[];
+  data_changed?: boolean | null;
+  gaps?: number;
+  validity?: string;
+  performance?: string;
+  response?: string;
+  requests?: number;
+  p95_ms?: number;
+  segments?: LocalResult[];
+  between_windows_seconds?: (number | null)[];
+  measured_seconds?: number;
+  requested?: number;
+  parts?: string[];
+};
+export type Pin = {kind:"verification"|"load"|"series"|"form";id:string;sha:string};
+export type Probe = {digest:string;version:string;review?:string;scope?:string;proof?:Proof};
+type Page = {root:string;origin:string;page:string;assets:string[]};
+type Draft = {inventory:{tests:number;rules:number};gaps:string[];api?:{steps:{path:string;fields:Record<string,string>}[]}};
+type Discovery = {
+  ui:Record<string,unknown>;
+  discovery:{actions:number;gaps:number;suggested_assets:string[];dynamic_candidates:Record<string,unknown>[]};
+};
+export type FormAdvice = {
+  status: "PREVIEW"|"DRAFT"|"CLARIFY"; digest?:string; model?:string; destination?:string;
+  proposal?:{initial:number|null; edited:number|null; expectation:"sum"|"count"|"unknown";question:string};
+};
+export type LocalTools = {
+  suggest?:(form:{requirement:string;minimum:number;maximum:number;controls:string[]},approved?:string)=>Promise<FormAdvice>;
+  scan:(p:Page)=>Promise<Draft>;
+  preview:(p:Page)=>Promise<{digest:string;version:string}>;
+  discover:(p:Page,approved:string)=>Promise<Discovery>;
+  open:(root:string, ref:string)=>Promise<{plan:Record<string,unknown>;fixture:string}>;
+  save:(root:string,text:string,fixture:string)=>Promise<Pick<Step,"url"|"ref">>;
+  result:(root:string,pin:Pin)=>Promise<LocalResult & {mcp:boolean}>;
+};
+export function needsProbe(n:Step) {
+  return !!n.quick || n.kind==="verification";
+}

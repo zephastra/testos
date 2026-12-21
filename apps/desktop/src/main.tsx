@@ -1,4 +1,5 @@
 import { ProjectProvider, ProjectSurface } from "@testos/features/project-space";
+import { localTools, professional } from "./professional";
 import { WindowControls } from "./WindowControls";
 import { Shell } from "@testos/features/layout";
 import { ExtensionCenter } from "@testos/features/extensions";
@@ -178,7 +179,9 @@ function App() {
           ) : tab === 10 ? (
             <NewTest key={JSON.stringify([root,ui.taskGoal])} initialGoal={ui.taskGoal}
               projectName={p?.project} projectRoot={root}
-              measure={async(n,approved)=>{
+              localTools={localTools}
+              measure={async(n,approved,projectRoot)=>{
+                if(n.quick?.profile||n.kind==="verification")return professional(n,approved,projectRoot);
                 const r=await call(approved?"quick_run":"quick_preview",{url:n.url,quick:n.quick,approved});
                 if(!approved)return r;
                 if(r.plan!==approved||!r.id||!r.sha)throw Error("Invalid measurement");

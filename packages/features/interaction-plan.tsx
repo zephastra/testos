@@ -6,6 +6,7 @@ import type { TourPort, TourRow } from "@testos/platform/ui-tour";
 import { actionLabel, relationNames } from "./tour-flow";
 
 export type Inventory = {
+  map?:{states:number;outside:number;unverified:number;loaded:number;registered:number;gaps:number};
   scope:string; id:string; url:string; ticket:string; pages:string[]; actions:string[];
   labels:Record<string,string>;
   fields:Record<string,{form:number;required:boolean}>;
@@ -28,27 +29,42 @@ export function discoveryPaths(run:TourRow,routes:string[]):Inventory["paths"]{
     }
     if(i!==0||steps.some(s=>!s))continue;
     if(steps.length>1)paths.push({steps,loaded:true});
-    if(page.depth<2)for(const path of page.state.suggested_pages??[])
+    if(page.depth<(run.explore?10:2))for(const path of page.state.suggested_pages??[])
       paths.push({steps:[...steps,path],loaded:false});
   }
   return paths;
 }
 
 // Only propose reversible controls. Buttons and additional paths require manual review.
-export function DiscoverySummary({offer,pages,adopt}:{offer:Inventory;pages:string[];adopt?:(values:string[])=>void}){
+export function DiscoverySummary({offer,pages,limit=10,adopt}:{offer:Inventory;pages:string[];limit?:number;adopt?:(values:string[])=>void}){
   const checks=offer.actions.filter(raw=>{
     const item=JSON.parse(raw);
-    return ["text","textarea","search","email","checkbox","select"].includes(item.kind)
+    return ["text","textarea","search","email","checkbox","select","length","number","tab","range"].includes(item.kind)
       && item.expect==="restore" && item.repeat===1 && pages.includes(item.path)
       && !offer.disabled.includes(item.path+":"+item.test_id);
   });
   const buttons=offer.actions.filter(raw=>JSON.parse(raw).kind==="button").length;
-  const limited=checks.slice(0,10);
+  const byPath=new Map<string,number>();
+  const limited=checks.filter(raw=>{
+    const path=JSON.parse(raw).path;
+    const count=byPath.get(path)??0;
+    byPath.set(path,count+1);
+    return count<10;
+  }).slice(0,limit);
   return <section className="wf-discovered">
+    {offer.map&&<div className="wf-map-summary" role="status">
+      <strong>{tr("状态地图")}</strong>
+      <span>{tr("已加载")} {offer.map.loaded}/{offer.map.registered}</span>
+      <span>{tr("页面状态")} {offer.map.states}</span>
+      <span>{tr("范围外链接")} {offer.map.outside}</span>
+      <span>{tr("未验证控件")} {offer.map.unverified}</span>
+      <span>{tr("采集缺口")} {offer.map.gaps}</span>
+      <small>{tr("只统计登记的页面。发现控件不代表已验证。")}</small>
+    </div>}
     <strong>{tr("本次发现")} · {offer.actions.length} {tr("候选控件")}</strong>
     <small>{tr("可逆检查")} {checks.length} · {tr("按钮")} {buttons} · {tr("初始禁用")} {new Set(offer.disabled).size}</small>
     <small>{tr("按钮和额外页面需手动选择。添加后仍须预检和确认。")}</small>
-    {adopt&&!!limited.length&&<button type="button" className={button} onClick={()=>adopt(limited)}>
+    {adopt&&!offer.map?.gaps&&!!limited.length&&<button type="button" className={button} onClick={()=>adopt(limited)}>
       {tr("加入可逆检查")} · {limited.length}/{checks.length}
     </button>}
   </section>;
@@ -102,7 +118,11 @@ export function InteractionDraft({items,offer,port,code,apply}:{
   const [proposal,propose]=useState<string[]>([]);
   const [message,say]=useState("");
   const [shared,share]=useState<string[]>([]);
-  const candidates=items.slice(0,30);
+  const paths=new Set<string>();
+  const candidates=items.slice(0,30).filter(raw=>{
+    paths.add(JSON.parse(raw).path);
+    return paths.size<=8;
+  });
   const hints=candidates.map(v=>{
     const t=JSON.parse(v);
     return offer.disabled.includes(t.path+":"+t.test_id)?undefined:localLabel(offer,t);

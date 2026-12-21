@@ -3,7 +3,7 @@ import { useRef, type ReactNode } from "react";
 import { ArrowRight, ChevronRight, FileSearch, GitMerge, Link2, Plus, Unplug } from "lucide-react";
 import { translate as tr } from "@testos/i18n";
 import { inputLabels, type InputKind } from "@testos/platform/inputs";
-import { capabilities, order, type Kind, type Proof, type Step } from "@testos/platform/workflow";
+import { capabilities, stepDriver, order, type Kind, type Proof, type Step } from "@testos/platform/workflow";
 
 type Input = { id:string; kind:InputKind; draft:boolean; targets:string[] };
 type Props = {
@@ -87,7 +87,7 @@ export function WorkflowSteps({nodes,inputs,active,states,problem,nodeStatus,set
                 aria-current={active===n.id?"step":undefined}>
                 <span className="step-icon">{icon(n.kind)}</span>
                 <span className="step-description"><strong>{label(n)}</strong>
-                  <small>{n.alias?.trim()&&tr(cap.title)+" · "}{cap.driver}</small>
+                  <small>{n.alias?.trim()&&tr(cap.title)+" · "}{stepDriver(n)}</small>
                 </span>
                 <span className="step-status">{text}</span><ChevronRight size={16}/>
                 <span className="step-summary">{summary||tr(cap.output)}</span>

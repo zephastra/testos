@@ -192,7 +192,7 @@ export function LooseEditor({
                         {n.alias ||
                           tr(
                             {
-                              suite: "代码测试",
+                              suite: "代码测试", verification: "联合验证",
                               ui: "UI 自动巡检",
                               performance: "性能测试",
                               regression: "业务回归",

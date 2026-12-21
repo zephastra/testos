@@ -882,3 +882,12 @@
 .os-shell .flow-stage[data-mini=true] .wf-tools .button,.os-shell .flow-stage[data-mini=true] .wf-tools .wf-views .button {padding-inline:4px}
 .flow-stage[data-mini=true] .step-track li {grid-template-columns:minmax(0,1fr)}
 .flow-stage[data-mini=true] .step-number,.flow-stage[data-mini=true] .step-track li::before {display:none}
+
+.wf-map-mode {display:grid;gap:6px;padding:12px;border:1px solid var(--border);border-radius:10px}
+.wf-map-mode label {display:flex;align-items:center;gap:8px;font-weight:600}
+.wf-map-mode small {font-size:12px;line-height:1.6;color:var(--muted)}
+.wf-map-summary {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;
+  border-block-end:var(--hairline);padding-bottom:8px;font-size:12px;font-variant-numeric:tabular-nums}
+.wf-map-summary strong,.wf-map-summary small {grid-column:1/-1}
+.wf-map-summary span {overflow-wrap:anywhere}
+.wf-map-summary strong {color:var(--primary)}

@@ -26,7 +26,7 @@ import {
 } from "lucide-react";
 import { translate as tr } from "@testos/i18n";
 import {
-  capabilities as catalog, nodeGroups,
+  capabilities as catalog, stepDriver, nodeGroups,
   order,
   positionLimit,
   type Kind,
@@ -302,7 +302,7 @@ export function WorkflowCanvas({
     return {id:n.id,position:dragged[n.id]||{x:n.x,y:n.y},type:"card",width:W,height:H,selected:group.includes(n.id),
     data:{kind:n.kind,group:catalog[n.kind].group,state:result?.verdict??result?.state??(issue||need?"missing":"configured"),
       ports:inputs.join(),active:!sourceId&&active?.id===n.id,focus:open,content:<>
-      {face(icon(n.kind),label,String(i+1).padStart(2,"0"),summary,catalog[n.kind].driver,result?status(result):need?tr("待配置"):nodeStatus(n),open,[nodeHint(n),summary,issue].filter(Boolean).join("\n"))}
+      {face(icon(n.kind),label,String(i+1).padStart(2,"0"),summary,stepDriver(n),result?status(result):need?tr("待配置"):nodeStatus(n),open,[nodeHint(n),summary,issue].filter(Boolean).join("\n"))}
       {pin("target",99,(n.kind==="assertion"||n.kind==="metric")?"UI · ui.v1":tr("上游依赖"),"in",undefined,n.after.length>0,"input "+(i+1))}
       {inputs.map((k,j)=>{
         const ref=cards.find(c=>c.uses.includes(n)&&c.ref.kind===k);

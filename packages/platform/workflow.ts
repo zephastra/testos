@@ -1,3 +1,4 @@
+import {profiles,type LocalTools,type Pin,type Probe,type Profile} from "./professional";
 import {validateInputs,type InputRef} from "./inputs";
 import {metrics, type Metric} from "./extension-sdk";
 import type { TourPort } from "./ui-tour";
@@ -33,6 +34,13 @@ export const capabilities = {
     detail: "团队空间 · 已批准的性能回归",
     output: "性能指标与验收结果",
   },
+  verification: {
+    group: "execution", protected: false,
+    title: "联合验证",
+    driver: "Chromium · HTTP · k6 · SQLite",
+    detail: "同一服务的页面、接口、负载与数据一致性",
+    output: "分项结论、数据变化与复测依据",
+  },
   regression: {
     group: "execution", protected: false,
     title: "业务回归",
@@ -63,10 +71,13 @@ export const capabilities = {
   },
 } as const;
 export type Kind = keyof typeof capabilities;
+export function stepDriver(n:Step) {
+  return n.kind==="verification"&&n.ref.startsWith("form:")?"Chromium · API · SQLite":capabilities[n.kind].driver;
+}
 export type Step = {
   metric?:Metric;
   origin?:string;
-  quick?:{users:number;seconds:number;p95:number;errors:number;contains:string};
+  quick?:{profile?:Profile;segments?:number;users:number;seconds:number;p95:number;errors:number;contains:string};
   inputs?: InputRef[];
   id: string;
   kind: Kind;
@@ -77,6 +88,7 @@ export type Step = {
   after: string[];
   url: string;
   resources?: string;
+  explore?: "state-v1";
   pages?: string[];
   actions?: string[];
   minimum?: number;
@@ -98,6 +110,7 @@ type UiEvidence = {
   images: { key: string; sha256: string }[];
 };
 export type Proof = {
+  professional?: {kind:Pin["kind"];plan:string;measuredOnly:boolean;changed:boolean;gaps:number};
   // Only a stop before the first dispatch can set this flag.
   undispatched?: true;
   observedAt?: string;
@@ -152,7 +165,8 @@ export type StudioHost = {
   initialGoal?:string;
   projectName?:string;
   projectRoot?:string;
-  measure?:(n:Step,approved?:string)=>Promise<{digest:string;version:string;proof?:Proof}>;
+  localTools?:LocalTools;
+  measure?:(n:Step,approved?:string,root?:string)=>Promise<Probe>;
   reviewProject?:(current:boolean,path?:string,watch?:ScanWatch)=>Promise<ProjectRead|undefined>;
   teamTarget?:()=>void;
   scope: string;
@@ -267,20 +281,36 @@ export function parseSteps(input: unknown): Step[] {
       if(!metrics.includes(n.metric)||url||ref||sample||dark||mobile||resources||n.inputs?.length)throw Error("Invalid metric");
       extra.metric=n.metric;
     } else if(n.metric!==undefined) throw Error("Unexpected metric");
+    if(kind==="verification" && (sample||dark||mobile||resources||n.pages?.length||n.actions?.length||
+      (ref.startsWith("form:") ? !!url || !/^form:[a-f0-9]{64}$/.test(ref) :
+       ref?!/^[a-f0-9]{64}$/.test(ref)||!/^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(url):!!url)))
+      throw Error("Invalid verification reference");
     if (n.quick!==undefined) {
       const q=n.quick;
       if(kind!=="performance"||ref||!q||typeof q.contains!=="string"||q.contains.length>60||
         ![q.users,q.seconds,q.p95,q.errors].every(Number.isSafeInteger))throw Error("Invalid measurement");
       extra.quick={users:q.users,seconds:q.seconds,p95:q.p95,errors:q.errors,contains:q.contains};
+      if(q.profile!==undefined||q.segments!==undefined){
+        if(typeof q.profile!=="string"||!Object.hasOwn(profiles,q.profile)||!Number.isSafeInteger(q.segments)||
+           q.segments<1||q.segments>4||(q.profile!=="soak"&&q.segments!==1)||q.errors!==0)
+          throw Error("Invalid profile");
+        Object.assign(extra.quick,{profile:q.profile,segments:q.segments});
+      }
     }
     if (kind === "assertion") {
       const min = n.minimum ?? 0;
       if (!Number.isInteger(min) || min < 0 || min > 40) throw Error("Invalid check count");
       extra.minimum = min;
     }
+    if(n.explore!==undefined){
+      if(kind!=="ui"||sample||n.explore!=="state-v1") throw Error("Invalid state map");
+      extra.explore=n.explore;
+    }
     if (kind === "ui") {
       const pages = n.pages ?? [], actions = n.actions ?? [];
-      if (!Array.isArray(pages) || pages.length > 7 || !Array.isArray(actions) || actions.length > 10)
+      const large=n.explore && !mobile && !dark;
+      if (!Array.isArray(pages) || pages.length > (large?127:n.explore?19:7) ||
+          !Array.isArray(actions) || actions.length > (large?120:10))
         throw Error("Invalid inspection scope");
       const path = url ? new URL(url).pathname : "/";
       const paths = [path, ...pages, ...resourcePaths(resources)];
@@ -288,6 +318,7 @@ export function parseSteps(input: unknown): Step[] {
           !/^\/(?:[a-zA-Z0-9_-][a-zA-Z0-9_.-]*(?:\/[a-zA-Z0-9_-][a-zA-Z0-9_.-]*)*\/?)?$/.test(p)))
         throw Error("Invalid page path");
       const selected = new Set<string>();
+      const costs=new Map<string,{items:number;operations:number}>();
       let operations = 0;
       for (const value of actions) {
         if (typeof value !== "string" || value.length>640) throw Error("Invalid interaction");
@@ -312,7 +343,8 @@ export function parseSteps(input: unknown): Step[] {
               throw Error("Invalid result observation");
           }
           if (Object.keys(t).some(k=>!["path","test_id","ordinal","digest","kind","repeat","expect","cents","watch"].includes(k)) ||
-              !["text","textarea","search","email","checkbox","select","button"].includes(t.kind) ||
+              !(["text","textarea","search","email","checkbox","select","button"].includes(t.kind) ||
+                n.explore && ["tab","number","range","length"].includes(t.kind)) ||
               !("ordinal" in t) || t.test_id!==t.kind+"-"+t.ordinal ||
               typeof t.digest!=="string" || !/^[a-f0-9]{64}$/.test(t.digest) ||
               !Number.isInteger(t.repeat) || t.repeat<1 || t.repeat>5 ||
@@ -328,7 +360,12 @@ export function parseSteps(input: unknown): Step[] {
           throw Error("Invalid interaction");
         selected.add(t.path+":"+t.test_id);
         operations+=t.repeat??1;
-        if (operations>12) throw Error("Interaction budget exceeded");
+        const cost=costs.get(t.path)??{items:0,operations:0};
+        cost.items++;
+        cost.operations+=t.repeat??1;
+        costs.set(t.path,cost);
+        if (cost.items>10||cost.operations>12||operations>(n.explore?120:12))
+          throw Error("Interaction budget exceeded");
       }
       if (pages.length) extra.pages = pages;
       if (actions.length) extra.actions = actions;
@@ -455,7 +492,7 @@ export function assessUI(source: Proof | undefined, minimum: number): Proof {
 
 // Discovery is valid only for this exact local target and reviewed scope.
 export function discoveryScope(n:Step) {
-  return JSON.stringify([n.id,n.url,n.sample,n.pages??[],resourcePaths(n.resources)]);
+  return JSON.stringify([n.id,n.url,n.sample,n.explore,n.pages??[],resourcePaths(n.resources)]);
 }
 
 // Impact is for the review screen only. No evidence is replayed from the previous run.

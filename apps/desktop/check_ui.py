@@ -163,7 +163,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         if req["op"] == "pick":
             if probe_pick:
                 return str(folder / "mutation-example")
-            if "--framework-only" in sys.argv:
+            if {"--framework-only","--professional","--sequence"} & set(sys.argv):
                 return str(trial)
             if {"--ports-only", "--typed-only", "--no-suite-only", "--ux-only"} & set(sys.argv):
                 return str(trial)
@@ -213,6 +213,84 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         page.get_by_text(name, exact=True).first.click()
 
     page.locator(".os-app-tiles a").first.wait_for(timeout=30000)
+    if "--sequence" in sys.argv:
+        import asyncio
+        import shutil
+        import sqlite3
+        from concurrent.futures import ThreadPoolExecutor
+        from contextlib import closing
+
+        from testos_cli.local_fixture import Fixture, create
+        from testos_cli.mcp_server import create_server
+
+        trial=Path(temp)/"sequence"
+        trial.mkdir()
+        os.environ["TESTOS_PROJECT_HOME"]=temp
+        subprocess.run(["git","init","-q",str(trial)],check=True)
+        src=Path("testing/form_example")
+        harness=trial/"harness.py"
+        shutil.copyfile(src/"lifecycle.py",harness)
+        seed=trial/"seed.db"
+        with closing(sqlite3.connect(seed)) as db:
+            db.executescript("CREATE TABLE samples(id INTEGER PRIMARY KEY,score INTEGER);"
+                             "INSERT INTO samples VALUES(1,2),(2,3);")
+        key=create(trial,seed,create(trial,seed,"")["digest"])["fixture"]
+        ticket=json.loads(subprocess.check_output([sys.executable,"-B","-m","testos_cli.main",
+            "form-check",str(src/"sequence.json"),"--adapter",str(harness),
+            "--project",str(trial),"--fixture",key,"--workflow"]))
+        assert ticket["status"]=="PREVIEW"
+        page.set_default_timeout(18000)
+        page.locator(".os-rail").get_by_text("新建测试",exact=True).click()
+        page.locator(".wf-tile").filter(has_text="联合验证").click()
+        panel=page.locator(".wf-local")
+        try:
+            panel.get_by_text("选择工程目录",exact=True).click()
+            panel.get_by_label("配置方式").select_option("sequence")
+            field=panel.get_by_label("本机计划引用")
+            field.fill("bad")
+            attach=panel.get_by_text("核对并绑定计划",exact=True)
+            assert attach.is_disabled()
+            field.fill(ticket["workflow"])
+            for theme in ("light","dark"):
+                page.locator(".os-theme select").select_option(theme,force=True)
+                page.locator(f'html[data-theme="{theme}"]').wait_for()
+                assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+                page.screenshot(path=f"work/sequence-desktop-{theme}.png",animations="disabled")
+            attach.click()
+            panel.get_by_text("计划已固定",exact=False).wait_for()
+            click("预览并执行")
+            audit=page.locator(".wf-review")
+            audit.get_by_text("POST /save/remove",exact=False).first.wait_for()
+            assert audit.get_by_text("运行工作流",exact=True).is_disabled()
+            assert not list(Path(temp).glob("*/form-checks/*/approved.json"))
+            audit.locator("input[type=checkbox]").check()
+            click("运行工作流")
+            report=page.locator(".wf-result[data-state=done]").filter(has_text="SQLite").first
+            report.wait_for(timeout=100000)
+            assert "删除 · PASS" in report.inner_text() and Fixture(trial,key).matches()
+            report.locator(".wf-local-read summary").click()
+            report.get_by_text("重新核对证据").click()
+            report.get_by_text("原始证据已核对",exact=False).wait_for()
+            tag=report.locator(".wf-local-read code").first.inner_text().split("--measurement ")[1]
+            assert tag.startswith("form:")
+            form_server=create_server(project=trial,local_only=True,measurement=tag)
+            async def verify_receipt()->Any:
+                assert [t.name for t in await form_server.list_tools()]==["get_form_result"]
+                _,reply=await form_server.call_tool("get_form_result",{})
+                return reply
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                reply=pool.submit(asyncio.run, verify_receipt()).result(timeout=20)
+            assert reply["gate"]=="PASS" and reply["release"]=="UNDECIDED"
+            assert not any(x in str(reply) for x in ("editor","samples","score",str(trial)))
+            print("Desktop + CLI + packaged bridge + MCP", reply["steps"],reply["recovery"])
+            page.screenshot(path="work/sequence-result.png",animations="disabled")
+        except BaseException:
+            print(page.locator("main").inner_text()[-900:])
+            page.screenshot(path="work/sequence-error.png",animations="disabled")
+            raise
+        browser.close()
+        raise SystemExit(0)
     if "--guided-only" in sys.argv:
         page.set_default_timeout(10000)
         page.context.set_offline(True)
@@ -686,6 +764,129 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             + " boundary counterexample, JSON reapproval, undo and separate tabs OK"
         )
         sys.exit(0)
+    if "--professional" in sys.argv:
+        import sqlite3
+        from contextlib import closing
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        from threading import Thread
+
+        trial = Path(temp) / "demo"
+        trial.mkdir()
+        subprocess.run(["git", "init", "-q", str(trial)], check=True)
+        (trial / "module.py").write_text("value=1")
+        with closing(sqlite3.connect(trial / "sample.db")) as db:
+            db.executescript("CREATE TABLE sample(n INTEGER); INSERT INTO sample VALUES(1),(2);")
+        traffic: list[str] = []
+
+        class PublicSite(BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                traffic.append(self.path)
+                self.send_response(200)
+                self.send_header(
+                    "Content-Type", "text/html" if self.path == "/" else "application/json"
+                )
+                self.end_headers()
+                self.wfile.write(
+                    b"<!doctype html><html lang=en><title>Local</title><main>"
+                    b"<label>Search<input></label></main>"
+                    if self.path == "/"
+                    else b'{"data":[1,2],"status":"ready"}'
+                )
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        page.set_default_timeout(15000)
+        page.locator(".os-rail").get_by_text("新建测试", exact=True).click()
+        with ThreadingHTTPServer(("127.0.0.1", 0), PublicSite) as server:
+            Thread(target=server.serve_forever, daemon=True).start()
+            origin = f"http://127.0.0.1:{server.server_port}"
+            page.locator(".wf-tile").filter(has_text="联合验证").click()
+            panel = page.locator(".wf-local")
+            try:
+                panel.get_by_text("选择工程目录", exact=True).click()
+                panel.get_by_label("服务地址").fill(origin)
+                panel.get_by_text("扫描工程并预览").click()
+                discover = panel.get_by_text("确认访问并发现控件")
+                discover.wait_for()
+                assert not traffic
+                discover.click()
+                panel.get_by_text("可逆操作 1", exact=False).wait_for()
+                assert traffic == ["/"], traffic
+                traffic.clear()
+                for name, value in (
+                    ("GET 路径", "/list"),
+                    ("数组字段", "data"),
+                    ("工程根目录的 SQLite 文件", "sample.db"),
+                    ("表名", "sample"),
+                    ("预期行数", "2"),
+                    ("负载路径", "/check"),
+                    ("响应关键字", "ready"),
+                    ("P95 上限", "3000"),
+                ):
+                    panel.get_by_label(name).fill(value)
+                for theme, width in (("light", 1220), ("dark", 960)):
+                    page.set_viewport_size({"width": width, "height": 800})
+                    page.locator(".os-theme select").select_option(theme, force=True)
+                    page.locator(f'html[data-theme="{theme}"]').wait_for()
+                    assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+                    panel.get_by_text("保存到节点").scroll_into_view_if_needed()
+                    page.screenshot(path=f"work/professional-{theme}.png", animations="disabled")
+                page.set_viewport_size({"width": 1366, "height": 850})
+                panel.get_by_text("保存到节点").click()
+                panel.get_by_text("计划已固定", exact=False).wait_for()
+                click("预览并执行")
+                audit = page.locator(".wf-review")
+                audit.locator("input[type=checkbox]").check()
+                assert not traffic and "sample.db" in audit.inner_text()
+                page.screenshot(path="work/professional-preview.png", animations="disabled")
+                click("运行工作流")
+                joint_result = (
+                    page.locator(".wf-result[data-state=done]").filter(has_text="SQLite").first
+                )
+                joint_result.wait_for(timeout=60000)
+                assert (
+                    "UI OBSERVED" in joint_result.inner_text()
+                    and "API PASS" in joint_result.inner_text()
+                    and "k6 PASS" in joint_result.inner_text()
+                )
+                joint_result.locator(".wf-local-read summary").click()
+                joint_result.get_by_text("重新核对证据").click()
+                joint_result.get_by_text("原始证据已核对", exact=False).wait_for()
+                assert "--local-only --verification" in joint_result.inner_text()
+                page.screenshot(path="work/professional-result.png")
+                click("返回测试方式")
+                page.locator(".wf-tile").filter(has_text="性能测试").click()
+                quick = page.locator(".wf-quick")
+                quick.get_by_label("负载方式").select_option("spike")
+                quick.get_by_label("本机网址").fill(origin + "/check")
+                quick.get_by_label("响应关键字").fill("ready")
+                assert quick.get_by_label("并发用户").input_value() == "2"
+                assert quick.get_by_label("P95 上限").input_value() == ""
+                traffic.clear()
+                click("预览并执行")
+                audit.locator("input[type=checkbox]").check()
+                assert "仅观测延迟" in audit.inner_text() and not traffic
+                click("运行工作流")
+                measured = page.locator(".wf-result").filter(has_text="NOT_ASSESSED").first
+                measured.wait_for(timeout=60000)
+                assert "INCONCLUSIVE" in measured.inner_text() and traffic
+                assert "P95 < 0" not in measured.inner_text()
+                measured.locator(".wf-local-read summary").click()
+                measured.get_by_text("重新核对证据").click()
+                measured.get_by_text("原始证据已核对", exact=False).wait_for()
+                assert "--measurement" not in measured.inner_text()
+                print(
+                    "Scoped discovery, both themes, composite checks and evidence readback, "
+                    "observation without latency objective OK"
+                )
+            except Exception:
+                page.screenshot(path="work/professional-error.png")
+                print(page.locator("body").inner_text()[-1450:])
+                raise
+            finally:
+                server.shutdown()
+        sys.exit(0)
     if "--ux-only" in sys.argv:
         from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
         from threading import Thread
@@ -793,6 +994,8 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             url=f"http://127.0.0.1:{server.server_port}/orders"
             page.locator(".wf-quick input").nth(0).fill(url)
             page.locator(".wf-quick input").nth(1).fill("ready")
+            page.locator(".wf-quick select").first.select_option("quick")
+            page.locator('.wf-quick input[type="number"]').nth(2).fill("500")
             assert field.input_value()=="Local smoke"
             users = page.locator('.wf-quick input[type="number"]').first
             users.fill("100")

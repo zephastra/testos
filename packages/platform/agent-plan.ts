@@ -8,7 +8,7 @@ export type Suggestion = { steps: Kind[]; nodes?: View[] };
 // No labels, IDs, files, bound values, targets, or execution results cross this boundary.
 export function graphContext(current: Step[]) {
   if (!current.some((n) => n.kind !== "report")) return undefined;
-  if (current.some((n) => n.kind === "assertion" || n.kind === "metric"))
+  if (current.some((n) => n.kind === "assertion" || n.kind === "metric" || n.kind === "verification"))
     throw Error("当前工作流含证据节点，请另建草案，避免覆盖验收条件。");
   if (current.length > 9) throw Error("AI 最多调整 8 个测试步骤，请手动编辑");
   const list = order(current).slice(0, -1);
@@ -121,6 +121,9 @@ export function proofSummary(p?: Proof) {
     p.state,
     p.verdict,
     p.business,
+    p.professional && ["verification","series","load"].includes(p.professional.kind)
+      && [p.professional.kind, p.professional.measuredOnly && "latency=observation",
+        p.professional.changed && "data_changed", Number.isSafeInteger(p.professional.gaps) && "gaps="+p.professional.gaps].filter(Boolean).join(" "),
     ui &&
       "verified=" +
         ui.verified +
@@ -152,6 +155,8 @@ export function nextCheck(p: Proof) {
   }
   if (p.business === "BLOCK" || p.verdict === "FAIL")
     return "请对照失败用例和原始判据，修复后按原范围复测。";
+  if (p.professional?.measuredOnly && p.verdict==="INCONCLUSIVE")
+    return "只观测延迟。请核对采样有效性，有明确目标后再设置 P95。";
   if (p.state === "blocked") return "执行受阻，请先检查运行环境和原始日志。";
   if (p.state === "review" || p.verdict === "INCONCLUSIVE")
     return "证据不足或需要复核，不能据此确认通过。";

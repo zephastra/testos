@@ -342,11 +342,11 @@ export function snapshot(
   const targets = p.targets.filter((t) =>
     steps.some(
       (n) =>
-        (n.kind === "ui" &&
+        ((n.kind === "ui" || n.kind === "verification" || !!n.quick) &&
           !n.sample &&
           t.kind === "web" &&
           targetIdentity(t.kind,n.url) === targetIdentity(t.kind,t.value) && !!targetValue(t.kind,n.url)) ||
-        (n.kind === "suite" && t.kind === "folder" && !!folder && targetIdentity(t.kind,folder) === targetIdentity(t.kind,t.value)),
+        ((n.kind === "suite" || n.kind === "verification" || !!n.quick) && t.kind === "folder" && !!folder && targetIdentity(t.kind,folder) === targetIdentity(t.kind,t.value)),
     ),
   );
   return { id: p.id, name: p.name, workspace: p.workspace, targets };

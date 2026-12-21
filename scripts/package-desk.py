@@ -42,6 +42,8 @@ for folder in ("Lib", "DLLs"):
     )
 # Include the local pytest runtime and distribution license files for offline replay.
 for dependency in (
+    "pillow", "httpx", "httpcore", "h11", "anyio", "idna", "certifi",
+    "typer", "click", "shellingham", "annotated-doc", "rich", "markdown-it-py", "mdurl",
     "psutil",
     "playwright",
     "greenlet",
@@ -92,14 +94,17 @@ for origin, package, tool in [
     ("apps/cli", "testos_cli", "studio"),
     ("apps/cli", "testos_cli", "engine_store"),
     ("apps/cli", "testos_cli", "flow_worker"),
+    ("packages/kernel", "testos_kernel", "form"),
     ("packages/kernel", "testos_kernel", "assistant"),
     ("packages/kernel", "testos_kernel", "strength"),
     ("apps/cli", "testos_cli", "ui_report"),
     ("apps/cli", "testos_cli", "ui_vision"),
+    ("drivers/gui", "testos_gui", "surface"),
     ("drivers/gui", "testos_gui", "tour"),
     ("drivers/gui", "testos_gui", "exercises"),
     ("drivers/gui", "testos_gui", "observations"),
     ("drivers/gui", "testos_gui", "inspection"),
+    ("packages/kernel", "testos_kernel", "ui_map"),
     ("packages/kernel", "testos_kernel", "ui_review"),
     ("packages/kernel", "testos_kernel", "machines"),
     ("packages/kernel", "testos_kernel", "mutation"),
@@ -110,6 +115,15 @@ for origin, package, tool in [
     ("apps/cli", "testos_cli", "project_scan"),
     ("apps/cli", "testos_cli", "scan_session"),
     ("apps/cli", "testos_cli", "static_hints"),
+    *(("apps/cli", "testos_cli", name) for name in (
+        "professional", "local_plan", "local_verification", "local_consistency",
+        "local_observer", "local_fixture", "local_load", "local_series", "local_soak",
+        "load_history", "local_api", "local_retest", "ui_tour",
+        "form_check", "form_workflow", "form_suggest", "form_adapter",
+    )),
+    *(("drivers/gui", "testos_gui", name) for name in (
+        "form", "session", "dynamic", "plugin", "web", "actions", "base", "verifiers",
+    )),
     ("apps/cli", "testos_cli", "quick_performance"),
     ("packages/kernel", "testos_kernel", "validity"),
     ("packages/kernel", "testos_kernel", "verdict"),
@@ -136,9 +150,13 @@ for origin, package, tool in [
     shutil.copy2(root / origin / "src" / package / (tool + ".py"), dest)
 shutil.copytree(root/"drivers/k6/src/testos_k6",out/"modules/testos_k6",
                 ignore=shutil.ignore_patterns("__pycache__"))
-for package in ("contracts", "policy", "driver_sdk"):
+for package in ("contracts", "policy", "driver_sdk", "evidence"):
     shutil.copytree(root / "packages" / package / "src" / ("testos_" + package),
         out / "modules" / ("testos_" + package), ignore=shutil.ignore_patterns("__pycache__"))
+# Expose only the adapter helper to isolated form subprocesses.
+helper = runtime / "Lib" / "testos_cli"
+helper.mkdir()
+shutil.copy2(out / "modules/testos_cli/form_adapter.py", helper)
 desktop = root / "apps/desktop"
 tauri = desktop / "src-tauri"
 subprocess.run(["node", "build.cjs"], cwd=desktop, check=True, stdout=sys.stderr)

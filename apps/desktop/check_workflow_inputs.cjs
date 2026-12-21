@@ -234,3 +234,46 @@ console.log(
   assert.equal(nextCheck(proof),"");
   console.log("Discovery scope, dependency impact, evidence completeness and retest guidance OK");
 }
+
+{
+  const {chain, parseSteps, planSummary, graphContext, proofSummary, applyProposal}=api.exports;
+  const plan=chain(["performance"]);
+  const step=plan[0];
+  step.url="http://127.0.0.1:8787/probe";
+  step.quick={users:2,seconds:15,p95:500,errors:1,contains:"ok"};
+  assert.deepEqual(parseSteps(plan)[0].quick, step.quick);
+  const legacy=planSummary(plan);
+  step.quick={...step.quick,profile:"soak",segments:3,p95:0,errors:0};
+  assert.deepEqual(parseSteps(plan)[0].quick,step.quick);
+  assert.notDeepEqual(planSummary(plan),legacy);
+  assert(!JSON.stringify(graphContext(plan)).includes("probe"));
+  for(const patch of [{profile:"unknown"},{segments:5},{profile:"steady"},{errors:2}]){
+    assert.throws(()=>parseSteps([{...step,quick:{...step.quick,...patch}}]));
+  }
+  const joint=chain(["verification"]);
+  Object.assign(joint[0],{url:"http://127.0.0.1:8787",ref:"a".repeat(64)});
+  assert.equal(parseSteps(joint)[0].ref,joint[0].ref);
+  assert.throws(()=>graphContext(joint));
+  assert.throws(()=>applyProposal([], {steps:["verification"]}));
+  assert.throws(()=>parseSteps([{...joint[0],ref:"bad"}]));
+  assert.throws(()=>parseSteps([{...joint[0],sample:true}]));
+  const facts=proofSummary({state:"review",detail:"private",professional:{kind:"load",plan:"private",measuredOnly:true}});
+  assert(facts.includes("latency=observation") && !facts.includes("private"));
+  console.log("Legacy and segmented profiles, pinned plans and Agent context OK");
+}
+
+{
+  const ui={kind:"ui",id:"b".repeat(36),after:[],x:0,y:0,url:"http://127.0.0.1/",
+    ref:"",dark:false,mobile:false,sample:false,explore:"state-v1",
+    pages:Array.from({length:100},(_,i)=>"/page"+i)};
+  const draw=patch=>api.exports.parseSteps([{...ui,...patch}])[0];
+  const checks=ui.pages.map(path=>JSON.stringify({kind:"tab",test_id:"tab-1",path,ordinal:1,
+    expect:"restore",repeat:1,digest:"e".repeat(64)}));
+  assert.equal(draw({actions:checks}).actions.length,100);
+  assert.equal(draw({}).explore,"state-v1");
+  for(const changes of [{explore:undefined},{sample:true},{dark:true},{explore:"all"},
+    {actions:[checks[0].replace("restore","change")]},
+    {pages:["/page0"],explore:undefined,actions:checks.slice(0,1)}]){
+    assert.throws(()=>draw(changes));
+  }
+}

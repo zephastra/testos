@@ -6,6 +6,8 @@ import type { TourRow } from "@testos/platform/ui-tour";
 
 const stages = ["navigate", "layout", "controls", "report"];
 const reasons: Record<string,string> = {
+  missing_surface:"未取得初始界面状态",
+  state_mismatch:"状态记录缺失或操作后未恢复",
   result_unavailable:"观察目标缺失、已变化或数值格式不明确",
   blocked_interaction: "试操作发出的请求已拦截",
   prior_step: "前一步未通过，已跳过",
@@ -49,6 +51,7 @@ export function gapText(gap: TourRow) {
 }
 
 const controlNames: Record<string,string> = {
+  number:"数字边界",length:"文本长度边界",range:"拖动滑块",tab:"切换选项卡",
   text:"文本框", textarea:"多行文本框", search:"搜索框", email:"邮箱框",
   checkbox:"复选框", select:"下拉框", button:"按钮",
 };

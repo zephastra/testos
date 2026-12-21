@@ -26,9 +26,9 @@ export function useTaskProject(taskId:string, steps:Step[], root?:string, folder
     if(!ids.current.has(key))ids.current.set(key,crypto.randomUUID());
     targets.push({id:ids.current.get(key)!,kind,name,value,environment:"local"});
   }
-  if(root && steps.some(n=>n.kind==="suite"))add("folder",root,folderName||tr("工程目录"));
+  if(root && steps.some(n=>n.kind==="suite"||n.kind==="verification"||!!n.quick?.profile))add("folder",root,folderName||tr("工程目录"));
   for(const step of steps) {
-    if(step.sample || !(step.kind==="ui"||step.quick)) continue;
+    if(step.sample || !(step.kind==="ui"||step.kind==="verification"||step.quick)) continue;
     const url=targetValue("web",step.url);
     if(url)add("web",url,new URL(url).host);
   }
