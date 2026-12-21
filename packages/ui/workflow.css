@@ -383,3 +383,14 @@
 .wf-sequence code {display:block; white-space:pre-wrap; font-size:12px; overflow-wrap:anywhere}
 .wf-sequence .wf-bounds {display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px}
 .wf-sequence [role=status] {border-left:2px solid currentColor; padding-left:10px}
+
+.wf-form-editor, .wf-form-next, .wf-form-source {display:grid; grid-template-columns:minmax(0,1fr); gap:10px; min-width:0}
+.wf-form-editor, .wf-form-source {padding-bottom:12px; border-bottom:1px solid var(--line)}
+.wf-form-next {margin:0; padding:0; border:0}
+.wf-form-trail {margin:0; padding:0 0 0 22px; font-variant-numeric:tabular-nums}
+.wf-form-trail li {padding:6px 0; border-bottom:1px solid var(--line)}
+.wf-form-trail strong {float:right}
+.wf-form-samples {display:flex; flex-wrap:wrap; gap:5px}
+.wf-sequence .wf-form-samples button {padding:4px 9px; width:auto; min-height:30px}
+.wf-sequence :is(select,input,fieldset,details,.button) {min-width:0; max-width:100%}
+.wf-sequence .button {white-space:normal}

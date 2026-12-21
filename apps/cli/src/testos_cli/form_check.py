@@ -150,7 +150,7 @@ def project_sequence(plan: FormSequence, fixture: Fixture, probe: Invariant, pin
         probe.observe(fixture.folder, pin, key=first.key, collect_pairs=pairs.extend)
     )
     steps = []
-    for step in plan.steps:
+    for i,step in enumerate(plan.steps):
         pairs = expected_rows(step, pairs)
         final = dict(rows=len(pairs), total=sum(v for _, v in pairs), keyed_sha=fingerprint(pairs))
         steps.append(
@@ -160,6 +160,7 @@ def project_sequence(plan: FormSequence, fixture: Fixture, probe: Invariant, pin
                 before=previous,
                 after=final,
                 sample_sha=fingerprint(step.synthetic()),
+                **({"control":plan.controls[i]} if plan.controls else {}),
             )
         )
         previous = final
@@ -287,6 +288,13 @@ def run(
                 events["gaps"].append("starting_state_unconfirmed")
                 return
             try:
+                if "control" in scope:
+                    from testos_gui.form_scan import inspect_form
+
+                    events["control"] = fingerprint(inspect_form(entry.page).model_dump())
+                    if events["control"] != scope["control"]:
+                        events["gaps"].append("control_changed")
+                        return
                 events["response"] = entry.submit(post)
             except Exception:
                 if client is not None:

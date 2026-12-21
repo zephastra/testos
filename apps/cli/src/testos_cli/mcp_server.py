@@ -49,6 +49,31 @@ def create_server(
             from .ui_map import load_map
             from .ui_map import summary as ui_summary
 
+            source = re.fullmatch(r"source:([a-f0-9]{64})", measurement)
+            if source:
+                from testos_contracts.form_shape import Move
+
+                from .form_planner import compile_steps, describe, opened
+
+                @server.tool(annotations=readonly)
+                def draft_form_actions(actions: list[dict[str, Any]]) -> dict[str, Any]:
+                    """Check up to six proposed create/update actions. Empty lists show
+                    anonymous bounds. No approvals, application requests or persistence."""
+                    try:
+                        profile = opened(root, source[1])
+                        if not actions:
+                            shape = describe(source[1], profile)
+                            return dict(bounds=shape["bounds"], metric=shape["metric"],
+                                        execution="NOT_RUN", release="UNDECIDED")
+                        if len(actions)>6 or any(a.get("operation")=="delete" for a in actions):
+                            raise ValueError("Unsupported agent intent")
+                        plan = compile_steps(profile, [Move.model_validate(a) for a in actions])
+                        return dict(status="DRAFT", actions=len(plan.steps), execution="NOT_RUN",
+                                    release="UNDECIDED")
+                    except (KeyError, TypeError, ValueError, AttributeError, OSError, RuntimeError):
+                        return dict(status="INCOMPLETE", execution="NOT_RUN", release="UNDECIDED")
+
+                return server
             form = re.fullmatch(r"form:([a-f0-9]{32}):([a-f0-9]{64})", measurement)
             if form:
                 from testos_kernel.form import evaluate
@@ -89,7 +114,7 @@ def create_server(
                 return server
             match = re.fullmatch(r"(load|series):([a-f0-9]{32}):([a-f0-9]{64})", measurement)
             if not match:
-                raise ValueError("Expected load, series, ui or form with :ID:SHA")
+                raise ValueError("Expected source:SHA or load, series, ui or form with :ID:SHA")
             kind, rid, sha = match.groups()
 
             @server.tool(annotations=readonly)

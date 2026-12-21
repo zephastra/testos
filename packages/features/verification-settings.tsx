@@ -102,7 +102,7 @@ export function VerificationSettings({node,tools,root,select,patch}:Props) {
           <option value="form">{tr("引导配置")}</option><option value="json">{tr("导入或编辑计划")}</option>
           <option value="sequence">{tr("连续表单验证")}</option>
         </select></label>
-        {sequence?<FormSequenceSettings {...{node,tools,root,patch}}/>:<>
+        {sequence?<FormSequenceSettings key={root} {...{node,tools,root,patch}}/>:<>
         {advanced?<><label className={secondary}><FileJson size={16}/>verify.json
           <input hidden type="file" accept=".json" onChange={e=>{
             const f=e.target.files?.[0];

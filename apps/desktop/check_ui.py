@@ -30,6 +30,24 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
 
     def send(req: dict[str, Any]) -> Any:
         operations.append(req["op"])
+        if "--sequence" in sys.argv and req.get("action") == "form_suggest":
+            from testos_cli.form_suggest import AnonymousForm, proposal, suggest
+
+            anonymous = AnonymousForm.model_validate(req["form"])
+            assert set(req["form"]) == {"requirement", "minimum", "maximum", "controls"}
+            assert (anonymous.minimum, anonymous.maximum) == (1, 9)
+            pin = suggest(anonymous, dict(model="offline", url="https://example.invalid"))
+            if not req.get("approved"):
+                return pin
+            assert req["approved"] == pin["digest"]
+            # Deliberately offline. Test the UI's reply handling without sending any data.
+            goal = anonymous.requirement
+            assert goal in ("Add one", "Count records", "Sum values")
+            metric = {"Add one": "unknown", "Count records": "count", "Sum values": "sum"}[goal]
+            return proposal(anonymous, json.dumps(dict(
+                actions=[dict(operation="create",slot=1,value=7)],
+                expectation=metric, question="Which measure?" if metric=="unknown" else "",
+            )))
         if "--guided-only" in sys.argv:
             if req["op"] == "models":
                 return dict(active="g", items=[dict(id="g", model="Guided", hasKey=True)])
@@ -239,6 +257,16 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             "form-check",str(src/"sequence.json"),"--adapter",str(harness),
             "--project",str(trial),"--fixture",key,"--workflow"]))
         assert ticket["status"]=="PREVIEW"
+        discovery = [sys.executable, "-B", "-m", "testos_cli.main", "form-discover",
+            harness.name, "--project", str(trial), "--fixture", key, "--source", "rule_v1",
+            "--role", "editor", "--entry", "/home", "--result", "/overview",
+            "--readback", "/summary", "--api-field", "sum", "--metric", "total",
+            "--table", "samples", "--key", "id", "--column", "score",
+            "--create-page", "/new", "--update-page", "/edit", "--delete-page", "/remove"]
+        pin = json.loads(subprocess.check_output(discovery))
+        assert pin["status"] == "PREVIEW"
+        profile = json.loads(subprocess.check_output([*discovery, "--approve", pin["digest"]]))
+        assert profile["execution"] == "NOT_RUN" and profile["recovery"] == "UNCHANGED"
         page.set_default_timeout(18000)
         page.locator(".os-rail").get_by_text("新建测试",exact=True).click()
         page.locator(".wf-tile").filter(has_text="联合验证").click()
@@ -246,6 +274,24 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         try:
             panel.get_by_text("选择工程目录",exact=True).click()
             panel.get_by_label("配置方式").select_option("sequence")
+            builder = panel.locator(".wf-form-editor")
+            builder.get_by_text("用 AI 建议数值样本").click()
+            for goal in ("Add one", "Count records", "Sum values"):
+                builder.get_by_label("公开需求").fill(goal)
+                builder.get_by_text("预览请求", exact=True).click()
+                builder.get_by_text("确认发送", exact=True).click()
+                if goal=="Add one":
+                    builder.get_by_text("Which measure?", exact=False).wait_for()
+                elif goal=="Count records":
+                    builder.get_by_text("建议与已核对", exact=False).wait_for()
+                else:
+                    builder.get_by_text("采用建议步骤", exact=True).click()
+                if goal!="Sum values":
+                    assert not builder.get_by_text("采用建议步骤").count()
+            assert builder.locator("li").count()==1
+            assert not list(Path(temp).glob("*/form-checks/*/approved.json"))
+            builder.get_by_text("撤回最后一步").click()
+            builder.get_by_text("用 AI 建议数值样本").click()
             field=panel.get_by_label("本机计划引用")
             field.fill("bad")
             attach=panel.get_by_text("核对并绑定计划",exact=True)

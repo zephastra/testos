@@ -90,7 +90,7 @@ def evidence(root: Path, path: Path, report: Record) -> Record:
 def dispatch(req: Record) -> Any:
     op = req["op"]
     if op=="professional" and req.get("action")=="form_suggest":
-        from testos_cli.form_suggest import AnonymousForm, suggest
+        from testos_cli.form_suggest import AdviceError, AnonymousForm, suggest
         sys.path.insert(0,str(BASE))
         import local_models
 
@@ -99,7 +99,11 @@ def dispatch(req: Record) -> Any:
         if not active:
             raise ValueError("请先在设置中添加默认模型")
         provider=local_models.profiles({"op":"assistant","id":active},folder)
-        return suggest(AnonymousForm.model_validate(req["form"]),provider,req.get("approved",""))
+        try:
+            public_form=AnonymousForm.model_validate(req["form"])
+            return suggest(public_form,provider,req.get("approved",""))
+        except AdviceError as exc:
+            return dict(status="INVALID", category=exc.category, execution="NOT_RUN")
     if op == "professional":
         if (BASE / "modules" / "browsers").is_dir():
             os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(BASE / "modules" / "browsers")

@@ -9,6 +9,8 @@ Read [the vision](VISION.md), [the roadmap](ROADMAP.md), [architecture](docs/arc
 
 ## Professional testing
 
+- Keep customer vocabulary, paths, field mappings, action permissions and business rules in reviewed project assets or isolated adapters. Derive actions from observed structure and declared capabilities. Never branch in the shared engine on a site, label, framework or customer. AI can propose intent and samples. The kernel enforces authorization, execution limits, independent checks, restoration and evidence.
+
 - Build local-first testing infrastructure that coding agents can use. Make the smallest useful path available without requiring the canvas. Reuse the same execution and evidence contracts across entry points.
 - Keep load generation bounded and explicitly approved. Separate measurement without a target threshold from acceptance. Record recovery, cleanup and missing evidence. Never infer distinct accounts, capacity or business correctness from request counts.
 - Validate general behavior on isolated targets with different business rules. When comparing agents, include a control with the same professional tools and measure setup, interventions, execution cost, reproducibility and reuse as well as defects.

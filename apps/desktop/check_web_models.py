@@ -849,6 +849,20 @@ with sync_playwright() as pw:
     print("Web extension discovery, installation and compilation OK")
     home.locator(".wf-tile").filter(has_text="联合验证").click()
     panel=home.locator(".wf-sequence")
+    panel.get_by_text("编排操作并生成命令").click()
+    for op, n in (("create", 3), ("update", 4), ("delete", None)):
+        panel.get_by_label("操作类型").select_option(op)
+        if n:
+            panel.get_by_label("样本数值").fill(str(n))
+        panel.get_by_text("添加操作", exact=False).first.click()
+    assert "--step create:1:3 --step update:1:4 --step delete:1" in panel.inner_text()
+    assert not panel.get_by_text("生成并绑定计划").count()
+    for theme in ("light","dark"):
+        home.locator(".os-theme select").select_option(theme,force=True)
+        home.locator(f'html[data-theme="{theme}"]').wait_for()
+        assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    panel.get_by_text("撤回最后一步").click()
+    assert "--step delete" not in panel.inner_text()
     panel.get_by_label("本机计划引用").fill("form:"+"a"*64)
     panel.get_by_text("保存计划引用", exact=True).click()
     panel.get_by_text("重新配置",exact=True).wait_for()

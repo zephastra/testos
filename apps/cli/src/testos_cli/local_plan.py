@@ -13,6 +13,7 @@ from . import local_api, ui_tour
 from .local_verification import Verification
 from .project_scan import fingerprint, scan
 from .quick_performance import local_path
+from .ui_map import reversible
 from .ui_report import validate_replay
 
 Record = dict[str, Any]
@@ -38,6 +39,7 @@ def propose_ui(folder: Path, sha: str, origin: str) -> tuple[Tour, Record]:
     if old["sample"] or len(old["runs"]) != 1:
         raise ValueError("Select a single local discovery profile")
     actions: list[Record] = []
+    eligible = 0
     dynamic = []
     assets = set()
     for node in old["runs"][0]["nodes"]:
@@ -47,17 +49,10 @@ def propose_ui(folder: Path, sha: str, origin: str) -> tuple[Tour, Record]:
         dynamic.extend(state.get("dynamic_candidates", []))
         if node["navigation"] != "loaded" or node["gaps"]:
             continue
-        for raw in state.get("candidates", []):
-            item = json.loads(raw)
-            if (
-                item.get("path") == path
-                and item.get("expect") == "restore"
-                and item.get("kind") in ("text", "search", "textarea", "select", "checkbox",
-                    "length","number","range","tab")
-                and len(actions) < 10
-            ):
-                actions.append(item)
-                break
+        candidates = reversible(state, path)
+        eligible += len(candidates)
+        if candidates and len(actions) < 10:
+            actions.append(candidates[0])
     if old["gaps"]:
         actions = []
     updated = Tour.model_validate(
@@ -70,6 +65,9 @@ def propose_ui(folder: Path, sha: str, origin: str) -> tuple[Tour, Record]:
     )
     return updated, dict(
         actions=len(actions),
+        eligible=eligible,
+        omitted=eligible - len(actions),
+        kinds=sorted({item['kind'] for item in actions}),
         suggested_assets=sorted(assets),
         dynamic_candidates=dynamic,
         gaps=len(old["gaps"]),

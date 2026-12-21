@@ -196,6 +196,19 @@ def dispatch(base: Path, req: Record) -> Record:
     if not path or not Path(path).is_absolute() or not Path(path).is_dir():
         raise ValueError("请选择本机工程目录")
     root = Path(path).resolve(strict=True)
+    if action in ("form_sources","form_compile"):
+        from testos_contracts.form_shape import Move
+
+        from .form_planner import catalog, prepare
+
+        if req.get("approved") or req.get("url") or req.get("ref"):
+            raise ValueError("Drafts cannot grant execution")
+        if action == "form_sources":
+            return catalog(root)
+        moves = req["moves"]
+        if not isinstance(moves, list) or not 1<=len(moves)<=6:
+            raise ValueError("Choose 1 to 6 actions")
+        return prepare(root,req["profile"],[Move.model_validate(m) for m in moves], bind=True)
     if str(req.get("ref","")).startswith("form:"):
         from .form_workflow import measure as form_measure
         from .form_workflow import opened

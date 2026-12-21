@@ -57,8 +57,8 @@ def inventory(origin, paths):
             page = context.new_page()
             blocked = []
 
-            def handle(route, path=path, blocked=blocked):
-                req = route.request
+            def handle(route, request, *, path=path, blocked=blocked):
+                req = request
                 u = urlsplit(req.url)
                 file = Path(u.path)
                 first = req.is_navigation_request() and req.url == origin + path

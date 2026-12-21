@@ -354,6 +354,12 @@ def vision(root: Path, req: Row, model: Row) -> Row:
     raise ValueError("Planner budget exhausted")
 
 
+class ProviderReplyError(ValueError):
+    def __init__(self, category: str, message: str):
+        super().__init__(message)
+        self.category = category
+
+
 def _request(base: str, model: Row, body: Row, headers: dict[str, str]) -> str:
     u = urlsplit(base)
     assert u.hostname
@@ -365,17 +371,19 @@ def _request(base: str, model: Row, body: Row, headers: dict[str, str]) -> str:
         )
         reply = conn.getresponse()
         if reply.status != 200:
-            raise ValueError(f"HTTP {reply.status} · 请核对模型配置和服务权限")
+            raise ProviderReplyError(
+                "provider_http", f"HTTP {reply.status} · 请核对模型配置和服务权限"
+            )
         choice = json.loads(reply.read(128000))["choices"][0]
         if choice.get("finish_reason") == "length":
-            raise ValueError("模型输出达到上限，请缩短需求或改用手动步骤")
+            raise ProviderReplyError("provider_limit", "模型输出达到上限，请缩短需求或改用手动步骤")
         text = choice["message"]["content"]
         if (
             not isinstance(text, str)
             or not 0 < len(text.strip()) <= 6000
             or choice.get("finish_reason") != "stop"
         ):
-            raise ValueError("模型回复不完整")
+            raise ProviderReplyError("provider_incomplete", "模型回复不完整")
         if model["secret"]:
             text = text.replace(model["secret"], "[redacted]")
         return text

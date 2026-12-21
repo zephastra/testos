@@ -201,6 +201,37 @@ def changes(plan: Tour, data: Record, old: Tour, previous: Record) -> Record:
     return compare_maps(previous, data)
 
 
+def reversible(info: Record, path: str) -> list[Record]:
+    """Select observed, single-use checks. Scheduling limits stay with the caller."""
+    eligible = []
+    for raw in info.get("candidates", []):
+        op = json.loads(raw)
+        if (
+            op.get("kind")
+            not in {
+                "radio",
+                "date",
+                "time",
+                "length",
+                "number",
+                "range",
+                "tab",
+                "text",
+                "search",
+                "textarea",
+                "email",
+                "checkbox",
+                "select",
+            }
+            or op.get("path") != path
+            or op.get("expect") != "restore"
+            or op.get("repeat") != 1
+        ):
+            continue
+        eligible.append(op)
+    return eligible
+
+
 def propose(
     plan: Tour,
     data: Record,
@@ -275,30 +306,7 @@ def propose(
         ):
             continue
         count = 0
-        for raw in info.get("candidates", []):
-            op = json.loads(raw)
-            if (
-                op.get("kind")
-                not in {
-                    "radio",
-                    "date",
-                    "time",
-                    "length",
-                    "number",
-                    "range",
-                    "tab",
-                    "text",
-                    "search",
-                    "textarea",
-                    "email",
-                    "checkbox",
-                    "select",
-                }
-                or op.get("path") != plan.pages[node["page"]]
-                or op.get("expect") != "restore"
-                or op.get("repeat") != 1
-            ):
-                continue
+        for op in reversible(info, plan.pages[node["page"]]):
             if count < 10 and len(actions) < 120:
                 actions.append(op)
                 count += 1

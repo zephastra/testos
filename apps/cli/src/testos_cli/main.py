@@ -12,6 +12,7 @@ from .accept import register_accept
 from .agent_commands import register_agent
 from .autonomous import register_flow
 from .form_check import form_check, form_result
+from .form_planner import form_discover, form_plan
 from .load_history import performance_result
 from .local_api import api_check
 from .local_check import register
@@ -51,6 +52,8 @@ app.command("api-check")(api_check)
 app.command("approve-retest")(approve_retest)
 app.command("retest-local")(retest_local)
 app.command("retest-status")(retest_status)
+app.command("form-discover")(form_discover)
+app.command("form-plan")(form_plan)
 app.command("form-check")(form_check)
 app.command("form-result")(form_result)
 app.command("fixture-copy")(fixture_copy)
@@ -422,10 +425,10 @@ def mcp_stdio(
     verification: str = typer.Option("", help="Expose one pinned local verification for review."),
     verification_sha: str = typer.Option("", "--verification-sha"),
     local_only: bool = typer.Option(
-        False, "--local-only", help="Only project counts or one pinned result. No execution tools."
+        False, "--local-only", help="Project counts, one source or one result. No execution tools."
     ),
     measurement: str = typer.Option(
-        "", help="Bind load, series, ui or form with :ID:SHA and --local-only."
+        "", help="Use source:SHA or load, series, ui or form with :ID:SHA and --local-only."
     ),
     retest_grant: str = typer.Option("", help="Only expose one local result and its fixed retest."),
 ) -> None:

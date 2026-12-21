@@ -330,7 +330,7 @@ def performance(url: str) -> None:
 
 
 
-def sequence() -> None:
+def sequence(generated: bool = False) -> None:
     import asyncio
     import shutil
     import sqlite3
@@ -356,10 +356,23 @@ def sequence() -> None:
             "CREATE TABLE samples(id INTEGER PRIMARY KEY,score INTEGER);"
             "INSERT INTO samples VALUES(1,2),(2,3);"
         )
-    plan = FormSequence.model_validate_json((source / "sequence.json").read_bytes())
     with patch.dict(os.environ, {"TESTOS_PROJECT_HOME": str(out / "sequence/projects")}):
         key = create(project, seed, create(project, seed, "")["digest"])["fixture"]
-        ref = register(project, check(project, plan, adapter, key, ""))
+        if generated:
+            from testos_cli.form_planner import observe
+            from testos_contracts.form_shape import Binding
+
+            binding = Binding(
+                source="reviewed_v1", role="editor", entry="/home", result="/overview",
+                readback="/summary", api_field=["sum"], metric="total", table="samples",
+                key="id", column="score",
+                pages={"create": "/new", "update": "/edit", "delete": "/remove"},
+            )
+            args = project, adapter.name, key, binding
+            assert observe(*args, observe(*args)["digest"])["recovery"] == "UNCHANGED"
+        else:
+            plan = FormSequence.model_validate_json((source / "sequence.json").read_bytes())
+            ref = register(project, check(project, plan, adapter, key, ""))
         with launch("sequence", "fresh", project) as page:
             page.locator(".os-recent-task").filter(has_text=project.name).first.click()
             page.locator(".pc-drawer > header button").last.click()
@@ -367,8 +380,24 @@ def sequence() -> None:
             page.locator(".wf-tile").filter(has_text="联合验证").click()
             panel = page.locator(".wf-local")
             panel.get_by_label("配置方式").select_option("sequence")
-            panel.get_by_label("本机计划引用").fill(ref)
-            panel.get_by_text("核对并绑定计划", exact=True).click()
+            if generated:
+                editor = panel.locator(".wf-form-editor")
+                editor.wait_for()
+                for op, n in (("create", 2), ("create", 9), ("update", 3), ("delete", None)):
+                    editor.get_by_label("操作类型").select_option(op)
+                    if n:
+                        editor.get_by_label("样本数值").fill(str(n))
+                    editor.get_by_text("添加操作", exact=False).first.click()
+                assert editor.locator("li").count() == 4
+                for theme in ("light", "dark"):
+                    page.locator(".os-theme select").select_option(theme, force=True)
+                    page.locator(f'html[data-theme="{theme}"]').wait_for()
+                    assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+                    page.screenshot(path=out / f"draft-{theme}.png")
+                editor.get_by_text("生成并绑定计划", exact=True).click()
+            else:
+                panel.get_by_label("本机计划引用").fill(ref)
+                panel.get_by_text("核对并绑定计划", exact=True).click()
             panel.get_by_text("计划已固定", exact=False).wait_for()
             page.get_by_text("保存新版本", exact=True).click()
             page.get_by_text("预览并执行", exact=True).first.click()
@@ -392,7 +421,8 @@ def sequence() -> None:
             page.screenshot(path=out / "sequence-report.png")
         _, rid, sha = tag.split(":")
         result = read_result(project, rid, sha)
-        assert [s["after"]["api"] for s in result["evidence"]["steps"]] == [12, 9, 5]
+        totals = [7, 16, 17, 14] if generated else [12, 9, 5]
+        assert [s["after"]["api"] for s in result["evidence"]["steps"]] == totals
         assert Copy(project, key).matches()
         server = create_server(project=project, local_only=True, measurement=tag)
         _, reply = asyncio.run(server.call_tool("get_form_result", {}))
@@ -528,8 +558,8 @@ def tabs() -> None:
 for case in sys.argv[3:] or ["code", "missing", "site", "tabs", "performance"]:
     if case in {"code", "missing"}:
         code(case == "missing")
-    elif case == "sequence":
-        sequence()
+    elif case in ("sequence", "generated"):
+        sequence(case == "generated")
     elif case == "tabs":
         tabs()
     else:

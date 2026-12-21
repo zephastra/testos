@@ -122,3 +122,45 @@ testos form-check sequence.json --adapter harness.py --fixture $fixture --projec
 5. 绑定前可展开“用 AI 建议数值样本”，只输入公开需求及上下界。无需模型也可查看本机边界样本。模型建议需要人工核对和另行编入计划。不要在这里填写客户数据或访问凭据。
 
 如需直接验证便携包，开发者可在项目仓库根目录运行 `uv run python apps/desktop/check_alpha.py <便携包目录> <新的输出目录> sequence`。此检查仅对自行创建的本机合成工程自动确认，保留界面截图与只读回读结果。
+
+<a id="form-compiler"></a>
+
+## 不手写 JSON 的连续验证
+
+适用范围为本地受管 SQLite 副本、经过审核的适配器和公开原生 POST 表单。执行计划仍需单独批准。先在测试工程根目录准备 `harness.py`、已核对的独立业务规则和 `$fixture`。上文的 `fixture-copy` 步骤与数据要求不变。以下字段属于[演示适配器](../testing/form_example/lifecycle.py)，其他项目使用自己的声明，勿照搬业务判据。
+
+### 1. 一次性核对来源
+
+```powershell
+$scanArgs = @(
+  'form-discover', 'harness.py', '--project', '.', '--fixture', $fixture,
+  '--source', 'approved_v1', '--role', 'editor', '--entry', '/home',
+  '--result', '/overview', '--readback', '/summary', '--api-field', 'sum',
+  '--metric', 'total', '--table', 'samples', '--key', 'id', '--column', 'score',
+  '--create-page', '/new', '--update-page', '/edit', '--delete-page', '/remove'
+)
+testos @scanArgs
+```
+
+确认只允许列出的 GET，并检查脚本、角色、测试副本、预期来源和浏览器。仅在同意后将 `digest` 填入 `$scanDigest`，运行 `testos @scanArgs --approve $scanDigest`。此步骤会实际运行本机适配器，不能指向客户环境。要求返回 `UNCHANGED` 和新的 `profile`。可省略未授权的修改页及删除页。指标仅支持 `rows` 或 `total`。检查的来源独立于执行审批。
+
+### 2. 生成步骤
+
+- 桌面端打开该工程，选择 **新建测试 → 联合验证 → 连续表单验证**，刷新来源。选择已核对的规则，添加操作。编号 #1 和 #2 仅表示本次新建记录。边界样本遵守数值范围和步长，数字下拉使用真实可选项。生成公开文本和虚构邮件时按长度限制校验。生成并绑定后仍须检查完整计划。
+- 如果用模型，只发送允许分享的公开需求、匿名控件类型和明确展示的数值上下限。按提示补充缺失指标后重新预览。匹配已核对规则才可采用，不能由模型决定删除或放行。模型服务不可用时仍可手工编排。Web 只生成本机命令和保存引用，替换 `PROFILE_SHA` 后在原电脑执行。
+- 命令行运行 `testos form-plan --project .` 可查看来源列表。将所选来源的 `profile` 填入 `$profileId`。示例会新增两条记录，修改第一条并删除第一条，汇总读数应依次为 5 → 7 → 16 → 17 → 14。
+
+```powershell
+testos form-plan --project . --profile $profileId --step create:1:2 --step create:2:9 --step update:1:3 --step delete:1 --export draft.json
+testos form-check draft.json --project . --adapter harness.py --fixture $fixture
+```
+
+第一条返回可绑定的 `workflow` 及预测值。输出文件必须是新文件。第二条仅预览。人工核对每一项后，才可在第二条命令末尾增加 `--approve $approval`，其中 `$approval` 是刚才预览返回的 `approve`。任何步骤失败都要保留原记录，检查恢复结果。
+
+### 3. 只读 Agent
+
+在同一 Git 工程根目录使用 `testos mcp --local-only --project . --measurement "source:$profileId"`。调用 `draft_form_actions` 时传空 `actions` 获取匿名约束，或传最多六个 `operation`、`slot`、`value` 组成的新增和修改动作。工具只检查草案。执行后通过已有 `form:ID:SHA` 读取原始结果。
+
+### 限制
+
+首次接入仍需准备适配器、测试角色、字段映射及独立预期，不能输入任意公网网址就执行写操作。当前自动编译要求数字键，一个有界整数或数字选项，其他可合成的文本或邮箱，以及入口、结果页上的可核对标识。预期提交状态为 HTTP 200。任意登录页、纯文字业务、脚本驱动表单、外部 API 及数据库回滚均未在这里承诺支持。

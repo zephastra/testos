@@ -39,6 +39,7 @@ class FormPlan(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
     version: Literal[1] = 1
     journey: Journey | None = None
+    lengths: dict[Name, Annotated[int, Field(ge=1, le=96)]] | None = None
     source: Name
     role: Name
     page: Route
@@ -65,6 +66,8 @@ class FormPlan(BaseModel):
         result: dict[str, Any] = handler(self)
         if self.journey is None:
             result.pop("journey", None)
+        if self.lengths is None:
+            result.pop("lengths", None)
         return result
 
     @model_validator(mode="after")
@@ -92,6 +95,15 @@ class FormPlan(BaseModel):
             )
         ):
             raise ValueError("Use distinct public fields and simple local routes")
+        if self.lengths is not None:
+            if not self.lengths or not self.journey:
+                raise ValueError("Expected generated public fields")
+            for key, length in self.lengths.items():
+                mode = self.fields.get(key)
+                if mode not in ("case-text", "case-email") or (
+                    mode == "case-email" and not 17 <= length <= 80
+                ):
+                    raise ValueError("Invalid public sample length")
         if self.journey:
             j = self.journey
             if (
@@ -133,7 +145,11 @@ class FormPlan(BaseModel):
             elif self.journey and value in ("case-email", "case-text"):
                 seed = f"{self.journey.sample}/{self.record}/{key}"
                 label = "sample" + hashlib.sha256(seed.encode("ascii")).hexdigest()[:10]
-                values[key] = label + ("@example.invalid" if value == "case-email" else "")
+                suffix = "@example.invalid" if value == "case-email" else ""
+                if self.lengths and key in self.lengths:
+                    width = self.lengths[key] - len(suffix)
+                    label = (label if width >= len(label) else label[6:]).ljust(width, "x")[:width]
+                values[key] = label + suffix
             else:
                 values[key] = str(value)
         return values
@@ -145,8 +161,18 @@ class SequenceStep(FormPlan):
 
 class FormSequence(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-    version: Literal[2]
-    steps: list[SequenceStep] = Field(min_length=2, max_length=6)
+    version: Literal[2, 3]
+    controls: list[Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]] | None = Field(
+        default=None, max_length=6
+    )
+    steps: list[SequenceStep] = Field(min_length=1, max_length=6)
+
+    @model_serializer(mode="wrap")
+    def compact(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.controls is None:
+            data.pop("controls", None)
+        return data
 
     @model_validator(mode="after")
     def consistent(self) -> Self:
@@ -155,6 +181,48 @@ class FormSequence(BaseModel):
             raise ValueError("Start by creating one new record with independent navigation")
         if any(step.fields.get(step.key) != step.record for step in self.steps):
             raise ValueError("Each submission must explicitly target the approved record")
+        if (
+            self.version == 2 and (self.controls is not None or any(s.lengths for s in self.steps))
+        ) or (self.version == 3 and len(self.controls or []) != len(self.steps)):
+            raise ValueError("Expected exactly one control digest per generated action")
+        if self.version == 3:
+            # Records can be interleaved. Never adopt an existing or retired key.
+            active: dict[int, int | None] = {}
+            updated: set[int] = set()
+            for action in self.steps:
+                k = action.record
+                if any(
+                    getattr(action, field) != getattr(first, field)
+                    for field in (
+                        "source",
+                        "role",
+                        "table",
+                        "key",
+                        "column",
+                        "readback",
+                        "api_field",
+                        "metric",
+                    )
+                ):
+                    raise ValueError("Change of independent rule or target")
+                if action.operation == "create":
+                    if k in active:
+                        raise ValueError("Duplicate or retired record")
+                elif (
+                    action.operation not in ("update", "delete")
+                    or k not in active
+                    or active[k] is None
+                    or action.before != active[k]
+                ):
+                    raise ValueError("Expected a live newly created record with matching state")
+                elif action.operation == "update":
+                    updated.add(k)
+                elif k not in updated:
+                    raise ValueError("Only delete a new record after verifying its update")
+                active[k] = action.after
+            return self
+        if len(self.steps) < 2:
+            raise ValueError("A version 2 sequence requires an update")
         for i, step in enumerate(self.steps[1:], 1):
             if (
                 step.operation not in ("update", "delete")
@@ -181,6 +249,6 @@ class FormSequence(BaseModel):
 
 
 def parse_form(data: dict[str, Any]) -> FormPlan | FormSequence:
-    if data.get("version") == 2:
+    if data.get("version") in (2, 3):
         return FormSequence.model_validate(data)
     return FormPlan.model_validate(data)

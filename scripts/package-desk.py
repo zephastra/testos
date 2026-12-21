@@ -118,11 +118,11 @@ for origin, package, tool in [
     *(("apps/cli", "testos_cli", name) for name in (
         "professional", "local_plan", "local_verification", "local_consistency",
         "local_observer", "local_fixture", "local_load", "local_series", "local_soak",
-        "load_history", "local_api", "local_retest", "ui_tour",
-        "form_check", "form_workflow", "form_suggest", "form_adapter",
+        "load_history", "local_api", "local_retest", "ui_tour", "ui_map",
+        "form_check", "form_workflow", "form_suggest", "form_adapter", "form_planner",
     )),
     *(("drivers/gui", "testos_gui", name) for name in (
-        "form", "session", "dynamic", "plugin", "web", "actions", "base", "verifiers",
+        "form", "form_scan", "session", "dynamic", "plugin", "web", "actions", "base", "verifiers",
     )),
     ("apps/cli", "testos_cli", "quick_performance"),
     ("packages/kernel", "testos_kernel", "validity"),
@@ -236,4 +236,14 @@ def test_delivery_retry():
 """,
 }.items():
     (trial / filename).write_text(body, encoding="utf8")
+# Fail packaging if a lazy bridge import is missing from the portable module set.
+subprocess.run(
+    [
+        runtime / "python.exe", "-I", "-B", "-S", "-c",
+        "import sys;sys.path.insert(0,sys.argv[1]);"
+        "from testos_cli import professional, form_planner, form_workflow, form_suggest",
+        str(out / "modules"),
+    ],
+    check=True,
+)
 print(out)

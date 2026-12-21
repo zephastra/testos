@@ -47,6 +47,8 @@ def evaluate(scope: Row, evidence: Row) -> Row:
             match(phase + ".result_page", expected[metric], actual.get("result_page"))
         match(phase + ".read_only", True, actual.get("read_only"))
     ready = all(v == "PASS" for k, v in checks.items() if k.startswith("before."))
+    if "control" in scope:
+        match("control", scope["control"], evidence.get("control"))
     match("posts", 1, evidence.get("posts"))
     match("response", scope["plan"]["expected_status"], evidence.get("response"))
     if scope["plan"]["operation"] == "reject":
@@ -113,6 +115,7 @@ def evaluate_sequence(scope: Row, evidence: Row) -> Row:
         bound = scopes[i]
         if (
             bound["plan"] != step.model_dump()
+            or bound.get("control") != (sequence.controls[i] if sequence.controls else None)
             or bound.get("format") != "local-form/3"
             or ("client" in bound)
             or (i and bound["before"] != scopes[i - 1]["after"])

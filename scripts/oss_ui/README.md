@@ -81,3 +81,18 @@ try {
 - `command_trial.py` 使用上游 Trac 1.6 隔离实例。原生选择检查和刻意指定错误目标的对照应失败。命令要求新增同表单的抄送输入框并复位，相同计划再跑一次。`select-25` 等样本标识只存在于适配器或运行计划。
 - `--journey` 在两个表单试验中启用入口与独立汇总页，原命令仍可运行单页试验。原生试验包括合成文本、旧读数、错位、缺证、重复入口、错误链接、查询写入和修正版。React 和 Vue 各运行三种故障及其修正版。
 - `effect_report.py` 从同级的三个样本目录回读两类归档，校验计划后写入 `index.html`。保持项目路径和 `TESTOS_PROJECT_HOME` 不变才能重建。[本轮实际数据与边界](../../docs/implementation-status.md#w4-control-effects)。
+
+<a id="flaskr"></a>
+
+## 第四个应用 Flaskr
+
+沿用上方项目 Python 环境与 `$homeDir/env` 中的 Flask。固定 [Pallets Flask 示例源码](https://github.com/pallets/flask/tree/22d924701a6ae2e4cd01e9a15bbaf3946094af65/examples/tutorial/flaskr)，下载后先审核来源。脚本核验压缩包摘要，只展开该示例到新目录，未改动其模板或路由。
+
+```powershell
+$revision = '22d924701a6ae2e4cd01e9a15bbaf3946094af65'
+Invoke-WebRequest "https://codeload.github.com/pallets/flask/tar.gz/$revision" -OutFile "$homeDir/flaskr-source.tar.gz"
+& $python -B scripts/oss_ui/flaskr_trial.py "$homeDir/flaskr1"
+& $python -B scripts/oss_ui/flaskr_trial.py "$homeDir/flaskr2"
+```
+
+适配器只使用两名虚构作者和一次性的本地会话，登录未验证。TestOS 扫描限本机只读 GET 白名单，先只给入口，再给预登记范围与经过检查的静态资源。自动写入检查必须在不支持契约时停止。独立编写的对照使用无外网的浏览器上下文，逐步批准新文章的三次 POST，检查返回列表和数据库，保留另一名作者的数据。清理由 TestOS 受管副本恢复。结果写入各自的 `index.json`，脚本对照不能算入平台的自主提交能力。

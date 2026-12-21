@@ -6,6 +6,9 @@
 
 ## W4 专业测试
 
+- [x] W4.P4 / P9 [本机限定范围](docs/implementation-status.md#w4-form-compiler)。已核对来源、生成步骤、独立规则、跨记录状态、越权与恢复、客户端与开源对照。模型建议 5/6 匹配，1 次无有效响应。
+- [ ] W4.P4 / P9 未覆盖的纯文本结果验证和独立项目验收。保留 Flaskr 自动提交未执行及 Trac、Excalidraw 资源缺口。项目方提供副本、角色、预期和复核人后恢复独立试用。
+
 <a id="w4-professional"></a>
 
 按[总路线图](ROADMAP.md)逐项核验。已有范围的通过记录保留，扩展能力单独验收。2026-12-21 [合并专项回归](docs/implementation-status.md#w4-professional) 400 项通过，0 失败、0 跳过。真实客户端事件仍需复核。勾选仅表示对应的限定范围已核验。

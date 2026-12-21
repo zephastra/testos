@@ -39,11 +39,19 @@ type Discovery = {
   ui:Record<string,unknown>;
   discovery:{actions:number;gaps:number;suggested_assets:string[];dynamic_candidates:Record<string,unknown>[]};
 };
+export type FormMove = {operation:"create"|"update"|"delete";slot:number;value?:number};
+type FormField = {kind:"select"|"number";low:number|null;high:number|null;step:number;options:number[];samples:number[]};
+export type FormProfile = {
+  profile:string;source:string;role:string;metric:"rows"|"total";
+  operations:FormMove["operation"][];bounds:{create:FormField;update?:FormField};
+};
 export type FormAdvice = {
-  status: "PREVIEW"|"DRAFT"|"CLARIFY"; digest?:string; model?:string; destination?:string;
-  proposal?:{initial:number|null; edited:number|null; expectation:"sum"|"count"|"unknown";question:string};
+  status: "PREVIEW"|"DRAFT"|"CLARIFY"|"INVALID"; category?:string; digest?:string; model?:string; destination?:string;
+  proposal?:{actions?:FormMove[];initial:number|null; edited:number|null; expectation:"sum"|"count"|"unknown";question:string};
 };
 export type LocalTools = {
+  sources?:(root:string)=>Promise<{profiles:FormProfile[];stale:number}>;
+  compile?:(root:string,profile:string,moves:FormMove[])=>Promise<{workflow:string}>;
   suggest?:(form:{requirement:string;minimum:number;maximum:number;controls:string[]},approved?:string)=>Promise<FormAdvice>;
   scan:(p:Page)=>Promise<Draft>;
   preview:(p:Page)=>Promise<{digest:string;version:string}>;

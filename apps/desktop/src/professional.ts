@@ -4,6 +4,8 @@ import type {Step, Proof} from "@testos/platform/workflow";
 import {call} from "./desktopRuntime";
 
 export const localTools:LocalTools = {
+  sources:root=>call("professional",{action:"form_sources",root}),
+  compile:(root,profile,moves)=>call("professional",{action:"form_compile",root,profile,moves}),
   suggest:(form,approved)=>call("professional",{action:"form_suggest",form,approved}),
   scan:p=>call("professional",{...p,action:"scan"}),
   preview:p=>call("professional",{...p,action:"discover_preview"}),
