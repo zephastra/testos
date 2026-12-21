@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod startup;
+
 use serde_json::{json, Value};
 use std::os::windows::process::CommandExt;
 use std::{
@@ -235,7 +237,14 @@ fn validates_server() {
 }
 
 fn main() {
-    tauri::Builder::default()
+    let diagnostic = std::env::args_os().any(|arg| arg == "--check-startup");
+    if let Err(reason) = startup::check(diagnostic) {
+        startup::fail(&reason, diagnostic);
+    }
+    if diagnostic {
+        return;
+    }
+    if let Err(error) = tauri::Builder::default()
         .on_window_event(|win, event| {
             if matches!(
                 event,
@@ -268,5 +277,7 @@ fn main() {
             finish_smoke
         ])
         .run(tauri::generate_context!())
-        .expect("Cannot start TestOS");
+    {
+        startup::fail(&format!("WV03 · 工作窗口初始化失败。请关闭其他 TestOS 窗口，检查 WebView2 后重试。\nTestOS could not open its window.\n{error}"), false);
+    }
 }
