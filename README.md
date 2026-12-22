@@ -1,54 +1,64 @@
 # TestOS
 
-**English** · [简体中文](README.zh-CN.md) · [Website](https://testos.zephastra.com/)
+**AI builds. TestOS verifies.** Run browser and load tests locally, check the results against business rules you approve, and give your coding agent a failure it can reproduce.
 
-[![CI](https://github.com/zephastra/testos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zephastra/testos/actions/workflows/ci.yml) · [MIT](LICENSE) · [GitHub Issues](https://github.com/zephastra/testos/issues)
+**English** · [简体中文](README.zh-CN.md) · [Try it locally](#quick-start) · [Interactive replay](https://testos.zephastra.com/#lab) · [Connect an agent](#connect-an-agent) · [Guides](#guides)
 
-**AI builds. TestOS verifies.** TestOS is an open-source workspace for checking code changes against independently reviewed business rules. Link a requirement to a test, replay it on a new build, and see which evidence supports a release decision.
+[![CI on main](https://github.com/zephastra/testos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zephastra/testos/actions/workflows/ci.yml) · [MIT](LICENSE) · [Report an issue](https://github.com/zephastra/testos/issues)
 
-![ERP reconciliation replay](docs/images/testos-en.png)
+## All 88 requests succeeded. Why did 9 refunded orders still reduce inventory?
 
-## Would you ship after 88 successful requests?
+In our local order service, a worker processed queued jobs **after** customers got their refunds. Playwright recorded the browser flow. k6 reported 88 successful requests. Matching the orders to inventory and sales records revealed **9 missing units and ¥891 in overstated sales**.
 
-In the [local reference ERP](examples/erp/README.md), a delayed inventory job ran after a refund. Every k6 request succeeded, yet the candidate deducted nine extra items and overstated sales by ¥891. TestOS connects browser actions, the queue, cache and SQL ledgers by order ID. The corrected control reconciled, but its single-run P95 was higher. The homepage replays recorded local evidence. It does not measure production performance.
+[![30-second TestOS replay. Follow a refunded order to a delayed stock deduction, then compare the corrected ledger and higher P95 latency.](docs/images/testos-replay-en.gif)](https://testos.zephastra.com/#lab)
+
+[Explore the recorded run](https://testos.zephastra.com/#lab) · [Read the trace data](apps/web/src/app/erp-traces.json) · [Run the ERP example yourself](examples/erp/README.md)
+
+The fix brought the books back into balance. P95 latency rose in that single run, so performance still needs a retest. The replay uses a local example with synthetic orders.
 
 ## Quick start
 
-Install Git, Python 3.12+ and [uv](https://docs.astral.sh/uv/). Local discovery and syntax checks need no TestOS account, database or model key.
+**Catch a boundary error, fix it, and keep the original failure.** This smaller exercise needs Git, Python 3.12+ and [uv](https://docs.astral.sh/uv/). You don't need an account, model key, database or browser driver. The sample report is in Chinese.
+
+Run these commands in a directory where `testos` and `testos-order-demo` do not exist yet. The last command creates a separate Git project, writes a project-local Codex hook and runs the first check locally. It does not start Codex.
 
 ```sh
 git clone https://github.com/zephastra/testos.git
 cd testos
-uv sync --all-packages
-uv run testos start
+uv run --all-packages --locked testos agent-trial ../testos-order-demo --agent codex
 ```
 
-Choose **1** for a test run or **2** to watch for changes. The interactive menu is currently in Chinese. On Windows, `./scripts/testos-start.ps1` sets up the checkout and opens the menu. For a read-only check, run `uv run testos check`.
+1. **Open the printed `report` path.** The initial `BLOCK` is intentional. The discount requires **more than ¥100**. At exactly ¥100 (10,000 fen) the function returned `true` when the rule expected `false`.
+2. **Fix the example.** In `../testos-order-demo/checkout.py`, change `>= 10000` to `> 10000`.
+3. **Retest from the TestOS directory.** Refresh the same report to see the original `BLOCK` and the new `PASS` for this rule.
 
-A clean clone reports `CLEAN` because there are no working-tree changes. Try `uv run testos check ../my-project` on another local Git project. For continuous feedback, run `uv run testos watch ../my-project` while you or a coding agent edits files. The default checks cover changed Python and JSON syntax.
+```sh
+uv run --locked testos agent-check ../testos-order-demo
+```
 
-[Local CLI and exit codes](docs/local-checks.md) · [Set up the workspace](docs/local-runtime.md) · [Deployment configuration](deploy/compose.production.yaml)
+Prefer a read-only first step on your own Git project? Run `uv run --locked testos check ../my-project`. It checks changed Python and JSON syntax. `CLEAN` on a fresh checkout means there are no local changes to inspect.
 
-## Choose a workflow
+## Connect an agent
 
-| Goal | How TestOS helps |
+| Goal | Where to start |
 | --- | --- |
-| Test a requirement | Freeze an approved criterion, draft acceptance cases from its text, and review the expected behavior. |
-| Review a pull request | Map changed paths to requirements, inspect affected regressions, and see unmapped files. |
-| Reproduce a failure | Replay browser flows with Playwright or measure HTTP operations with k6. Inspect recorded checks, screenshots and metrics. |
-| Connect an agent | Use scoped MCP tools to list, submit and inspect approved regressions. Fixed replays do not require another model call. |
-| Decide whether to ship | Compare runs under matching conditions, inspect candidate deployment proof and distinguish failures from missing evidence. |
+| Get feedback in Codex or WorkBuddy Code | Follow the [project hook exercise](docs/agent-quickstart.md) in a fresh directory. Substitute `--agent workbuddy` for WorkBuddy. Review the generated hook before enabling it. A `manual` report alone does not verify the hook. |
+| Call TestOS from an MCP client | [Configure scoped regression tools](docs/regressions-and-integrations.md) to list approved cases, submit a replay and read its result. |
+| Keep checks running while you edit | Run `uv run --locked testos watch ../my-project`. See [local check scope and exit codes](docs/local-checks.md). |
 
-## Scope and trust
+Only run project tests in a trusted, isolated environment. They run with your local permissions. A passing check applies to its approved scope. Missing evidence cannot authorize a release.
 
-A local syntax check cannot establish business correctness. The PR gate requires signed deployment evidence for a passing decision. Only run project tests in a trusted, isolated environment. TestOS runs them with your local privileges when you opt in. Try [experimental project hooks for Codex and WorkBuddy Code](docs/agent-quickstart.md) with `uv run testos agent-trial ../order-trial --agent codex`. Review the hook before enabling it. Automatic GitHub checks and a browser extension are planned.
+## Which version should I use?
 
-## Explore and contribute
+- **[main](https://github.com/zephastra/testos/tree/main)** is the default branch for the instructions above. TestOS is in alpha. [Tagged versions](https://github.com/zephastra/testos/tags) are fixed snapshots.
+- **[dev/next](https://github.com/zephastra/testos/tree/dev/next)** contains work in progress. See the [workflow editor](https://github.com/zephastra/testos/blob/dev/next/docs/workflow-experience.md), [local service tests](https://github.com/zephastra/testos/blob/dev/next/docs/professional-testing.md) and [implementation status](https://github.com/zephastra/testos/blob/dev/next/docs/implementation-status.md) before trying a preview feature.
 
-- [Project structure](docs/testos-repository-structure.md) and [system design](docs/testos-system-design.md)
-- [Change impact](docs/change-impact.md), [requirements](docs/test-traceability.md) and [regression / MCP setup](docs/regressions-and-integrations.md)
-- [Product roadmap](docs/agent-native-testing.md) and [driver model](docs/test-drivers.md)
+## Guides
 
-Most detailed guides are in Chinese. To contribute, include the rule you expected, a minimal reproduction and a test that fails before the fix. Remove private data from evidence before sharing.
+Most detailed guides and the interactive `uv run testos start` menu are in Chinese.
 
-Released under the [MIT License](LICENSE).
+- [Set up the workspace](docs/local-runtime.md) · [Windows setup script](scripts/testos-start.ps1) · [Deployment](deploy/compose.production.yaml)
+- [Requirements and tests](docs/test-traceability.md) · [Change impact and release checks](docs/change-impact.md) · [Drivers](docs/test-drivers.md)
+- [Repository layout](docs/testos-repository-structure.md) · [System design](docs/testos-system-design.md) · [Roadmap](https://github.com/zephastra/testos/blob/dev/next/ROADMAP.md)
+
+**Tried the example?** [Tell us where you got stuck](https://github.com/zephastra/testos/issues/new). Include the command, expected behavior and a minimal reproduction. Remove secrets, private paths and business data first.
