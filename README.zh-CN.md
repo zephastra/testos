@@ -1,39 +1,57 @@
 # TestOS
 
-[产品总纲](VISION.md) · [开发总路线图](ROADMAP.md) · [实现状态](docs/implementation-status.md)
+**AI 写代码，TestOS 验证。** 在本机运行浏览器测试和压力测试，按你确认的业务规则核对结果，再把能复现的失败证据交给开发 Agent。
 
-[English](README.md) · **简体中文** · [项目网站](https://testos.zephastra.com/)
+[English](README.md) · **简体中文** · [本机试用](#快速开始) · [免安装回放](https://testos.zephastra.com/#lab) · [接入 Agent](#接入-agent) · [使用文档](#使用文档)
 
-[![CI](https://github.com/zephastra/testos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zephastra/testos/actions/workflows/ci.yml) · [MIT](LICENSE) · [GitHub Issues](https://github.com/zephastra/testos/issues)
+[![主分支 CI](https://github.com/zephastra/testos/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/zephastra/testos/actions/workflows/ci.yml) · [MIT 许可证](LICENSE) · [反馈问题](https://github.com/zephastra/testos/issues)
 
-**AI 写代码，TestOS 验证。** 这是一个开源的独立测试工作台。把业务需求关联到用例，在新版本上重复验证，查看每个结论背后的原始证据。
+## 88 次请求全部成功，为什么还有 9 笔订单退款后被扣库存？
 
-![ERP 订单对账实测回放](docs/images/testos-zh.png)
+在本地订单服务里，Playwright 记录了浏览器退款流程，k6 的 88 次请求也全部成功。TestOS 按订单号核对库存和销售流水，发现后台在退款后又处理了旧消息，导致**库存少了 9 件，销售额多记了 891 元**。
 
-## 88 次请求全成功，你敢发布吗？
+[![30 秒实测回放。从一笔已退款订单追踪到延迟扣库存，再查看修复后的对账结果和升高的 P95 耗时。](docs/images/testos-replay-zh.gif)](https://testos.zephastra.com/#lab)
 
-[本地参考 ERP](examples/erp/README.md) 的异步改版在退款后仍处理库存消息，导致库存少了 9 件、销售账多了 891 元。TestOS 按订单号核对浏览器操作、消息、缓存和数据库流水。修复对照版账实一致，单轮 P95 仍需复核。官网回放本机记录，无需连接线上业务系统。
+[交互式回放](https://testos.zephastra.com/#lab) · [查看原始记录](apps/web/src/app/erp-traces.json) · [在本机复现 ERP 案例](examples/erp/README.md)
 
-[尝试 Windows 离线模型工作台和合成对照实验](docs/local-pilot.md)
-
-[导入普通项目、检查现有测试线索和复测可信的 Python 示例](docs/project-review.md)
+修复后账差归零，但这一轮 P95 耗时升高，性能仍需复测。回放来自本地合成订单。
 
 ## 快速开始
 
-准备 Git、Python 3.12+ 和 [uv](https://docs.astral.sh/uv/)。本地项目识别和语法检查无需账号、数据库或模型密钥。
+**亲手发现一个边界错误，修复并复测，保留原始失败记录。** 这个小例子只需 Git、Python 3.12+ 和 [uv](https://docs.astral.sh/uv/)，无需注册、配置模型、安装数据库或浏览器。
+
+选择一个尚无 `testos` 和 `testos-order-demo` 的目录。最后一条命令会新建独立 Git 示例项目，在示例内写入 Codex 项目级 Hook，并在本机执行首次检查。整个过程不会启动 Codex。
 
 ```sh
 git clone https://github.com/zephastra/testos.git
 cd testos
-uv sync --all-packages
-uv run testos start
+uv run --all-packages --locked testos agent-trial ../testos-order-demo --agent codex
 ```
 
-按 **1** 立即测试，按 **2** 监听改动。Windows 用户可以在克隆后直接运行 `./scripts/testos-start.ps1` 准备环境并打开菜单。只检查变更语法可使用 `uv run testos check`。
+1. **打开命令输出中 `report` 指向的文件。** 首次出现 `BLOCK` 符合预期。规则要求订单金额**严格超过 100 元**才能享受优惠。恰好 10000 分时，预期是 `false`，程序却返回 `true`。
+2. **修复示例。** 打开 `../testos-order-demo/checkout.py`，把 `>= 10000` 改成 `> 10000`。
+3. **回到 TestOS 目录执行复测。** 刷新同一份报告，查看原来的 `BLOCK` 和这条规则复测后的 `PASS`。
 
-刚克隆的仓库没有工作区改动，会显示 `CLEAN`。使用 `uv run testos check ../my-project` 检查另一个 Git 项目，或运行 `uv run testos watch ../my-project`，在你或开发 Agent 编辑代码时持续检查。默认只验证变更的 Python 和 JSON 语法。
+```sh
+uv run --locked testos agent-check ../testos-order-demo
+```
 
-[本地命令与退出码](docs/local-checks.md) · [运行完整工作台](docs/local-runtime.md) · [开发、认证与部署](docs/operations.zh-CN.md)
+想先只读检查自己的 Git 项目？运行 `uv run --locked testos check ../my-project`，检查已变更的 Python 和 JSON 文件语法。刚克隆的仓库显示 `CLEAN`，表示当前没有本地改动。
+
+## 接入 Agent
+
+| 你想做什么 | 从哪里开始 |
+| --- | --- |
+| 在 Codex 或 WorkBuddy Code 中接收测试反馈 | 按照[项目级 Hook 试用指南](docs/agent-quickstart.md)新建独立目录。使用 WorkBuddy 时改用 `--agent workbuddy`。请先审核 Hook 再启用。只有 `manual` 记录时，客户端自动触发仍待验证。 |
+| 让 MCP 客户端调用 TestOS | [配置限定范围的回归工具](docs/regressions-and-integrations.md)，查看已批准的用例、提交回放并读取结果。 |
+| 开发时持续检查改动 | 运行 `uv run --locked testos watch ../my-project`。详见[检查范围与退出码](docs/local-checks.md)。 |
+
+项目测试会使用本机权限，请在可信的隔离环境里运行。检查通过只涉及已核准的范围。证据不足时不能批准发布。
+
+## 应该用哪个版本？
+
+- **[main](https://github.com/zephastra/testos/tree/main)** 是默认分支，上面的命令以它为准。TestOS 仍处于 Alpha 阶段。如需固定版本，可查看[版本标签](https://github.com/zephastra/testos/tags)。
+- **[dev/next](https://github.com/zephastra/testos/tree/dev/next)** 是开发分支。体验[工作流编辑器](https://github.com/zephastra/testos/blob/dev/next/docs/workflow-experience.md)、[本机专业测试](https://github.com/zephastra/testos/blob/dev/next/docs/professional-testing.md)前，请先核对[实现状态](https://github.com/zephastra/testos/blob/dev/next/docs/implementation-status.md)。
 
 ## 体验工作流
 
@@ -43,25 +61,16 @@ uv run testos start
 
 顶栏 **Agent** 支持本机起草和 AI 规划。确认模型和发送内容后才会发起模型请求，采用草案和运行测试还需单独确认。能力边界见[工作流说明](docs/workflow-experience.md)和[证据契约](docs/adr/0026-ui-assertion.md)。
 
-## 选择使用方式
+[尝试 Windows 离线模型工作台和合成对照实验](docs/local-pilot.md)
 
-| 你想做什么 | 从哪里开始 |
-| --- | --- |
-| 验证业务需求 | [需求与用例](docs/test-traceability.md) · 固定人工确认的规则，按原文生成验收草稿 |
-| 检查 GitHub PR | [变更分析](docs/change-impact.md) · 找出受影响的回归与未映射文件 |
-| 测试本地服务 | [本地专业测试](docs/professional-testing.md) · 没有指标时先测延迟，或同时核对浏览器、API、k6 和 SQLite 证据 |
-| 复现一次失败 | [工作台](docs/os-workspace.md) · 查看 Playwright 步骤、截图与 k6 指标 |
-| 连接开发 Agent | [CI 与 MCP](docs/regressions-and-integrations.md) · 通过限权工具执行已经审批的回归 |
-| 判断是否放行 | [发布门禁](docs/change-impact.md) · 对比基线、核对部署证明，区分业务失败与证据不足 |
+[导入普通项目、检查现有测试线索和复测可信的 Python 示例](docs/project-review.md)
 
-## 当前边界
+## 使用文档
 
-语法通过不能证明业务正确。变更门禁需要可信部署证明才能放行。执行项目测试会使用本地权限，请先审核项目并使用隔离环境。使用 `uv run testos agent-trial ../order-trial --agent codex` 体验 [Codex 和 WorkBuddy Code 项目级自动检查](docs/agent-quickstart.md)，请先审核项目配置。GitHub 自动写回检查、浏览器扩展仍在规划中。详见[开发路线图](ROADMAP.md)。
+运行 `uv run testos start` 打开中文交互菜单。Windows 用户也可以使用 [PowerShell 启动脚本](scripts/testos-start.ps1)。
 
-## 参与开发
+- [启动完整工作台](docs/local-runtime.md) · [项目结构](docs/testos-repository-structure.md) · [开发与部署](docs/operations.zh-CN.md)
+- [需求与用例](docs/test-traceability.md) · [变更分析和发布检查](docs/change-impact.md) · [驱动扩展](docs/test-drivers.md)
+- [系统设计](docs/testos-system-design.md) · [产品总纲](https://github.com/zephastra/testos/blob/dev/next/VISION.md) · [开发路线图](https://github.com/zephastra/testos/blob/dev/next/ROADMAP.md)
 
-[仓库结构](docs/testos-repository-structure.md) · [系统设计](docs/testos-system-design.md) · [驱动扩展](docs/test-drivers.md) · [开发与运维参考](docs/operations.zh-CN.md)
-
-欢迎提交最小复现、预期规则和修复前会失败的用例。分享运行证据前请移除敏感数据。
-
-采用 [MIT 许可证](LICENSE)。
+**试用时卡在哪一步了？** 欢迎[反馈问题](https://github.com/zephastra/testos/issues/new)，附上执行命令、预期结果和最小复现步骤。分享前请移除密钥、私人路径和业务数据。
