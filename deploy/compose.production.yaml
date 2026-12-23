@@ -1,3 +1,5 @@
+name: zephastra_testos
+
 x-backend: &backend
   build:
     context: ..
@@ -5,14 +7,15 @@ x-backend: &backend
       TESTOS_INSTALL_BROWSER: "true"
   restart: unless-stopped
 x-backend-env: &backend-env
-  DATABASE_URL: postgresql+psycopg://testos:${TESTOS_DB_PASSWORD:?Set TESTOS_DB_PASSWORD}@postgres:5432/testos
+  DATABASE_URL: postgresql+psycopg://testos:${TESTOS_DB_PASSWORD:?Set TESTOS_DB_PASSWORD}@zephastra-testos-db:5432/testos
   TESTOS_AUTH_MODE: local
   TESTOS_CORS_ORIGINS: ${TESTOS_PUBLIC_ORIGIN:?Set TESTOS_PUBLIC_ORIGIN}
   TESTOS_EVIDENCE_DIR: /app/artifacts
   TESTOS_SECRET_KEY: ${TESTOS_SECRET_KEY:?Set TESTOS_SECRET_KEY}
 
 services:
-  postgres:
+  zephastra-testos-db:
+    container_name: zephastra_testos_db
     image: postgres:16-alpine
     restart: unless-stopped
     environment:
@@ -26,28 +29,31 @@ services:
       retries: 15
     volumes:
       - postgres-data:/var/lib/postgresql/data
-  migrate:
+  zephastra-testos-migrate:
+    container_name: zephastra_testos_migrate
     <<: *backend
     restart: "no"
     environment: *backend-env
     command: alembic upgrade head
     depends_on:
-      postgres:
+      zephastra-testos-db:
         condition: service_healthy
-  api:
+  zephastra-testos-api:
+    container_name: zephastra_testos_api
     <<: *backend
     environment: *backend-env
     volumes:
       - evidence-data:/app/artifacts:ro
     depends_on:
-      migrate:
+      zephastra-testos-migrate:
         condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
       interval: 10s
       timeout: 5s
       retries: 12
-  worker:
+  zephastra-testos-worker:
+    container_name: zephastra_testos_worker
     <<: *backend
     command: python -m testos_worker.main
     environment:
@@ -56,22 +62,30 @@ services:
     volumes:
       - evidence-data:/app/artifacts
     depends_on:
-      migrate:
+      zephastra-testos-migrate:
         condition: service_completed_successfully
-  web:
+  zephastra-testos-web:
+    container_name: zephastra_testos_web
     build:
       context: ..
       dockerfile: apps/web/Dockerfile
       args:
         NEXT_PUBLIC_TESTOS_API_URL: /api
-        TESTOS_API_UPSTREAM: http://api:8000
+        TESTOS_API_UPSTREAM: http://zephastra-testos-api:8000
     restart: unless-stopped
     ports:
       - "127.0.0.1:${TESTOS_WEB_PORT:-17310}:3000"
     depends_on:
-      api:
+      zephastra-testos-api:
         condition: service_healthy
 
+networks:
+  default:
+    name: zephastra_testos_default
+
+# Keep the physical volume names stable across Compose project renames.
 volumes:
   postgres-data:
+    name: testos_postgres-data
   evidence-data:
+    name: testos_evidence-data

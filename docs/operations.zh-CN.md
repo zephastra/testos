@@ -114,6 +114,35 @@ OS 风格系统主页、专注模式与失败态工作区说明见 [系统工作
 
 生产部署使用 [独立 Compose 配置](../deploy/compose.production.yaml)。将环境模板复制到服务器的私有配置文件，配置 URL 安全的随机数据库密码、Fernet 密钥和 HTTPS 来源；通过反向代理访问绑定在本机的 Web 端口。Web 使用同源 `/api`，数据库和内部 API 端口不映射到宿主机。首次启动后通过 `testos bootstrap-owner` 创建独立管理员。
 
+<a id="zephastra-ingress"></a>
+
+### Zephastra 现有生产主机
+
+主机目录为 `~/deploy/testos`。使用 [生产配置](../deploy/compose.production.yaml) 和 [主机覆盖配置](../deploy/compose.zephastra.yaml)（在主机上名为 `compose.host.yaml`）。保留私有 `.env`、镜像版本和网络，项目名固定为 `zephastra_testos`。应用更新使用主机上的 `release.sh`，不要用旧版本生成的配置覆盖这两个文件。
+
+- `zephastra_testos_default` 仅供 Web、API、worker、数据库和迁移任务使用。旧版 Web 内置的 `api` 别名只留在此网络。新构建使用 `http://zephastra-testos-api:8000`。
+- `zephastra_testos_ingress` 是独立持久的外部网络。首次部署前由运维创建。官网 Compose 仅将公共 Nginx 加入这个网络，保留其原有官网网络和别名。TestOS 仅将 Web 加入此网络。不能把 TestOS 服务连接到 `zephastra_default`。
+- 数据和证据绑定原有外部卷 `testos_postgres-data`、`testos_evidence-data`。更新应用前先核对卷存在、数据库可读、无在执行的任务。不要使用 `down -v`，禁止两个数据库实例同时挂载同一数据卷运行。
+
+主机的 `start-existing.sh` 使用[启动脚本](../deploy/zephastra-start.sh)，仅启动已有容器。主机的 `enable-ingress.sh` 使用[入口脚本](../deploy/zephastra-ingress.sh)与[代理模板](../deploy/testos.nginx.conf)。入口脚本先从公共代理检查 TestOS，再用实际网络 DNS 地址生成配置，检查并按需重载。网络重建后重新运行该脚本。只更新官网应用时保留公共代理运行，避免停止整套 Compose。
+
+在主机部署目录中核对 DNS 和各站内容。官网的 `web` 只能指向官网容器，TestOS 的上游只能指向其 Web。分别核对页面标题与资源内容，防止串站时 HTTP 仍然返回 200。
+
+```sh
+podman exec zephastra_nginx nginx -t
+podman exec zephastra_nginx nslookup web
+podman exec zephastra_nginx nslookup zephastra-testos-web
+curl -fsS https://zephastra.com/ | grep -o '<title>[^<]*'
+curl -fsS https://testos.zephastra.com/ | grep -o '<title>[^<]*'
+curl -fsS https://zephastra.com/logo.png | sha256sum
+curl -fsS https://zephastra.com/favicon.ico | sha256sum
+curl -fsS https://testos.zephastra.com/favicon.svg | sha256sum
+curl -fsS https://testos.zephastra.com/api/health
+curl -fsS https://testos.zephastra.com/registry/index.json -o /dev/null
+```
+
+回退时先确认备用上游在专用入口可用，再切回之前已核对的独立代理配置并重载。保留现有数据库和证据卷，单独回退应用镜像。若需要恢复数据，先停止写入、另存现状并在隔离位置验证备份。不要恢复冲突的共享 `web` 别名。
+
 ## License
 
 [MIT](../LICENSE).

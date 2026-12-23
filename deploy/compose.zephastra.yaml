@@ -1,0 +1,31 @@
+# Production host overlay. The proxy owns the lifetime of the ingress bridge.
+services:
+  zephastra-testos-api:
+    image: localhost/testos-backend:${TESTOS_DEPLOY_TAG:?Set TESTOS_DEPLOY_TAG}
+    networks:
+      default:
+        # Pre-migration web builds have a compiled http://api:8000 rewrite.
+        # Keep this alias exclusively on the private TestOS network.
+        aliases: [api]
+  zephastra-testos-worker:
+    image: localhost/testos-backend:${TESTOS_DEPLOY_TAG:?Set TESTOS_DEPLOY_TAG}
+  zephastra-testos-migrate:
+    image: localhost/testos-backend:${TESTOS_DEPLOY_TAG:?Set TESTOS_DEPLOY_TAG}
+  zephastra-testos-web:
+    image: localhost/testos-web:${TESTOS_DEPLOY_TAG:?Set TESTOS_DEPLOY_TAG}-isolated
+    networks:
+      default: {}
+      ingress: {}
+
+networks:
+  ingress:
+    external: true
+    name: zephastra_testos_ingress
+
+volumes:
+  postgres-data:
+    external: true
+    name: testos_postgres-data
+  evidence-data:
+    external: true
+    name: testos_evidence-data
