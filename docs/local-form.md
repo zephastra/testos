@@ -1,5 +1,7 @@
 # 验证表单是否真正保存
 
+纯文本和系统自动分配编号的场景见[隔离浏览器操作](#browser-case)。
+
 适用于专门准备的本地 WSGI / ASGI 应用和隔离 SQLite 数据。从源码 CLI 创建和审核计划。连续验证也可登记后由桌面工作流执行。它不向公网或已有服务地址提交表单。常规 UI 节点仍执行原来的只读巡检。
 
 ## 先看一个反例
@@ -163,4 +165,177 @@ testos form-check draft.json --project . --adapter harness.py --fixture $fixture
 
 ### 限制
 
-首次接入仍需准备适配器、测试角色、字段映射及独立预期，不能输入任意公网网址就执行写操作。当前自动编译要求数字键，一个有界整数或数字选项，其他可合成的文本或邮箱，以及入口、结果页上的可核对标识。预期提交状态为 HTTP 200。任意登录页、纯文字业务、脚本驱动表单、外部 API 及数据库回滚均未在这里承诺支持。
+首次接入仍需准备适配器、测试角色、字段映射及独立预期，不能输入任意公网网址就执行写操作。当前自动编译要求数字键，一个有界整数或数字选项，其他可合成的文本或邮箱，以及入口、结果页上的可核对标识。未提供独立逐条预期时，预期提交状态为 HTTP 200。任意登录页、纯文字业务、脚本驱动表单、外部 API 及数据库回滚均未在这里承诺支持。
+
+<a id="context-plan"></a>
+
+### 根据已发现的表单自动生成步骤
+
+沿用上面的 `form-discover`、`$profileId` 和本地受管副本。以下示例使用 [lifecycle.py](../testing/form_example/lifecycle.py) 的表单和明细结构。先选择计划的**最后一步**，查看样本与缺失条件。
+
+```powershell
+testos form-plan --project . --profile $profileId --generate delete
+```
+
+**Optional local review file.** Use a new filename to get the known bindings, step order, record slots and sample inputs without copying them by hand.
+
+```powershell
+testos form-plan --project . --profile $profileId --generate update --review-template review.json
+```
+
+Fill in the page table ID, zero-based key and value columns, and the API array path and fields. For every step, supply the expected HTTP status and the expected stored value from an independent requirement. Keep the expected value null for deletion. Never copy the application's observed result into the expectation. Keep this file local. The incomplete file cannot produce an executable plan. After review, use the existing importer.
+
+```powershell
+testos form-plan --project . --profile $profileId --expectations review.json --export reviewed.json
+```
+
+This only compiles the plan. Execution still needs a separate approval. The template option cannot be combined with direct mappings, explicit steps, a completed expectations file or plan export.
+
+`create` 只新增。`update` 先新增再修改。只有明确选择 `delete` 才包含删除，且只操作本轮新建并修改过的记录。默认一条，最多两条。使用 `--updates 2` 让每条新记录连续修改两次。每条最多修改四次，整份计划最多六步。例如 `--generate delete --records 1 --updates 4` 正好六步。超出上限时拒绝生成。程序按已登记的操作、字段范围、步长和有效选项选择输入。未登记的动作或没有不同合法样本的修改会被拒绝。
+
+缺少预期时会显示 `NEEDS_REVIEW`、拟用值及待回答的问题。此时没有生成可执行引用，也不会写出计划文件。只有独立规则明确要求原样保存时才能选 `same`。如果规则要求按顺序把 1、9 保存为 2、18，则使用 `--expected 2,18`。多个记录按草案中的新增和修改顺序填写，删除不占一项。不要根据被测程序的实际输出反推预期。
+
+```powershell
+testos form-plan --project . --profile $profileId --generate delete --expected same --page-rows entries:0:1 --api-rows items:ref:amount --rule-revision 1 --export auto.json
+testos form-check auto.json --project . --adapter harness.py --fixture $fixture
+```
+
+`entries:0:1` 指结果页表格 ID 与从零起算的键列、值列。`items:ref:amount` 指接口数组路径、键字段、值字段。以上映射只适用于该示例。生成模式支持完整整数明细和预期 HTTP 200。其他受支持的响应请使用下节的独立声明。修改规则时更新 `--rule-revision` 并重新审查。
+
+两条命令均未提交。核对每步、使用的副本和实际批准摘要后，才可按下节方式对 `auto.json` 使用 `form-check ... --approve $approval`。普通 `ui-explore` 的发现记录没有写入权限。
+
+桌面端进入「新建测试 → 联合验证 → 配置方式 → 连续表单验证」。选择已核对的来源，展开「按字段约束生成步骤」，选择操作范围和数量，预览建议步骤。填写业务预期、页面与接口明细位置、判据版本后绑定。修改操作范围会清除原有步骤与预期。绑定后仍需预览并单独批准。Web 使用同一组操作参数生成本机命令，可保存 `form:` 引用，不读取本机工程或执行写入。
+
+运行 `testos form-result RUN_ID --sha SHA --project .` 可离线复查明细。对同一计划下带原失败引用的连续表单复测，`comparison` 分别列出已转为通过、仍阻断、新阻断和未确认的原检查项。单项改善不能证明整份计划通过，仍须核对 `gate`、`recovery` 与缺失证据。
+
+<a id="record-readback"></a>
+
+## 总数对了，怎样核对每一条记录
+
+只看总分 12，无法区分三条记录的分数是 2、3、7 还是 7、3、2。要检查结果页、接口和数据库是否把每个值配给了正确的记录，请使用逐条回读。此模式要求可复原的本机副本，带整数键和值的完整明细，不支持分页、虚拟列表、第三方服务或凭据。普通计划仍按原范围核对，不能由旧报告推断结果页明细正确。
+
+### 准备预期
+
+1. 沿用上面的本机副本和 `form-discover`。演示用最新的 [lifecycle.py](../testing/form_example/lifecycle.py) 放到隔离工程的 `harness.py`，示例种子为 `samples` 中的 (1, 2) 和 (2, 3)。脚本变更后需要重新核对来源。请勿修改已归档的原脚本。
+2. 依据独立业务规则准备 [record-expectations.json](../testing/form_example/record-expectations.json)。示例中的 `source`、`role`、表名、主键、数值列须与来源相同，业务预期改变时更新 `revision`。每次新增分配一个新 `slot`，从 1 开始连续编号。修改和删除使用同一编号。只能删除本轮已新增且已修改的记录。每个计划 1 至 6 步。
+3. `input` 指本次提交的整数，`expected` 指保存后应该读到的整数，两者可以不同。删除要求二者都为 `null`，读回时应找不到该键。逐步填写预期 HTTP `status`。规则文件不提供执行许可。请勿将系统当前输出、模型建议直接当作预期。
+4. `result_table` 指结果页唯一可见的 HTML 表 ID。`key_index`、`value_index` 从 0 开始。表仅有一个 `tbody`，目标单元格是可见的纯整数文本，无嵌套、合并或隐藏。`api_rows` 是从已登记 JSON 根对象到完整明细数组的字段路径，`api_key` 和 `api_value` 选择每项的整数键和值。只支持至多 256 条记录。仅用公开的合成数据。
+
+### 生成、核对和执行
+
+在隔离工程中运行以下两条命令生成并预览。`$profileId` 和 `$fixture` 来自前面的来源与副本登记。
+
+```powershell
+testos form-plan --project . --profile $profileId --expectations record-expectations.json --export reviewed.json
+testos form-check reviewed.json --project . --adapter harness.py --fixture $fixture
+```
+
+生成步骤时未执行提交。如果同时给出 `--step`，所有步骤、编号、输入都必须完全一致。核对计划、目标键、适配器、预期来源及每一步读写范围。仅在确认允许后，把本次预览的 `approve` 填入 `$approval` 再执行。
+
+```powershell
+testos form-check reviewed.json --project . --adapter harness.py --fixture $fixture --approve $approval
+```
+
+`result.checks` 以步骤号、读回时机、来源和指标命名。`1.after.page_records.target_sha` 为 `BLOCK` 表示第一次操作后结果页中目标记录不符合预期。`keyed_sha` 核对全部键值对，可发现其他行被误改。`present` 核对目标记录是否存在。已有工作流引用的 `record_review` 分开显示页面、接口和数据库的逐条核对结果，整体结论仍须查看 `gate` 和恢复状态。
+
+起始状态无法核实时不提交。写入后若明细缺失、重复键或格式不明，结论为 `INCONCLUSIVE`，已确认的其他失败仍保留 `BLOCK`。后续未执行步骤为 `NOT_RUN`。再次验证需重审，修复后使用 `--original` 与 `--original-sha` 关联同范围的原始失败。详细边界见 [ADR 0068](adr/0068-record-readback.md)。
+
+<a id="browser-case"></a>
+
+## 检查文本保存与系统自动分配的编号
+
+适用场景是本机可恢复的原生网页表单。开发者先登记**哪些页面能访问、什么数据允许改变、用哪些列核对保存结果**。系统查找真实控件、生成测试文本并核对页面与 SQLite。没有公开的可恢复副本或独立字段预期时，先做只读探索。
+
+### 离线试跑
+
+下面的 PowerShell 示例从仓库根目录开始，使用已安装 TestOS 和 Chromium 的环境。测试数据只在新目录中生成。先检查 [示例适配器](../testing/form_example/text.py)。适配器以当前系统用户身份运行，必须由项目方评审并确保没有外部副作用。恢复范围仅为 TestOS 的工作副本。
+
+```powershell
+$project = Join-Path (Resolve-Path .) ("work/notes-" + [guid]::NewGuid().ToString("N"))
+New-Item -ItemType Directory -Path $project
+Copy-Item testing/form_example/text.py "$project/adapter.py"
+$seed = Join-Path $project 'seed.sqlite'
+$python = '.venv/Scripts/python.exe'
+$cli = '.venv/Scripts/testos.exe'
+# 本仓库若使用 work/browsers 中的 Chromium，请指定该目录
+if (Test-Path work/browsers) { $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path work/browsers).Path }
+& $python -c "import sqlite3,sys; db=sqlite3.connect(sys.argv[1]); db.executescript('CREATE TABLE notes(ref INTEGER PRIMARY KEY, content TEXT); INSERT INTO notes VALUES(5, 12345);'); db.close()" $seed
+& $cli fixture-copy $seed --project $project
+```
+
+核对路径和摘要。每一步人工审批都只对本次预览有效。将下方占位文本换成实际输出，保留 ID 与摘要之间的冒号。
+
+```powershell
+& $cli fixture-copy $seed --project $project --approve '<digest>'
+$survey = @('browser-survey','<fixture>','adapter.py','brief','writer','/notes','/add','/change/{id}','5','notes','ref','--field','memo=content','--project',$project)
+& $cli @survey
+& $cli @survey --approve '<survey.approve>'
+$source = '<READY 的 ref>'
+& $cli browser-result $source --project $project --export "$project/steps.py"
+& $cli browser-run $source --project $project
+& $cli browser-run $source --project $project --approve '<run.approve>'
+& $cli browser-result '<运行 ref>' --project $project
+& $cli browser-history --project $project
+```
+
+- 例子中 `brief` 是独立预期标识，`writer` 是适配器角色，`5` 是已知合成样本的编号，仅用于读取。`memo=content` 表示页面字段和存储列的对应关系。可重复给出 1–6 组。字段和路径不得包含凭据。数据为公开的短文本，适配器接受 `form_adapter` 的请求协议。
+- 默认只新增并修改。演练删除时在第一次预览前给 `$survey` 追加 `--delete '/drop/{id}'`。只会删除本次创建并核对过的记录。若新建页需要经过菜单，重复使用 `--via '/menu'` 登记最多三个公开 GET。访问顺序从实际链接确定，遇到歧义停止。编辑页面通过列表上唯一对应记录的链接进入。
+- 可选的 `--model` 使用现有 `TESTOS_VISION_URL`、`TESTOS_VISION_MODEL`、`TESTOS_VISION_KEY`。先看预览，再批准发送。最多两次，只包含固定说明、匿名可选动作和已观察的控件类型。模型只选检查顺序或停止。未启用时全程离线。检查与执行分别批准。当前仅核对了离线模型替身。
+- `READY` 只表示生成了步骤。导出的 `submit(page, operation)` 为供评审和隔离夹具复用的 Playwright 提交函数，需要已完成页面加载、请求拦截和授权核对的浏览器。完整回放使用 `browser-run`。不执行模型或本地文件提供的任意 Python。结束码 0 还可能是预览或检查成功，必须同时读 `status`。运行结果 BLOCK 返回 1，未完成或证据不足返回 2。
+- 同计划复测在预览与批准时都加 `--parent '<原运行 ref>'`。若返回 `review_layout`，用 `browser-repair '<原运行 ref>' --project $project` 预览只读重查，核对后追加 `--approve '<approve>'`。审查新位置，再用新来源单独预览和批准执行。旧报告不变。输入、数据或业务规则变更必须单独核对。
+- 在真实 Git 工程根目录使用 `testos mcp --local-only --project . --measurement "browser:<运行 ref>"`，工具 `get_browser_result` 按固定摘要回读。中断后按本文 `fixture-reset` 流程处理。保留完整项目证据目录，包括源检查、步骤文件和工具审计。
+
+仅支持无脚本、同路径提交的原生表单、正整数主键、可见且能定位到同一列表行的公开文本。GET 入口与服务端响应相互独立，忽略重定向位置。登录、异步保存、隐藏令牌、富文本、多租户以及未映射列不在本次结论内。[决策与回退](adr/0063-browser-case.md)
+
+<a id="model-directed-text"></a>
+
+### Model-directed text submissions
+
+Start with a trusted adapter, a disposable SQLite copy and an approved
+`browser-survey` from the preceding example. For desktop use, set
+`$env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path "$desktop/modules/browsers").Path`
+before surveying, where `$desktop` is the unpacked application directory.
+Use the same Python and Playwright versions, project, evidence home and Chromium
+path for execution. A moved executable requires a fresh survey.
+
+On desktop, open **新建测试 → 联合验证**, choose the local project and select
+**连续表单验证 → AI 文本表单**. Choose a reviewed survey and enter only a fictional
+goal suitable for the configured model. Check the destination and outgoing fields.
+Confirm once to draft, inspect the samples and bind the plan. Review each mapped
+field, adapter, model limit and fixture under **预览并执行** before authorizing
+writes. Use **重新核对证据** in the result to read back the saved checks.
+Web can save the opaque `text:` reference. Execution requires the originating
+project and matching model profile on desktop. Regenerate a draft if the profile
+changes, including when switching between CLI and desktop profiles.
+
+The CLI uses `TESTOS_VISION_URL`, `TESTOS_VISION_MODEL` and `TESTOS_VISION_KEY`.
+Keep secrets out of commands, goals and evidence. Substitute each approval only
+after reviewing its corresponding preview. A draft alone grants no write access.
+
+```powershell
+$goal = 'Create one fictional record, edit it once and check that both changes persist.'
+& $cli browser-plan $source $goal --project $project
+& $cli browser-plan $source $goal --project $project --approve '<proposal.approve>'
+$plan = '<text:... from workflow>'
+& $cli browser-run $plan --project $project
+& $cli browser-run $plan --project $project --approve '<execution.approve>'
+& $cli browser-result '<run ref>' --project $project
+```
+
+The model can propose creating one record and optionally editing it once. It can
+choose pending fields or stop at any turn. Only the user can authorize execution.
+The browser validates
+each field and the entire form before offering submission. TestOS independently
+checks the new server-assigned row and the listing before an edit can begin.
+Only the managed SQLite file is restored. Use a disposable application without
+external effects. Execution can use at most one call per field plus one per form.
+Model failure stops the run. Use the existing `fixture-reset` procedure after an
+interruption. Never reuse a consumed approval.
+
+To recheck the two retained local trials without new calls or submissions, run
+these commands from the original checkout with its original evidence directories.
+
+```powershell
+& $python scripts/oss_ui/check_directed.py --recheck work/w64/w84-first-upstream
+& $python scripts/oss_ui/check_directed.py --recheck work/w64/w84-first-silent
+```

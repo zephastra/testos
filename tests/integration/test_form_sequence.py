@@ -297,3 +297,345 @@ def test_changed_control_types_and_nonmatching_evidence(project):
     evidence = result["evidence"]
     del evidence["steps"][-1]["control"]
     assert evaluate(result["scope"], evidence)["gate"] == "INCONCLUSIVE"
+
+
+def reviewed_records(project, fault, *, doubled=False, interleaved=False):
+    from testos_cli.form_planner import compile_steps
+    from testos_contracts.form import RecordExpectations
+
+    root, adapter, key = project
+    source = setup(project, APP.replace('FAULT = "none"', f'FAULT = "{fault}"'))
+    rule_file = BASE / "record-expectations.json"
+    raw = json.loads(rule_file.read_bytes())
+    if interleaved:
+        raw["steps"] = [entry for s in raw["steps"] for entry in (s, dict(s, slot=2))]
+    if doubled:
+        for change in raw["steps"]:
+            if change["expected"] is not None:
+                change["expected"] *= 2
+    expectations = RecordExpectations.model_validate(raw)
+    moves = [Move(operation=s.operation, slot=s.slot, value=s.input) for s in expectations.steps]
+    item = opened(root, source)
+    return source, compile_steps(item, moves), compile_steps(item, moves, expectations)
+
+
+def trial_records(project, plan, *original):
+    root, adapter, key = project
+    args = root, plan, adapter, key
+    preview = check(*args, "", *original)
+    result = check(*args, preview["approve"], *original)
+    assert result["evidence"]["recovery"] in ("RESTORED", "UNCHANGED")
+    assert Fixture(root, key).matches()
+    assert read_result(root, result["id"], result["sha"])["result"] == result["result"]
+    return result
+
+
+def test_record_page_swap_control_and_repair(project):
+    from testos_cli.main import app
+    from testos_cli.project_scan import fingerprint
+    from testos_kernel.form import evaluate
+
+    root, adapter, key = project
+    source, legacy, plan = reviewed_records(project, "page_swap")
+    out = root / "reviewed.json"
+    args = [
+        "form-plan",
+        "--project",
+        str(root),
+        "--profile",
+        source,
+        "--expectations",
+        str(BASE / "record-expectations.json"),
+    ]
+    mismatch = CliRunner().invoke(app, args + ["--step", "create:1:8"])
+    assert mismatch.exit_code == 2 and Fixture(root, key).matches()
+    cli = CliRunner().invoke(app, args + ["--export", str(out)])
+    assert cli.exit_code == 0, cli.output
+    draft = json.loads(cli.stdout)
+    assert draft["execution"] == "NOT_RUN" and draft["rule_sha"] == fingerprint(
+        draft["expectations"]
+    )
+    assert json.loads(out.read_bytes()) == plan.model_dump()
+    req = dict(root=str(root), ref=draft["workflow"])
+    preview = dispatch(root, dict(req, action="verify_preview"))
+    assert preview["scope"]["plan"] == plan.model_dump()
+    assert trial_records(project, legacy)["result"]["gate"] == "PASS"
+    changed = plan.model_dump()
+    changed["expectations"]["revision"] += 1
+    with pytest.raises(ValueError, match="Approval changed"):
+        check(root, FormSequence.model_validate(changed), adapter, key, preview["digest"])
+    run = dispatch(root, dict(req, action="verify_run", approved=preview["digest"]))
+    bad = read_result(root, run["result"]["id"], run["sha"])
+    assert bad["result"]["gate"] == "BLOCK", bad["evidence"]
+    assert bad["evidence"]["recovery"] == "RESTORED" and Fixture(root, key).matches()
+    assert set(run["result"]["discrepancies"]) == {
+        "1.after.page_records.target_sha",
+        "1.after.page_records.keyed_sha",
+    }
+    assert len(bad["evidence"]["steps"]) == 1
+    review = run["result"]["record_review"]
+    assert review[0]["after"] == dict(page="BLOCK", api="PASS", database="PASS")
+    assert review[0]["rule_sha"] == draft["rule_sha"] and review[1]["before"]["page"] == "NOT_RUN"
+    original = bad["id"], run["sha"]
+    with pytest.raises(ValueError):
+        check(root, legacy, adapter, key, "", *original)
+    adapter.write_text(APP, encoding="utf8")
+    repaired = trial_records(project, plan, *original)
+    assert repaired["result"]["gate"] == "PASS" and repaired["result"]["release"] == "UNDECIDED"
+    assert repaired["scope"] == bad["scope"] and repaired["adapter_sha"] != bad["adapter_sha"]
+    from testos_cli.form_workflow import summary
+
+    diff = summary(root, repaired["id"], repaired["sha"])["comparison"]
+    assert diff["original"] == bad["id"]
+    assert "1.after.page_records.target_sha" in diff["now_passing"]
+    assert not diff["still_blocked"] + diff["newly_blocked"] + diff["unconfirmed"]
+    offline = CliRunner().invoke(
+        app, ["form-result", repaired["id"], "--project", str(root), "--sha", repaired["sha"]]
+    )
+    assert offline.exit_code == 0, offline.output
+    assert json.loads(offline.stdout)["comparison"] == diff
+    assert json.loads(offline.stdout)["record_review"][0]["after"]["page"] == "PASS"
+    assert read_result(root, *original)["result"]["gate"] == "BLOCK"
+    scope = repaired["scope"]
+    observed = repaired["evidence"]
+    observed["recovery"] = "FAILED"
+    assert evaluate(scope, observed)["gate"] == "INCONCLUSIVE"
+    observed["recovery"] = "RESTORED"
+    del observed["steps"][-1]["after"]["api_records"]
+    assert evaluate(scope, observed)["gate"] == "INCONCLUSIVE"
+    del scope["steps"][-1]["record"]
+    with pytest.raises(ValueError, match="Sequence scope changed"):
+        evaluate(scope, observed)
+
+
+@pytest.mark.parametrize(
+    ("fault", "gate", "posts", "field"),
+    [
+        ("api_swap", "BLOCK", 1, "after.api_records.target_sha"),
+        ("bad_before", "INCONCLUSIVE", 0, "before.api_records.rows"),
+        ("missing_rows", "INCONCLUSIVE", 1, "after.api_records.rows"),
+        ("transform", "BLOCK", 1, "after.database_records.target_sha"),
+    ],
+)
+def test_record_divergence_and_missing_proof(project, fault, gate, posts, field):
+    _, _, plan = reviewed_records(project, fault)
+    result = trial_records(project, plan)
+    assert result["result"]["gate"] == gate, result["evidence"]
+    assert result["result"]["checks"]["1." + field] == gate
+    if fault == "missing_rows":
+        assert result["evidence"]["steps"][0]["gaps"] == ["after_api_records_unavailable"]
+        assert result["result"]["checks"]["1.after.page_records.keyed_sha"] == "PASS"
+    assert len(result["evidence"]["steps"]) == 1
+    assert result["evidence"]["steps"][0].get("posts", 0) == posts
+    assert result["result"]["steps"][1]["business"] == "NOT_RUN"
+
+
+def test_record_transformed_interleaved(project):
+    _, _, plan = reviewed_records(project, "transform", doubled=True, interleaved=True)
+    assert plan.steps[0].fields["score"] == 7 and plan.steps[2].before == 14
+    assert plan.steps[2].after == 8 and plan.steps[4].before == 8
+    run = trial_records(project, plan)
+    assert run["result"]["gate"] == "PASS", run["evidence"]
+    assert [s["slot"] for s in run["result"]["steps"]] == [1, 2] * 3
+    assert [s["after"]["api"] for s in run["evidence"]["steps"]] == [19, 33, 27, 21, 13, 5]
+    assert all(not s["after"]["page_records"]["present"] for s in run["evidence"]["steps"][4:])
+    assert all("items" not in s["after"] for s in run["evidence"]["steps"])
+
+
+def test_record_table_limits_and_visibility():
+    from playwright.sync_api import sync_playwright
+    from testos_cli.form_check import record_proof
+    from testos_cli.local_verification import browser_pin
+    from testos_contracts.form import RecordExpectations
+    from testos_gui.form import read_pairs
+    from testos_gui.form_scan import document
+
+    rules = RecordExpectations.model_validate_json((BASE / "record-expectations.json").read_bytes())
+    header = "<thead><tr><th>First</th><th>Second</th></tr></thead>"
+    row = "<tr><td>9007199254740993</td><td>-2</td></tr>"
+    table = f'<table id="entries">{header}<tbody>{row}</tbody></table>'
+    executable = browser_pin()[1]
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch(executable_path=executable)
+        try:
+            with document(browser, table) as page:
+                assert read_pairs(page, rules) == [(9007199254740993, -2)]
+                page.set_content(table.replace(row, ""))
+                assert read_pairs(page, rules) == []
+                for bad in (
+                    table + table,
+                    table.replace(row, row * 2),
+                    table.replace(row, row * 257),
+                    table.replace("-2", "-2.0"),
+                    table.replace("-2", "<i>-2</i>"),
+                    table.replace(row, "<tr><td>2</td></tr>"),
+                    table.replace("<tbody>", "<tbody hidden>"),
+                    table.replace("<td>", "<td aria-hidden=true>"),
+                    table.replace("<td>", "<td colspan=2>"),
+                    table.replace("<td>", "<td style='opacity:0'>"),
+                    table.replace("entries", "missing"),
+                ):
+                    page.set_content(bad)
+                    with pytest.raises(ValueError):
+                        record_proof(read_pairs(page, rules), 1)
+        finally:
+            browser.close()
+
+
+@pytest.mark.parametrize(
+    ("fault", "expected", "gate"),
+    [
+        ("transform", "2,18", "PASS"),
+        ("page_swap", "same", "BLOCK"),
+    ],
+)
+def test_auto_plan_from_discovery_to_readback(project, fault, expected, gate):
+    from testos_cli.main import app
+
+    root, adapter, key = project
+    profile = setup(project, APP.replace('FAULT = "none"', f'FAULT = "{fault}"'))
+    export = root / "reviewed.json"
+    base = ["form-plan", "--project", str(root), "--profile", profile, "--generate", "delete"]
+    cli = CliRunner()
+    ask = cli.invoke(app, [*base, "--export", str(export)])
+    assert ask.exit_code == 0, ask.output
+    pending = json.loads(ask.stdout)
+    assert pending["status"] == "NEEDS_REVIEW" and pending["execution"] == "NOT_RUN"
+    assert [row["value"] for row in pending["actions"]] == [1, 9, None]
+    payload = dict(
+        action="form_generate",
+        root=str(root),
+        profile=profile,
+        generate="delete",
+        records=1,
+        updates=1,
+    )
+    assert dispatch(root, payload) == pending
+    for extra in (
+        dict(approved="yes"),
+        dict(updates=True),
+        dict(rule_revision=0),
+        dict(records=2, updates=3),
+        dict(url="https://example.invalid"),
+    ):
+        with pytest.raises(ValueError):
+            dispatch(root, dict(payload, **extra))
+    assert not export.exists() and "workflow" not in pending
+    assert not list((root / "records").rglob("form-plans/*.json"))
+    for flags in (["--step", "create:1:1"], ["--expectations", "unused"]):
+        assert cli.invoke(app, [*base, *flags]).exit_code == 2
+    more = ["--page-rows", "entries:0:1", "--api-rows", "items:ref:amount"]
+    partial = cli.invoke(app, [*base, *more])
+    assert [q["option"] for q in json.loads(partial.stdout)["questions"]] == ["--expected"]
+    ready = cli.invoke(app, [*base, *more, "--expected", expected, "--export", str(export)])
+    assert ready.exit_code == 0, ready.output
+    draft = json.loads(ready.stdout)
+    assert (
+        dispatch(
+            root,
+            dict(payload, expected=expected, page_rows="entries:0:1", api_rows="items:ref:amount"),
+        )
+        == draft
+    )
+    assert draft["execution"] == "NOT_RUN" and Fixture(root, key).matches()
+    plan = json.loads(export.read_bytes())
+    assert plan["version"] == 4 and len(plan["steps"]) == 3
+    req = dict(root=str(root), ref=draft["workflow"])
+    preview = dispatch(root, dict(req, action="verify_preview"))
+    assert preview["scope"]["plan"] == plan
+    with pytest.raises(ValueError):
+        dispatch(root, dict(req, action="verify_run", approved=""))
+    run = dispatch(root, dict(req, action="verify_run", approved=preview["digest"]))
+    assert run["result"]["gate"] == gate, run["result"]
+    assert run["result"]["release"] == "UNDECIDED"
+    assert run["result"]["recovery"] == "RESTORED" and Fixture(root, key).matches()
+    record = read_result(root, run["result"]["id"], run["sha"])
+    assert len(record["evidence"]["steps"]) == (1 if gate == "BLOCK" else 3)
+    if gate == "BLOCK":
+        assert run["result"]["record_review"][0]["after"] == dict(
+            page="BLOCK", api="PASS", database="PASS"
+        )
+
+
+def test_review_template_is_incomplete_until_a_reviewer_supplies_the_rule(project):
+    from testos_cli.main import app
+
+    root, _, key = project
+    profile = setup(project)
+    cli = CliRunner()
+    base = ["form-plan", "--project", str(root), "--profile", profile]
+    draft, output = root / "review.json", root / "compiled.json"
+    generate = [*base, "--generate", "delete", "--review-template", str(draft)]
+    for other in (["--expected", "same"], ["--export", str(output)], ["--step", "create:1:2"]):
+        assert cli.invoke(app, [*generate, *other]).exit_code == 2
+        assert not draft.exists() and not output.exists()
+    result = cli.invoke(app, generate)
+    assert result.exit_code == 0, result.output
+    info = json.loads(result.stdout)
+    assert info["review_template"] == "INCOMPLETE" and info["execution"] == "NOT_RUN"
+    assert "workflow" not in info
+    original = draft.read_bytes()
+    assert cli.invoke(app, generate).exit_code == 2
+    assert draft.read_bytes() == original
+    sheet = json.loads(original)
+    assert [x["input"] for x in sheet["steps"]] == [1, 9, None]
+    assert all(x["expected"] is None and x["status"] is None for x in sheet["steps"])
+    compile_args = [*base, "--expectations", str(draft), "--export", str(output)]
+    assert cli.invoke(app, compile_args).exit_code == 2 and not output.exists()
+    sheet.update(
+        result_table="entries",
+        key_index=0,
+        value_index=1,
+        api_rows=["items"],
+        api_key="ref",
+        api_value="amount",
+    )
+    for row in sheet["steps"]:
+        row["status"] = 200
+    draft.write_text(json.dumps(sheet))
+    assert cli.invoke(app, compile_args).exit_code == 2
+    assert not output.exists() and not list((root / "records").rglob("form-plans/*.json"))
+    for row, expected in zip(sheet["steps"], [2, 18, None], strict=True):
+        row["expected"] = expected
+    draft.write_text(json.dumps(sheet))
+    compiled = cli.invoke(app, compile_args)
+    assert compiled.exit_code == 0, compiled.output
+    plan = FormSequence.model_validate_json(output.read_bytes())
+    assert plan.version == 4 and [x.after for x in plan.steps] == [2, 18, None]
+    assert json.loads(compiled.stdout)["execution"] == "NOT_RUN" and Fixture(root, key).matches()
+
+
+def test_four_updates_same_record_then_delete(project):
+    from testos_cli.main import app
+
+    root, _, key = project
+    profile = setup(project)
+    result = CliRunner().invoke(
+        app,
+        [
+            "form-plan",
+            "--project",
+            str(root),
+            "--profile",
+            profile,
+            "--generate",
+            "delete",
+            "--updates",
+            "4",
+            "--page-rows",
+            "entries:0:1",
+            "--api-rows",
+            "items:ref:amount",
+            "--expected",
+            "same",
+        ],
+    )
+    assert result.exit_code == 0, result.output
+    req = dict(root=str(root), ref=json.loads(result.stdout)["workflow"])
+    preview = dispatch(root, dict(req, action="verify_preview"))
+    run = dispatch(root, dict(req, action="verify_run", approved=preview["digest"]))
+    verified = run["result"]
+    assert verified["gate"] == "PASS" and verified["recovery"] == "RESTORED"
+    assert len(verified["record_review"]) == 6 and Fixture(root, key).matches()
+    for step in verified["record_review"]:
+        assert step["before"] == step["after"] == dict(page="PASS", api="PASS", database="PASS")

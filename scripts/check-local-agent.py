@@ -14,6 +14,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -22,11 +23,13 @@ from threading import Thread
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.types import ToolAnnotations
+from testos_cli.local_api import decode
 from testos_cli.local_fixture import Fixture, create
 from testos_cli.local_retest import issue, read, status, write
 from testos_cli.local_verification import Verification, summary, verify
 from testos_cli.mcp_server import create_server
 from testos_cli.project_history import home
+from testos_cli.project_scan import fingerprint
 
 READ = "get_local_verification"
 EDIT = "set_increment_event"
@@ -95,7 +98,32 @@ async def offline(args, fix):
         assert (await call(client, RUN))["gate"] == "INCONCLUSIVE"
 
 
-def inspect_events(stdout, returncode, tools=TOOLS):
+def ui_reply_digest(result):
+    """Only retain a digest of one consistent synthetic MCP reply, never the payload."""
+    if not isinstance(result, dict):
+        return None
+    try:
+        content = result.get("content")
+        if not isinstance(content, list) or len(content) != 1:
+            return None
+        block = content[0]
+        if (
+            not isinstance(block, dict)
+            or block.get("type") != "text"
+            or not isinstance(block.get("text"), str)
+        ):
+            return None
+        payload = decode(block["text"].encode())
+        digest = fingerprint(payload)
+        for key in ("structuredContent", "structured_content"):
+            if result.get(key) is not None and fingerprint(result[key]) != digest:
+                return None
+        return digest
+    except (KeyError, TypeError, ValueError, RecursionError):
+        return None
+
+
+def inspect_events(stdout, returncode, tools=TOOLS, *, ui_receipts=False):
     """Classify the CLI stream using fixed labels. Never save messages, arguments or IDs."""
     diagnostics = set()
     extra = set()
@@ -149,6 +177,8 @@ def inspect_events(stdout, returncode, tools=TOOLS):
         *("testos." + tool for tool in tools),
     }
     transport = []
+    attempts = []
+    replies = []
     error_labels = {
         "reconnecting": "reconnecting",
         "retrying": "retrying",
@@ -183,10 +213,8 @@ def inspect_events(stdout, returncode, tools=TOOLS):
         if not line.strip():
             continue
         try:
-            event = json.loads(line)
-            if not isinstance(event, dict):
-                raise ValueError
-        except ValueError:
+            event = decode(line.encode())
+        except (ValueError, RecursionError):
             extra.add("invalid_stream")
             continue
         tag = event.get("type")
@@ -227,6 +255,8 @@ def inspect_events(stdout, returncode, tools=TOOLS):
             if isinstance(result, dict) and (result.get("isError") or result.get("is_error")):
                 ok = False
             calls.append(dict(tool=item["tool"], complete=ok))
+            if ui_receipts:
+                replies.append(ui_reply_digest(result) if ok else None)
             events.append(item["tool"] if ok else "failed_call")
             continue
         if kind == "tool_call":
@@ -245,6 +275,18 @@ def inspect_events(stdout, returncode, tools=TOOLS):
                     label = "other_function"
             if item.get("status") in ("completed", "failed", "in_progress"):
                 label += "_" + item["status"]
+            # A generic tool attempt is not an MCP receipt. Do not guess what it ran
+            # from its position, or save any identifiers, arguments or raw keys.
+            attempts.append(
+                dict(
+                    after_calls=len(calls),
+                    category=label,
+                    name_only=set(item) <= {"type", "tool", "id"}
+                    and isinstance(item.get("tool"), str),
+                    has_parent=any(k in item for k in ("parent_id", "parent_call_id")),
+                    has_status="status" in item,
+                )
+            )
             diagnostics.add(label)
             events.append(label)
         elif kind == "error":
@@ -278,6 +320,8 @@ def inspect_events(stdout, returncode, tools=TOOLS):
         diagnostics=sorted(diagnostics),
         events=events,
         errors=transport,
+        attempts=attempts,
+        **({"reply_sha": replies} if ui_receipts else {}),
     )
 
 
@@ -291,6 +335,7 @@ def client_status(trace, confirm_receipt=False):
         raise ValueError("Expected the approved calls and any required final read")
     if (
         trace.get("other")
+        or trace.get("attempts")
         or trace.get("extra") != []
         or trace.get("events") != expected
         or trace.get("errors")
@@ -300,7 +345,22 @@ def client_status(trace, confirm_receipt=False):
     return "EXPECTED_EVENTS"
 
 
-def client(folder, args, prompt, confirm_receipt=False):
+def transport_args(transport):
+    if transport == "default":
+        return []
+    if transport != "http":
+        raise ValueError("Unknown client transport")
+    # Only the isolated child gets these options. Keep the built-in authentication
+    # and endpoint selection. Never set a proxy, token, URL or fallback endpoint.
+    return [
+        "-c",
+        'model_providers.testos_http={name="OpenAI",requires_openai_auth=true,supports_websockets=false}',
+        "-c",
+        'model_provider="testos_http"',
+    ]
+
+
+def run_client(folder, args, prompt, tools=TOOLS, *, ui_receipts=False):
     exe = shutil.which("codex.exe") or shutil.which("codex")
     if not exe:
         raise RuntimeError("Codex CLI unavailable")
@@ -337,8 +397,25 @@ def client(folder, args, prompt, confirm_receipt=False):
         "browser_use",
     ):
         command += ["--disable", feature]
-    write(folder / "started.json", {"prompt_sha": hashlib.sha256(prompt.encode()).hexdigest()})
+    transport = os.environ.get("TESTOS_CODEX_TRANSPORT", "default")
+    command += transport_args(transport)
     with tempfile.TemporaryDirectory() as cwd:
+        version = subprocess.run(
+            [exe, "--version"], cwd=cwd, capture_output=True, encoding="utf8", timeout=15
+        )
+        match = re.fullmatch(
+            r"codex-cli (\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)", version.stdout.strip()
+        )
+        write(
+            folder / "started.json",
+            dict(
+                prompt_sha=hashlib.sha256(prompt.encode()).hexdigest(),
+                requested_transport=transport,
+                ui_receipts=ui_receipts,
+                cli_version=match[1] if match else "unknown",
+            ),
+        )
+        start = time.monotonic()
         p = subprocess.run(
             [*command, "-"],
             cwd=cwd,
@@ -348,9 +425,28 @@ def client(folder, args, prompt, confirm_receipt=False):
             errors="replace",
             timeout=300,
         )
-    info = inspect_events(p.stdout, p.returncode)
+    info = inspect_events(p.stdout, p.returncode, tools, ui_receipts=ui_receipts)
+    info["elapsed_ms"] = round(1000 * (time.monotonic() - start))
+    for line in p.stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "turn.completed":
+            usage = event.get("usage")
+            if isinstance(usage, dict):
+                info["usage"] = {
+                    key: usage[key]
+                    for key in ("input_tokens", "cached_input_tokens", "output_tokens")
+                    if type(usage.get(key)) is int
+                }
     write(folder / "client.json", info)
     print(info)
+    return info
+
+
+def client(folder, args, prompt, confirm_receipt=False):
+    info = run_client(folder, args, prompt)
     return client_status(info, confirm_receipt) == "REVIEW"
 
 

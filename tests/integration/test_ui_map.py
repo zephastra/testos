@@ -154,9 +154,9 @@ def test_local_map_roundtrip(tmp_path):
         assert diff.exit_code == 0, diff.output
         assert json.loads(diff.output)["delta"]["changed"] == ["chromium-desktop-light-p1"]
         assert json.loads(diff.output)["draft"]["checks"] == 2
-        assert "ui.map/1" in (current / "tour.json").read_text()
+        assert "ui.map/1" in (current / "tour.json").read_text(encoding="utf8")
         assert "界面状态地图" in (current / "report.html").read_text(encoding="utf8")
-        assert "PRIVATE" not in (current / "agent.json").read_text()
+        assert "PRIVATE" not in (current / "agent.json").read_text(encoding="utf8")
         tampered = checks.model_copy(update={"runtime": "0" * 64})
         with pytest.raises(ValueError):
             pin_map(tampered)

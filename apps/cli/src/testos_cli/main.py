@@ -11,6 +11,14 @@ import yaml
 from .accept import register_accept
 from .agent_commands import register_agent
 from .autonomous import register_flow
+from .browser_case import (
+    browser_history,
+    browser_plan,
+    browser_repair,
+    browser_result,
+    browser_run,
+    browser_survey,
+)
 from .form_check import form_check, form_result
 from .form_planner import form_discover, form_plan
 from .load_history import performance_result
@@ -26,7 +34,9 @@ from .project_commands import register_center
 from .review import register_review
 from .runtime_commands import register_runtime
 from .start import register_start
+from .ui_agent import ui_agent
 from .ui_connect import connect as connect_ui
+from .ui_explore import ui_explore
 from .ui_inspect import ui_inspect
 from .ui_map import ui_map
 from .ui_tour import ui_tour
@@ -43,6 +53,8 @@ register_flow(app)
 app.command("ui-inspect")(ui_inspect)
 app.command("ui-tour")(ui_tour)
 app.command("ui-map")(ui_map)
+app.command("ui-explore")(ui_explore)
+app.command("ui-agent")(ui_agent)
 app.command("ui-connect")(connect_ui)
 app.command("performance")(performance)
 app.command("performance-result")(performance_result)
@@ -54,6 +66,12 @@ app.command("retest-local")(retest_local)
 app.command("retest-status")(retest_status)
 app.command("form-discover")(form_discover)
 app.command("form-plan")(form_plan)
+app.command("browser-survey")(browser_survey)
+app.command("browser-plan")(browser_plan)
+app.command("browser-run")(browser_run)
+app.command("browser-result")(browser_result)
+app.command("browser-repair")(browser_repair)
+app.command("browser-history")(browser_history)
 app.command("form-check")(form_check)
 app.command("form-result")(form_result)
 app.command("fixture-copy")(fixture_copy)
@@ -428,7 +446,9 @@ def mcp_stdio(
         False, "--local-only", help="Project counts, one source or one result. No execution tools."
     ),
     measurement: str = typer.Option(
-        "", help="Use source:SHA or load, series, ui or form with :ID:SHA and --local-only."
+        "",
+        help="Use --local-only with source:SHA, load/series/ui/browser/form:ID:SHA "
+        "or session:TOUR:SHA:RUN:REPORT_SHA.",
     ),
     retest_grant: str = typer.Option("", help="Only expose one local result and its fixed retest."),
 ) -> None:

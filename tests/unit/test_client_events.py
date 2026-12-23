@@ -1,5 +1,6 @@
 """The real-client experiment must not pass on unknown events or leak raw traces."""
 
+import hashlib
 import json
 import runpy
 from pathlib import Path
@@ -54,6 +55,83 @@ def test_no_raw_details(pilot):
     ]
     assert trace["events"][1:4] == ["tool:exec", pilot["READ"], "unclassified_tool"]
     assert pilot["client_status"](trace) == "REVIEW"
+    assert trace["attempts"][0]["after_calls"] == 0
+    assert trace["attempts"][1]["after_calls"] == 1
+    assert "reply_sha" not in trace
+
+
+def test_synthetic_mcp_reply_binding_and_redaction(pilot):
+    value = {"checks": [{"kind": "private"}], "verified": 1}
+    block = {"type": "text", "text": json.dumps(value)}
+    result = {"content": [block], "structuredContent": value}
+    digest = pilot["ui_reply_digest"]
+    assert digest(result) == pilot["fingerprint"](value)
+    assert digest(dict(result, structured_content={"verified": 0})) is None
+    assert digest(dict(result, content=[block, block])) is None
+    for text in ("private", "[]", '{"a":1,"a":2}', '{"a":NaN}', None):
+        assert digest({"content": [dict(block, text=text)]}) is None
+    calls = expected(pilot)
+    calls[0]["result"] = result
+    raw = stream(dict(type="tool_call", tool="exec", id="private"), *calls)
+    trace = pilot["inspect_events"](raw, 0, ui_receipts=True)
+    assert trace["attempts"] == [
+        dict(
+            after_calls=0, category="tool:exec", name_only=True, has_parent=False, has_status=False
+        )
+    ]
+    assert trace["reply_sha"] == [digest(result), None, None]
+    assert "private" not in json.dumps(trace)
+    assert pilot["client_status"](trace) == "REVIEW"
+
+
+def test_verified_replies_cannot_clear_extra_events_or_missing_evidence(tmp_path, pilot):
+    check = runpy.run_path(
+        str(Path(__file__).resolve().parents[2] / "scripts" / "oss_ui" / "check_path_client.py")
+    )["check_live"]
+    tool = "get_ui_check_result"
+    value = {"verified": 1, "business_result": "INCONCLUSIVE"}
+    started = dict(prompt_sha=hashlib.sha256(b"check").hexdigest(), ui_receipts=True)
+    (tmp_path / "started.json").write_text(json.dumps(started))
+    trace = dict(
+        calls=[dict(tool=tool, complete=True)],
+        events=[tool],
+        completed=True,
+        exit=0,
+        diagnostics=[],
+        errors=[],
+        attempts=[],
+        extra=[],
+        reply_sha=[pilot["fingerprint"](value)],
+    )
+    path = tmp_path / "client.json"
+    path.write_text(json.dumps(trace))
+    check(tmp_path, "check", [tool], tmp_path, value, "")
+    with pytest.raises(AssertionError, match="Changed client prompt"):
+        check(tmp_path, "other", [tool], tmp_path, value, "")
+    for altered in (
+        dict(attempts=[{}]),
+        dict(errors=[{}]),
+        dict(extra=["tool_call"]),
+        dict(events=["tool:exec", tool]),
+        dict(reply_sha=[None]),
+        dict(reply_sha=[]),
+        dict(reply_sha=["a" * 64]),
+        dict(calls=[]),
+        dict(exit=1),
+    ):
+        path.write_text(json.dumps(dict(trace, **altered)))
+        with pytest.raises(AssertionError):
+            check(tmp_path, "check", [tool], tmp_path, value, "")
+
+
+def test_trial_transport_is_narrow_and_opt_in(pilot):
+    args = pilot["transport_args"]
+    assert args("default") == []
+    overrides = " ".join(args("http"))
+    assert "requires_openai_auth=true" in overrides and "supports_websockets=false" in overrides
+    assert "base_url" not in overrides
+    with pytest.raises(ValueError):
+        args("private")
 
 
 def test_expected_calls_and_client_failure(pilot):

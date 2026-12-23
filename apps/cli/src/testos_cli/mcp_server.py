@@ -49,6 +49,30 @@ def create_server(
             from .ui_map import load_map
             from .ui_map import summary as ui_summary
 
+            browser = re.fullmatch(r"browser:([a-f0-9]{32}:[a-f0-9]{64})", measurement)
+            if browser:
+                from .browser_case import read_case
+
+                @server.tool(annotations=readonly)
+                def get_browser_result() -> dict[str, Any]:
+                    """Verify a bounded text case. No project code, routes, fields or samples."""
+                    try:
+                        report = read_case(root, browser[1])
+                        return dict(**report["result"], recovery=report["evidence"]["recovery"])
+                    except (
+                        ValueError,
+                        TypeError,
+                        OSError,
+                        KeyError,
+                        AttributeError,
+                        RecursionError,
+                        OverflowError,
+                    ):
+                        return dict(
+                            gate="INCONCLUSIVE", release="UNDECIDED", reason="unverified_evidence"
+                        )
+
+                return server
             source = re.fullmatch(r"source:([a-f0-9]{64})", measurement)
             if source:
                 from testos_contracts.form_shape import Move
@@ -63,13 +87,21 @@ def create_server(
                         profile = opened(root, source[1])
                         if not actions:
                             shape = describe(source[1], profile)
-                            return dict(bounds=shape["bounds"], metric=shape["metric"],
-                                        execution="NOT_RUN", release="UNDECIDED")
-                        if len(actions)>6 or any(a.get("operation")=="delete" for a in actions):
+                            return dict(
+                                bounds=shape["bounds"],
+                                metric=shape["metric"],
+                                execution="NOT_RUN",
+                                release="UNDECIDED",
+                            )
+                        if len(actions) > 6 or any(a.get("operation") == "delete" for a in actions):
                             raise ValueError("Unsupported agent intent")
                         plan = compile_steps(profile, [Move.model_validate(a) for a in actions])
-                        return dict(status="DRAFT", actions=len(plan.steps), execution="NOT_RUN",
-                                    release="UNDECIDED")
+                        return dict(
+                            status="DRAFT",
+                            actions=len(plan.steps),
+                            execution="NOT_RUN",
+                            release="UNDECIDED",
+                        )
                     except (KeyError, TypeError, ValueError, AttributeError, OSError, RuntimeError):
                         return dict(status="INCOMPLETE", execution="NOT_RUN", release="UNDECIDED")
 
@@ -84,16 +116,56 @@ def create_server(
                 def get_form_result() -> dict[str, Any]:
                     """Recheck one approved form result. No project code, field values or writes."""
                     try:
-                        data = read_result(root, form[1], form[2])
+                        diff: dict[str, Any] = {}
+                        data = read_result(root, form[1], form[2], diff=diff)
                         return dict(
+                            **diff,
                             **evaluate(data["scope"], data["evidence"]),
                             recovery=data["evidence"]["recovery"],
                             retest=bool(data["original"]),
                         )
-                    except (ValueError, OSError, TypeError, KeyError, AttributeError,
-                            RecursionError, OverflowError):
-                        return dict(gate="INCONCLUSIVE", release="UNDECIDED",
-                                    reason="unverified_evidence")
+                    except (
+                        ValueError,
+                        OSError,
+                        TypeError,
+                        KeyError,
+                        AttributeError,
+                        RecursionError,
+                        OverflowError,
+                    ):
+                        return dict(
+                            gate="INCONCLUSIVE", release="UNDECIDED", reason="unverified_evidence"
+                        )
+
+                return server
+            session = re.fullmatch(
+                r"session:(tour-[a-f0-9]{32}):([a-f0-9]{64}):(explore-[a-f0-9]{32}):([a-f0-9]{64})",
+                measurement,
+            )
+            if session:
+                from .ui_agent import result_summary
+
+                @server.tool(annotations=readonly)
+                def get_ui_check_result() -> dict[str, Any]:
+                    """Recheck one bound UI session offline. No approval, browser or model."""
+                    try:
+                        source = root / "artifacts" / session[1]
+                        if source.resolve() != source:
+                            raise ValueError("Unexpected evidence root")
+                        return result_summary(source, session[2], session[3], session[4])
+                    except (
+                        KeyError,
+                        ValueError,
+                        TypeError,
+                        OSError,
+                        IndexError,
+                        RuntimeError,
+                        OverflowError,
+                        RecursionError,
+                    ):
+                        return dict(
+                            status="INCOMPLETE", business_result="INCONCLUSIVE", release="UNDECIDED"
+                        )
 
                 return server
             ui = re.fullmatch(r"ui:(tour-[a-f0-9]{32}):([a-f0-9]{64})", measurement)
@@ -107,14 +179,20 @@ def create_server(
                         if folder.resolve() != folder:
                             raise ValueError("Unexpected evidence root")
                         return ui_summary(load_map(folder, ui[2])[1])
-                    except (ValueError, OSError, TypeError, KeyError,
-                            RecursionError, OverflowError):
+                    except (
+                        ValueError,
+                        OSError,
+                        TypeError,
+                        KeyError,
+                        RecursionError,
+                        OverflowError,
+                    ):
                         return dict(status="INCOMPLETE", release="UNDECIDED")
 
                 return server
             match = re.fullmatch(r"(load|series):([a-f0-9]{32}):([a-f0-9]{64})", measurement)
             if not match:
-                raise ValueError("Expected source:SHA or load, series, ui or form with :ID:SHA")
+                raise ValueError("Expected a single pinned local measurement reference")
             kind, rid, sha = match.groups()
 
             @server.tool(annotations=readonly)

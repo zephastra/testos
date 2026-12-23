@@ -6,8 +6,12 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
+from testos_gui.affordance import KINDS, confirmed_effect
+from testos_gui.dependencies import complete_cases, verify_path
 from testos_gui.exercises import CommandExercise, Exercise
 from testos_gui.tour import ROUTE, STATIC_KINDS, Tour, static_kind
+from testos_gui.view_context import ViewContext
+from testos_kernel.ui_explore import view_changes
 from testos_kernel.ui_map import check_observations, compare_maps
 from testos_kernel.ui_review import review
 
@@ -75,10 +79,64 @@ def load_map(folder: Path, sha: str) -> tuple[Tour, Record]:
             ops = [op for op in plan.toggles if op.path == plan.pages[page]]
             commands = [op for op in ops if isinstance(op, CommandExercise)]
             checks = n["state"].get("checks", [])
+            if "view_context" in n["state"]:
+                view = ViewContext.model_validate(n["state"]["view_context"])
+                if not plan.view_context or (
+                    plan.view_guard
+                    and plan.view_guard != view.signature()
+                    and (checks or not n["gaps"])
+                ):
+                    raise ValueError("View evidence outside the approved scope")
+            elif plan.view_context and (checks or not n["gaps"]):
+                raise ValueError("Missing view observations")
+            if "menu_icons" in n["state"] and not plan.icon_menus:
+                raise ValueError("Unexpected menu discovery")
             if commands and not checks and not n["gaps"]:
                 raise ValueError("Missing command observation")
             for check in checks:
                 goal = check.get("expected", {})
+                if check["result"] == "PASS" and not complete_cases(check["kind"], check):
+                    raise ValueError("Missing native field evidence")
+                if plan.chain is not None and check.get("result") == "PASS":
+                    if (
+                        len(ops) != 1
+                        or len(checks) != 1
+                        or not isinstance(ops[0], Exercise)
+                        or check["before"] != plan.guard
+                        or check["kind"] != ops[0].kind
+                        or check.get("ordinal") != ops[0].ordinal
+                        or ops[0].digest not in n["state"].get("fresh_candidates", [])
+                    ):
+                        raise ValueError("Invalid prerequisite scope")
+                    verify_path(ops[0], plan.chain, check)
+                    if check["kind"] == "icon_menu":
+                        matches = [
+                            icon["links"]
+                            for icon in n["state"].get("menu_icons", [])
+                            if (icon["index"], icon["digest"]) == (ops[0].ordinal, ops[0].digest)
+                        ]
+                        if len(matches) != 1 or not set(check["actual"]["visible_links"]) <= set(
+                            matches[0]
+                        ):
+                            raise ValueError("Menu links outside the observed group")
+                if plan.chain is None and "trail" in check:
+                    raise ValueError("Unapproved dependency trail")
+                if check.get("result") == "PASS" and (
+                    check.get("kind") in KINDS
+                    or any(isinstance(o, Exercise) and o.kind in KINDS for o in ops)
+                ):
+                    if (
+                        len(ops) != 1
+                        or len(checks) != 1
+                        or not isinstance(ops[0], Exercise)
+                        or check.get("kind") != ops[0].kind
+                        or check.get("ordinal") != ops[0].ordinal
+                        or check.get("executed") is not True
+                        or check.get("before") != plan.guard
+                        or ops[0].digest not in n["state"].get("fresh_candidates", [])
+                        or not confirmed_effect(check, plan.landing, plan.cycles, ops[0])
+                    ):
+                        raise ValueError("Incomplete gesture evidence")
                 if commands and check["result"] != "UNTESTED":
                     op = commands[0]
                     if (
@@ -213,6 +271,8 @@ def reversible(info: Record, path: str) -> list[Record]:
                 "date",
                 "time",
                 "length",
+                "stepped",
+                "pattern",
                 "number",
                 "range",
                 "tab",
@@ -386,7 +446,10 @@ def ui_map(
         typer.Option(help="Only propose observed links matching these exact paths (repeatable)"),
     ] = None,
     mode: Annotated[
-        str, typer.Option(help="Draft assets, pages, checks, changed or command")
+        str,
+        typer.Option(
+            help="Draft assets, pages, checks, changed or command. Compare viewport with --previous"
+        ),
     ] = "checks",
     effect: Annotated[
         Path | None, typer.Option(help="Reviewed public field rule for a selector reset")
@@ -402,7 +465,24 @@ def ui_map(
         result = summary(data)
         if bool(previous) != bool(previous_sha):
             raise ValueError("Provide both previous options")
-        if previous:
+        if mode == "viewport":
+            if not previous or draft:
+                raise ValueError("Compare two discovery views without a draft")
+            old, prior = load_map(previous, previous_sha)
+            if (
+                not plan.discover
+                or plan.session
+                or plan.toggles
+                or plan.model_dump(exclude={"views"}) != old.model_dump(exclude={"views"})
+                or plan.views == old.views
+                or any(
+                    d["gaps"] or len(d["runs"]) != 1 or d["runs"][0]["unreached"]
+                    for d in (data, prior)
+                )
+            ):
+                raise ValueError("Use complete matching plans that differ only by viewport")
+            result["visibility"] = view_changes(prior["runs"][0], data["runs"][0])
+        elif previous:
             result["delta"] = changes(plan, data, *load_map(previous, previous_sha))
         if draft:
             if effect:

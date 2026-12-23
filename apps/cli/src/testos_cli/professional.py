@@ -38,6 +38,9 @@ def inspect(root: Path) -> Record:
 def evidence(root: Path, kind: str, rid: str, sha: str) -> Record:
     if not re.fullmatch("[a-f0-9]{32}", rid) or not re.fullmatch("[a-f0-9]{64}", sha):
         raise ValueError("Invalid evidence reference")
+    if kind == "browser":
+        from .browser_workflow import summary as browser_summary
+        return browser_summary(root, rid, sha)
     if kind=="form":
         from .form_workflow import summary
         return summary(root,rid,sha)
@@ -183,7 +186,7 @@ def observed(root: Path, kind: str, rid: str, sha: str, approved: str) -> Record
     return dict(kind=kind, digest=approved, sha=sha, result=result)
 
 
-def dispatch(base: Path, req: Record) -> Record:
+def dispatch(base: Path, req: Record, model: Record | None = None) -> Record:
     """One request per desktop bridge process. Never accept an executable from the renderer."""
     action = req["action"]
     path = req.get("root")
@@ -196,15 +199,29 @@ def dispatch(base: Path, req: Record) -> Record:
     if not path or not Path(path).is_absolute() or not Path(path).is_dir():
         raise ValueError("请选择本机工程目录")
     root = Path(path).resolve(strict=True)
-    if action in ("form_sources","form_compile"):
+    if action in ("text_sources", "text_propose") or str(req.get("ref", "")).startswith("text:"):
+        from .browser_workflow import dispatch as browser_dispatch
+        return browser_dispatch(root, req, model)
+    if action in ("form_sources", "form_compile", "form_generate"):
         from testos_contracts.form_shape import Move
 
-        from .form_planner import catalog, prepare
+        from .form_planner import catalog, generate_plan, prepare
 
         if req.get("approved") or req.get("url") or req.get("ref"):
             raise ValueError("Drafts cannot grant execution")
         if action == "form_sources":
             return catalog(root)
+        if action == "form_generate":
+            if set(req) - {
+                "action", "op", "root", "profile", "generate", "records", "updates",
+                "expected", "page_rows", "api_rows", "rule_revision",
+            }:
+                raise ValueError("Unexpected draft parameter")
+            return generate_plan(
+                root, req["profile"], req["generate"], req["records"], req["updates"],
+                req.get("expected", ""), req.get("page_rows", ""), req.get("api_rows", ""),
+                req.get("rule_revision", 1),
+            )[0]
         moves = req["moves"]
         if not isinstance(moves, list) or not 1<=len(moves)<=6:
             raise ValueError("Choose 1 to 6 actions")
