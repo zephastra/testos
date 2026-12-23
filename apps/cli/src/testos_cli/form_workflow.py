@@ -64,8 +64,44 @@ def opened(root: Path, ref: str) -> Row:
     return saved
 
 
+def record_review(result: Row) -> Row:
+    """Summarize only record projections. Do not expose application values to agents."""
+    scope = result["scope"]
+    if scope["plan"].get("version") != 4:
+        return {}
+    checks = result["result"]["checks"]
+
+    def channel(index: int, phase: str, layer: str) -> str:
+        observed = result["evidence"]["steps"]
+        if index >= len(observed) or (phase == "after" and not observed[index].get("posts")):
+            return "NOT_RUN"
+        prefix = f"{index + 1}.{phase}.{layer}_records."
+        states = [
+            checks.get(prefix + name) for name in ("rows", "keyed_sha", "present", "target_sha")
+        ]
+        if "BLOCK" in states:
+            return "BLOCK"
+        return "PASS" if all(v == "PASS" for v in states) else "INCONCLUSIVE"
+
+    return dict(
+        record_review=[
+            dict(
+                **step["record"],
+                **{
+                    phase: {
+                        layer: channel(i, phase, layer) for layer in ("page", "api", "database")
+                    }
+                    for phase in ("before", "after")
+                },
+            )
+            for i, step in enumerate(scope["steps"])
+        ]
+    )
+
+
 def summary(root: Path, rid: str, sha: str) -> Row:
-    result = read_result(root, rid, sha)
+    diff: Row = {}
+    result = read_result(root, rid, sha, diff=diff)
     if result["format"] != "local-form/4":
         raise ValueError("Expected a lifecycle result")
     item = result["result"]
@@ -88,6 +124,8 @@ def summary(root: Path, rid: str, sha: str) -> Row:
         release=item["release"],
         recovery=result["evidence"]["recovery"],
         lifecycle=item["steps"],
+        **diff,
+        **record_review(result),
         gaps=len(result["evidence"]["gaps"]),
         discrepancies=[k for k, v in item["checks"].items() if v == "BLOCK"],
     )

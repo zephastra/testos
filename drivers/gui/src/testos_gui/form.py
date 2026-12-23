@@ -6,7 +6,7 @@ from collections.abc import Callable
 from typing import Any
 from urllib.parse import parse_qsl
 
-from testos_contracts.form import FormPlan
+from testos_contracts.form import MAX_RECORDS, FormPlan, RecordExpectations
 
 ORIGIN = "http://testos.invalid"
 CSP = "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'"
@@ -303,3 +303,32 @@ class FormBrowser:
         ):
             raise ValueError("Browser submitted unexpected data")
         return send(captured[0])
+
+
+def read_pairs(page: Any, rule: RecordExpectations) -> list[tuple[int, int]]:
+    """Read only the two approved columns, keeping integer text exact across JS."""
+    data = page.evaluate(
+        """({id, key, value, limit}) => {
+          const nodes = document.querySelectorAll('#' + id);
+          const t = nodes[0];
+          const visible = e => e && !e.closest('[hidden],[aria-hidden=true],[data-private]') &&
+            e.checkVisibility({checkOpacity:true,checkVisibilityCSS:true}) &&
+            e.offsetHeight > 0 && e.offsetWidth > 0;
+          if (nodes.length !== 1 || !(t instanceof HTMLTableElement) || !visible(t) ||
+              t.tBodies.length !== 1 || t.tBodies[0].rows.length > limit ||
+              t.querySelector('table, [rowspan], [colspan]') || t.tFoot) return null;
+          const cell = c => {
+            if (!visible(c) || c.tagName !== 'TD' || c.childElementCount) return null;
+            return c.innerText.trim();
+          };
+          return Array.from(t.tBodies[0].rows, r => [cell(r.cells[key]),cell(r.cells[value])]);
+        }""",
+        dict(id=rule.result_table, key=rule.key_index, value=rule.value_index, limit=MAX_RECORDS),
+    )
+    if not isinstance(data, list) or any(
+        not isinstance(s, str) or not re.fullmatch(r"-?(0|[1-9][0-9]{0,18})", s)
+        for pair in data
+        for s in pair
+    ):
+        raise ValueError("Missing or ambiguous visible record table")
+    return [(int(k), int(v)) for k, v in data]

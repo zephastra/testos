@@ -1,6 +1,7 @@
 """One reviewed, synthetic local write. No public URL, executable, SQL or credentials."""
 
 import hashlib
+import json
 import re
 from typing import Annotated, Any, Literal, Self
 
@@ -159,9 +160,109 @@ class SequenceStep(FormPlan):
     """Only accepted as part of a validated, finite lifecycle."""
 
 
+MAX_RECORDS = 256
+
+
+class ExpectedChange(BaseModel):
+    """A reviewer supplies inputs and independent postconditions before the first write."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    operation: Literal["create", "update", "delete"]
+    slot: int = Field(ge=1, le=6)
+    input: Number | None
+    expected: Number | None
+    status: Literal[200, 201, 204]
+
+    @model_validator(mode="after")
+    def complete(self) -> Self:
+        delete = self.operation == "delete"
+        if (self.input is None) != delete or (self.expected is None) != delete:
+            raise ValueError(
+                "Deletion requires absence, other changes require input and expected value"
+            )
+        if delete and self.status == 201:
+            raise ValueError("Unexpected deletion status")
+        return self
+
+
+class RecordExpectations(BaseModel):
+    """Complete, unpaginated public integer projections on already approved reads."""
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+    source: Name
+    revision: int = Field(ge=1, le=1_000_000_000)
+    role: Name
+    table: Name
+    key: Name
+    column: Name
+    result_table: Name
+    key_index: int = Field(ge=0, le=31)
+    value_index: int = Field(ge=0, le=31)
+    api_rows: list[Name] = Field(min_length=1, max_length=5)
+    api_key: Name
+    api_value: Name
+    steps: list[ExpectedChange] = Field(min_length=1, max_length=6)
+
+    @model_validator(mode="after")
+    def public(self) -> Self:
+        names = (
+            self.source,
+            self.role,
+            self.table,
+            self.key,
+            self.column,
+            self.result_table,
+            *self.api_rows,
+            self.api_key,
+            self.api_value,
+        )
+        if (
+            self.key_index == self.value_index
+            or self.api_key == self.api_value
+            or any(PUBLIC.search(name) for name in names)
+        ):
+            raise ValueError("Select distinct public key and value columns")
+        return self
+
+    def verify(self, steps: list[SequenceStep]) -> None:
+        first = steps[0]
+        if len(self.steps) != len(steps) or any(
+            getattr(first, k) != getattr(self, k)
+            for k in ("source", "role", "table", "key", "column")
+        ):
+            raise ValueError("Expectations must match the registered source and every step")
+        created = 0
+        for change, step in zip(self.steps, steps, strict=True):
+            if change.operation == "create":
+                created += 1
+                if change.slot != created:
+                    raise ValueError("Assign new slots in order")
+            if (
+                step.operation != change.operation
+                or step.record != first.record + change.slot - 1
+                or step.fields.get(self.column) != change.input
+                or step.after != change.expected
+                or step.expected_status != change.status
+                or not step.journey
+                or not first.journey
+                or step.journey.result != first.journey.result
+            ):
+                raise ValueError("Submitted action or result differs from the reviewed rule")
+
+    def binding(self, index: int) -> dict[str, Any]:
+        return dict(
+            revision=self.revision,
+            slot=self.steps[index].slot,
+            rule_sha=hashlib.sha256(
+                json.dumps(self.model_dump(), sort_keys=True).encode()
+            ).hexdigest(),
+        )
+
+
 class FormSequence(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
-    version: Literal[2, 3]
+    version: Literal[2, 3, 4]
+    expectations: RecordExpectations | None = None
     controls: list[Annotated[str, Field(pattern=r"^[a-f0-9]{64}$")]] | None = Field(
         default=None, max_length=6
     )
@@ -170,6 +271,8 @@ class FormSequence(BaseModel):
     @model_serializer(mode="wrap")
     def compact(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data: dict[str, Any] = handler(self)
+        if self.expectations is None:
+            data.pop("expectations", None)
         if self.controls is None:
             data.pop("controls", None)
         return data
@@ -177,15 +280,19 @@ class FormSequence(BaseModel):
     @model_validator(mode="after")
     def consistent(self) -> Self:
         first = self.steps[0]
+        if (self.version == 4) != (self.expectations is not None):
+            raise ValueError("Only version 4 accepts and requires record expectations")
+        if self.expectations:
+            self.expectations.verify(self.steps)
         if first.operation != "create" or any(n.journey is None for n in self.steps):
             raise ValueError("Start by creating one new record with independent navigation")
         if any(step.fields.get(step.key) != step.record for step in self.steps):
             raise ValueError("Each submission must explicitly target the approved record")
         if (
             self.version == 2 and (self.controls is not None or any(s.lengths for s in self.steps))
-        ) or (self.version == 3 and len(self.controls or []) != len(self.steps)):
+        ) or (self.version in (3, 4) and len(self.controls or []) != len(self.steps)):
             raise ValueError("Expected exactly one control digest per generated action")
-        if self.version == 3:
+        if self.version in (3, 4):
             # Records can be interleaved. Never adopt an existing or retired key.
             active: dict[int, int | None] = {}
             updated: set[int] = set()
@@ -249,6 +356,6 @@ class FormSequence(BaseModel):
 
 
 def parse_form(data: dict[str, Any]) -> FormPlan | FormSequence:
-    if data.get("version") in (2, 3):
+    if data.get("version") in (2, 3, 4):
         return FormSequence.model_validate(data)
     return FormPlan.model_validate(data)

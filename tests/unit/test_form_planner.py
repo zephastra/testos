@@ -145,3 +145,194 @@ def test_deterministic_shape_data_and_version_lock():
 def test_reject_new_or_retired_record_misuse(steps):
     with pytest.raises(ValueError):
         compile_steps(profile(), [Move(**m) for m in steps])
+
+
+def record_rule():
+    from testos_contracts.form import RecordExpectations
+
+    return RecordExpectations.model_validate(
+        dict(
+            source="policy_v2",
+            revision=3,
+            role="member",
+            table="entries",
+            key="seq",
+            column="amount",
+            result_table="ledger",
+            key_index=1,
+            value_index=0,
+            api_rows=["nested", "values"],
+            api_key="row",
+            api_value="cost",
+            steps=[
+                dict(
+                    operation=m["operation"],
+                    slot=m["slot"],
+                    input=m.get("value"),
+                    expected=expected,
+                    status=status,
+                )
+                for m, expected, status in zip(
+                    (A, B, C, D), (10, 0, 40, None), (201, 201, 200, 204), strict=True
+                )
+            ],
+        )
+    )
+
+
+def test_record_rules_link_each_action_and_preserve_legacy_bytes():
+    from testos_cli.project_scan import fingerprint
+
+    moves = [Move(**m) for m in (A, B, C, D)]
+    old = compile_steps(profile(), moves).model_dump()
+    assert "expectations" not in old and parse_form(old).model_dump() == old
+    rule = record_rule()
+    plan = compile_steps(profile(), moves, rule)
+    assert parse_form(plan.model_dump()) == plan
+    assert rule.binding(1) == dict(slot=2, revision=3, rule_sha=fingerprint(rule.model_dump()))
+    assert [step.after for step in plan.steps] == [10, 0, 40, None]
+    assert [step.before for step in plan.steps] == [None, None, 10, 40]
+    assert [step.expected_status for step in plan.steps] == [201, 201, 200, 204]
+    assert plan.steps[0].fields["amount"] == 0
+    with pytest.raises(ValueError):
+        compile_steps(profile(), moves[:-1], rule)
+    with pytest.raises(ValueError):
+        compile_steps(profile(), [Move(**dict(A, value=-2)), *moves[1:]], rule)
+    for key, value in (("version", 3), ("expectations", None), ("controls", None)):
+        with pytest.raises(ValueError):
+            parse_form(dict(plan.model_dump(), **{key: value}))
+    for key, value in (
+        ("role", "owner"),
+        ("revision", 0),
+        ("key", "alt"),
+        ("table", "moved"),
+        ("source", "other"),
+        ("api_key", "cost"),
+        ("api_rows", ["secret"]),
+        ("result_table", "table#other"),
+        ("value_index", 1),
+        ("api_value", "token"),
+        ("column", "credit"),
+        ("extra", "unexpected"),
+    ):
+        data = plan.model_dump()
+        data["expectations"][key] = value
+        with pytest.raises(ValueError):
+            parse_form(data)
+    for key, value in (
+        ("expected", 1),
+        ("input", True),
+        ("slot", 2),
+        ("status", 200),
+        ("operation", "delete"),
+    ):
+        data = plan.model_dump()
+        data["expectations"]["steps"][0][key] = value
+        with pytest.raises(ValueError):
+            parse_form(data)
+
+
+def test_record_readback_never_coerces_or_exports_rows():
+    from testos_cli.form_check import api_pairs, record_proof
+    from testos_cli.project_scan import fingerprint
+
+    rule = record_rule()
+    rows = [dict(row=3, cost=-4), dict(row=1, cost=0)]
+
+    def proof(items):
+        return record_proof(api_pairs({"nested": {"values": items}}, rule), 1)
+
+    assert (
+        proof(rows)
+        == proof(rows[::-1])
+        == dict(
+            rows=2,
+            keyed_sha=fingerprint([(1, 0), (3, -4)]),
+            present=True,
+            target_sha=fingerprint(0),
+        )
+    )
+    for bad in (
+        rows * 2,
+        [dict(row=True, cost=1)],
+        [dict(row=1, cost=False)],
+        [dict(row=1, cost="3")],
+        [{"row": 1}],
+        [None],
+        {},
+        None,
+        [dict(row=i, cost=1) for i in range(257)],
+    ):
+        with pytest.raises((ValueError, KeyError)):
+            proof(bad)
+
+
+def test_auto_plan_observed_limits_and_separate_review():
+    from testos_cli.form_generate import review, samples
+
+    item = profile()
+    assert len(samples(item, "create", 1)) == 1
+    moves = samples(item, "delete", 2)
+    assert [m.value for m in moves] == [-2, 4, 4, -2, None, None]
+    proposal, rule = review(item, moves, "", "", "", 1)
+    assert rule is None and len(proposal["questions"]) == 3 and "workflow" not in proposal
+    _, rule = review(item, moves, "same", "grid:2:0", "data.groups:identifier:value", 2)
+    plan = compile_steps(item, moves, rule)
+    assert plan.version == 4 and plan.expectations.api_rows == ["data", "groups"]
+    assert [step.record for step in plan.steps] == [55, 56, 55, 56, 55, 56]
+    assert [step.before for step in plan.steps] == [None, None, -2, 4, 4, -2]
+    _, rule = review(item, moves, "10,20,11,0", "grid:0:1", "group:row:available", 3)
+    assert compile_steps(item, moves, rule).steps[3].after == 0
+    for last, count in (("remove", 1), ("create", 0), ("update", 3), ("delete", True)):
+        with pytest.raises(ValueError):
+            samples(item, last, count)
+    for value, table, api in (
+        ("1,2", "grid:1:2", "list:key:value"),
+        ("same", "grid:0:0", "list:key:value"),
+        ("same", "grid:-1:0", "list:key:value"),
+        ("same", "grid:0:1", "list:key:token"),
+        ("same", "grid:0:1", "/api:list:value"),
+    ):
+        with pytest.raises(ValueError):
+            review(item, moves, value, table, api, 1)
+    for op in ("create", "update"):
+        item["forms"][op]["fields"]["amount"].update(options=[0])
+    with pytest.raises(ValueError):
+        samples(item, "update", 1)
+    item = profile()
+    item["scope"]["rule"]["pages"].pop("delete")
+    with pytest.raises(ValueError, match="Unregistered"):
+        samples(item, "delete", 1)
+
+
+def test_repeated_updates_alternate_and_never_exceed_approved_limits():
+    from testos_cli.form_generate import samples
+
+    item = profile()
+    moves = samples(item, "delete", 1, updates=4)
+    assert [m.value for m in moves] == [-2, 4, -2, 4, -2, None]
+    for count in (True, 0, 5, 1.5):
+        with pytest.raises(ValueError):
+            samples(item, "update", 1, updates=count)
+    with pytest.raises(ValueError):
+        samples(item, "delete", 2, updates=2)
+    item["forms"]["update"]["fields"]["amount"]["options"] = [-2]
+    start, update = samples(item, "update", 1)
+    assert start.value != update.value == -2
+    with pytest.raises(ValueError):
+        samples(item, "update", 1, updates=2)
+
+
+def test_auto_stepped_data_uses_only_legal_values():
+    from testos_cli.form_generate import samples
+
+    item = profile()
+    for op in ("create", "update"):
+        item["forms"][op]["fields"]["amount"] = FieldShape(
+            kind="number", low=-5, high=11, step=3, required=True
+        ).model_dump()
+    moves = samples(item, "update", 1)
+    assert [m.value for m in moves] == [-5, 10]
+    item["forms"]["create"]["fields"]["seq"]["high"] = 54
+    with pytest.raises(ValueError):
+        samples(item, "create", 1)

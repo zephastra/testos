@@ -16,8 +16,14 @@ from typing import Annotated, Any
 from uuid import uuid4
 
 import typer
-from testos_contracts.form import FormPlan, FormSequence, parse_form
-from testos_gui.form import CAPTURE_MS, CLIENT_URL, FormBrowser
+from testos_contracts.form import (
+    MAX_RECORDS,
+    FormPlan,
+    FormSequence,
+    RecordExpectations,
+    parse_form,
+)
+from testos_gui.form import CAPTURE_MS, CLIENT_URL, FormBrowser, read_pairs
 from testos_kernel.form import evaluate, expected_rows
 
 from .local_api import decode
@@ -69,7 +75,9 @@ def json_matches(plan: FormPlan, data: bytes) -> bool:
 
 def save(path: Path, record: Row) -> None:
     with path.open("x", encoding="utf8") as stream:
-        json.dump(record, stream, indent=2, allow_nan=False)
+        # Six reviewed changes contain repeated step and projection evidence.
+        detailed = record.get("scope", {}).get("plan", {}).get("version") == 4
+        json.dump(record, stream, indent=None if detailed else 2, allow_nan=False)
         stream.flush()
         os.fsync(stream.fileno())
 
@@ -143,6 +151,37 @@ def image(fixture: Fixture) -> str:
     return hashlib.sha256(contents(fixture.work)).hexdigest()
 
 
+def record_proof(pairs: list[tuple[int, int]], record: int) -> Row:
+    if (
+        len(pairs) > MAX_RECORDS
+        or any(type(k) is not int or type(v) is not int for k, v in pairs)
+        or len(dict(pairs)) != len(pairs)
+    ):
+        raise ValueError("Expected bounded unique integer records")
+    values = dict(pairs)
+    return dict(
+        rows=len(pairs),
+        keyed_sha=fingerprint(sorted(pairs)),
+        present=record in values,
+        target_sha=fingerprint(values.get(record)),
+    )
+
+
+def api_pairs(payload: Row, rule: RecordExpectations) -> list[tuple[int, int]]:
+    rows: Any = payload
+    for part in rule.api_rows:
+        if not isinstance(rows, dict):
+            raise ValueError("Missing record path")
+        rows = rows[part]
+    if (
+        not isinstance(rows, list)
+        or len(rows) > MAX_RECORDS
+        or not all(isinstance(r, dict) for r in rows)
+    ):
+        raise ValueError("Missing complete record list")
+    return [(r[rule.api_key], r[rule.api_value]) for r in rows]
+
+
 def project_sequence(plan: FormSequence, fixture: Fixture, probe: Invariant, pin: Row) -> list[Row]:
     pairs: list[tuple[int, int]] = []
     first = plan.steps[0]
@@ -150,8 +189,10 @@ def project_sequence(plan: FormSequence, fixture: Fixture, probe: Invariant, pin
         probe.observe(fixture.folder, pin, key=first.key, collect_pairs=pairs.extend)
     )
     steps = []
-    for i,step in enumerate(plan.steps):
+    for i, step in enumerate(plan.steps):
         pairs = expected_rows(step, pairs)
+        if plan.expectations and max(previous["rows"], len(pairs)) > MAX_RECORDS:
+            raise ValueError("Record readback exceeds the projection limit")
         final = dict(rows=len(pairs), total=sum(v for _, v in pairs), keyed_sha=fingerprint(pairs))
         steps.append(
             dict(
@@ -160,7 +201,8 @@ def project_sequence(plan: FormSequence, fixture: Fixture, probe: Invariant, pin
                 before=previous,
                 after=final,
                 sample_sha=fingerprint(step.synthetic()),
-                **({"control":plan.controls[i]} if plan.controls else {}),
+                **({"control": plan.controls[i]} if plan.controls else {}),
+                **({"record": plan.expectations.binding(i)} if plan.expectations else {}),
             )
         )
         previous = final
@@ -184,7 +226,19 @@ def run_sequence(
             raise ValueError("Copy changed between actions")
         item: Row = dict(gaps=[], starting_image=previous)
         events["steps"].append(item)
-        run(step, adapter, fixture, bound, revision, probe, pin, exe, item, expected_image=previous)
+        run(
+            step,
+            adapter,
+            fixture,
+            bound,
+            revision,
+            probe,
+            pin,
+            exe,
+            item,
+            expected_image=previous,
+            expectations=plan.expectations,
+        )
         if evaluate(bound, item)["business"] != "PASS" or item["gaps"]:
             events["gaps"].append("sequence_stopped")
             break
@@ -205,6 +259,7 @@ def run(
     events: Row,
     client: bytes | None = None,
     expected_image: str | None = None,
+    expectations: RecordExpectations | None = None,
 ) -> None:
     from playwright.sync_api import sync_playwright
 
@@ -258,20 +313,39 @@ def run(
                         result=result,
                     )
                     observations[source + "_link"] = viewer.followed
+                    if result and expectations:
+                        observations["page_records"] = record_proof(
+                            read_pairs(viewer.page, expectations), plan.record
+                        )
                 elif source == "ui":
                     observations["ui"] = page.read(get(plan.page, "text/html"))
                 elif source == "api":
                     match = Match(step=1, path=plan.api_field, database=plan.metric)
-                    value = match.extract(decode(get(plan.readback, "application/json").encode()))
+                    payload = decode(get(plan.readback, "application/json").encode())
+                    value = match.extract(payload)
                     if value is None:
                         raise ValueError("Missing integer")
                     observations["api"] = value
+                    if expectations:
+                        observations["api_records"] = record_proof(
+                            api_pairs(payload, expectations), plan.record
+                        )
                 else:
                     fixture.check()
+                    pairs: list[tuple[int, int]] = []
                     observations["database"] = metrics(
-                        probe.observe(fixture.folder, pin, key=plan.key)
+                        probe.observe(
+                            fixture.folder,
+                            pin,
+                            key=plan.key,
+                            collect_pairs=pairs.extend if expectations else None,
+                        )
                     )
+                    if expectations:
+                        observations["database_records"] = record_proof(pairs, plan.record)
             except Exception:
+                if expectations and source in ("result_page", "api") and source in observations:
+                    source = "page_records" if source == "result_page" else "api_records"
                 events["gaps"].append(phase + "_" + source + "_unavailable")
             if digest(fixture.work) != start:
                 observations["read_only"] = False
@@ -315,7 +389,32 @@ def run(
             browser.close()
 
 
-def read_result(root: Path, rid: str, sha: str) -> Row:
+def comparison(original: Row, candidate: Row) -> Row:
+    """Compare validated checks only. Never change the candidate or its release decision."""
+    old, new = original["result"]["checks"], candidate["result"]["checks"]
+    fixed, remaining, newly_blocked, unresolved = [], [], [], []
+    for key in sorted(set(old) | set(new)):
+        if old.get(key) == "BLOCK":
+            if new.get(key) == "PASS":
+                fixed.append(key)
+            elif new.get(key) == "BLOCK":
+                remaining.append(key)
+            else:
+                unresolved.append(key)
+        elif new.get(key) == "BLOCK":
+            newly_blocked.append(key)
+    return dict(
+        original=original["id"],
+        original_recovery=original["evidence"]["recovery"],
+        recovery=candidate["evidence"]["recovery"],
+        now_passing=fixed,
+        still_blocked=remaining,
+        newly_blocked=newly_blocked,
+        unconfirmed=unresolved,
+    )
+
+
+def read_result(root: Path, rid: str, sha: str, *, diff: Row | None = None) -> Row:
     if not re.fullmatch("[a-f0-9]{32}", rid) or not re.fullmatch("[a-f0-9]{64}", sha):
         raise ValueError("Invalid identity")
     path = home(root) / "form-checks" / rid / "report.json"
@@ -384,6 +483,8 @@ def read_result(root: Path, rid: str, sha: str) -> Row:
         ):
             raise ValueError("Original is not comparable")
         checked_approval(source, old)
+        if diff is not None and result["format"] == "local-form/4":
+            diff["comparison"] = comparison(old, result)
     return result
 
 
@@ -608,7 +709,20 @@ def form_result(
 ) -> None:
     """Re-evaluate one pinned form result and original failure. Does not execute project code."""
     try:
-        result = read_result(project, run_id, sha)
+        extra: Row = {}
+        result = read_result(project, run_id, sha, diff=extra)
+        if result["format"] == "local-form/4":
+            from .form_workflow import record_review
+
+            extra.update(record_review(result))
     except FAILURES as exc:
         raise typer.BadParameter("Missing, changed or incomplete evidence") from exc
-    emit(dict(id=run_id, sha=sha, result=result["result"], recovery=result["evidence"]["recovery"]))
+    emit(
+        dict(
+            id=run_id,
+            sha=sha,
+            result=result["result"],
+            recovery=result["evidence"]["recovery"],
+            **extra,
+        )
+    )

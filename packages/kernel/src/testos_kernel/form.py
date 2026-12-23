@@ -1,5 +1,7 @@
 """Evaluate independent UI, API and SQLite observations. No network or writes."""
 
+import hashlib
+import json
 import re
 from typing import Any
 
@@ -45,6 +47,17 @@ def evaluate(scope: Row, evidence: Row) -> Row:
             match(phase + ".ui_link", True, actual.get("ui_link"))
             match(phase + ".result_page_link", True, actual.get("result_page_link"))
             match(phase + ".result_page", expected[metric], actual.get("result_page"))
+        if "record" in scope:
+            target = scope["plan"][phase]
+            target_sha = hashlib.sha256(json.dumps(target).encode()).hexdigest()
+            for layer in ("page_records", "api_records", "database_records"):
+                observed = actual.get(layer)
+                proof = observed if isinstance(observed, dict) else {}
+                prefix = f"{phase}.{layer}."
+                match(prefix + "rows", expected["rows"], proof.get("rows"))
+                match(prefix + "keyed_sha", expected["keyed_sha"], proof.get("keyed_sha"))
+                match(prefix + "present", target is not None, proof.get("present"))
+                match(prefix + "target_sha", target_sha, proof.get("target_sha"))
         match(phase + ".read_only", True, actual.get("read_only"))
     ready = all(v == "PASS" for k, v in checks.items() if k.startswith("before."))
     if "control" in scope:
@@ -115,6 +128,8 @@ def evaluate_sequence(scope: Row, evidence: Row) -> Row:
         bound = scopes[i]
         if (
             bound["plan"] != step.model_dump()
+            or bound.get("record")
+            != (sequence.expectations.binding(i) if sequence.expectations else None)
             or bound.get("control") != (sequence.controls[i] if sequence.controls else None)
             or bound.get("format") != "local-form/3"
             or ("client" in bound)
@@ -145,7 +160,10 @@ def evaluate_sequence(scope: Row, evidence: Row) -> Row:
         if gate != "PASS" and i + 1 < len(runs):
             raise ValueError("Unexpected continuation")
         checks.update({f"{i + 1}.{k}": v for k, v in verdict["checks"].items()})
-        steps.append(dict(operation=step.operation, business=state))
+        summary: Row = dict(operation=step.operation, business=state)
+        if sequence.expectations:
+            summary["slot"] = sequence.expectations.steps[i].slot
+        steps.append(summary)
     business = gate
     if gate == "PASS" and (
         evidence.get("gaps") != [] or evidence.get("recovery") not in ("RESTORED", "UNCHANGED")

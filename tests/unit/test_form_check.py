@@ -13,6 +13,19 @@ SOURCE = Path(__file__).resolve().parents[2] / "testing/form_example"
 BASE = json.loads((SOURCE / "plan.json").read_text())
 
 
+def test_history_diff_does_not_count_missing_or_skipped_checks_as_fixes():
+    old = dict(id="original", evidence=dict(recovery="RESTORED"),
+               result=dict(checks=dict.fromkeys(("a", "b", "c", "d", "e"), "BLOCK")))
+    new = dict(evidence=dict(recovery="FAILED"), result=dict(checks={
+        "a": "PASS", "b": "BLOCK", "c": "NOT_RUN", "d": "INCONCLUSIVE", "other": "BLOCK"
+    }))
+    assert form_check.comparison(old, new) == dict(
+        original="original", original_recovery="RESTORED", recovery="FAILED",
+        now_passing=["a"], still_blocked=["b"], newly_blocked=["other"],
+        unconfirmed=["c", "d", "e"],
+    )
+
+
 @pytest.mark.parametrize(
     "edit",
     [
