@@ -1,4 +1,4 @@
-# 三类开源应用的本机验证
+# 开源应用的本机验证
 
 Windows 运行，从 TestOS 项目根目录开始。使用带 TestOS、Playwright 和 httpx 的项目环境及已安装的 Chromium。`$homeDir` 必须指向空的新目录。勿把真实数据库、账号和客户目录传给这些脚本。仅在本机审核第三方依赖后执行。下载依赖和静态包需要联网，试验不访问真实站点。
 
@@ -96,3 +96,417 @@ Invoke-WebRequest "https://codeload.github.com/pallets/flask/tar.gz/$revision" -
 ```
 
 适配器只使用两名虚构作者和一次性的本地会话，登录未验证。TestOS 扫描限本机只读 GET 白名单，先只给入口，再给预登记范围与经过检查的静态资源。自动写入检查必须在不支持契约时停止。独立编写的对照使用无外网的浏览器上下文，逐步批准新文章的三次 POST，检查返回列表和数据库，保留另一名作者的数据。清理由 TestOS 受管副本恢复。结果写入各自的 `index.json`，脚本对照不能算入平台的自主提交能力。
+
+<a id="browser-case"></a>
+
+## 文本表单与两套新增只读界面
+
+沿用上方的 `$python`、`$homeDir`、Flask 依赖和固定压缩包。`flaskr_agent.py` 只准备测试角色、传输和独立预期，浏览器定位、样本和动作来自产品。两条已有记录编号为 1 和 2，故意让服务端下一次返回 48。预期编号只在对照脚本核对，产品只使用实测差集。脚本会在一次性副本上批准新增、修改和删除本次新记录各一次，核验恢复后复测。仅可运行于这套合成环境。
+
+```powershell
+& $python -B scripts/oss_ui/flaskr_agent.py "$homeDir/text1"
+```
+
+以下两个应用使用另一个干净目录和专用依赖。Django Admin 用临时数据库、合成角色和测试客户端会话。Datasette 用不可变的两列样本表。服务仅监听本机，限制 HTTP 方法、路径与可用静态资源，不透传会话。手工声明三页与四页作为核对清单，第二轮复用首轮端口与计划。入口探索与给定清单后的加载分别计数。资源缺口阻止自动交互时保留 INCOMPLETE。
+
+```powershell
+$extra = 'work/additional-ui'
+New-Item -ItemType Directory -Path $extra
+uv venv --python $python "$extra/env"
+uv pip install --python "$extra/env/Scripts/python.exe" --only-binary :all: 'Django==5.2.20' 'datasette==0.65.1' 'setuptools==80.10.2' 'httpx==0.27.2'
+& $python -B scripts/oss_ui/additional.py "$extra/first"
+& $python -B scripts/oss_ui/additional.py "$extra/repeat" "$extra/first"
+```
+
+测试程序独立于产品内核，脚本使用断言，不得使用 Python 优化模式。检查 `index.json` 中的 coverage、gaps 和 plan_hash，保留未执行项。依赖版本仅供本机复现实验使用。
+
+<a id="explore"></a>
+
+## 在已核准的发现记录上逐步检查
+
+仅用于可恢复、无真实用户和敏感数据的本机隔离副本。页面初始化 GET 必须获准且无写入。先使用 `testos ui-tour --explore http://127.0.0.1:端口/` 预览单页，或使用 `--plan` 指定已核对的页面和资源清单。核对后追加 `--approve` 和预览摘要执行。使用其生成的 `tour-…` 目录和报告摘要。若发现资源缺失，先核对并调整发现计划，不能直接扩大访问范围。
+
+```powershell
+testos ui-explore $folder --sha $sha --goal mixed --limit 4
+testos ui-explore $folder --sha $sha --goal mixed --limit 4 --approve $approval
+testos ui-explore $folder --sha $sha --verify $id --report-sha $reportSha
+```
+
+第一步只预览，检查 `paths`、`assets`、`resources`、`dynamic_text`、`pages`、`actions` 及预算，确认后使用返回的 `approval` 一次。没有候选时没有批准串。第二步的 `id` 与 `report_sha` 需另存，第三步仅核验证据一致性，无需应用或模型。报告保留发现总量、可操作候选、实际操作数、已核验、失败和未核验数。用 `history` 中的运行标识和摘要查单步 `report.html`、`tour.json` 及审计。退出码 1 表示执行未覆盖所有候选或失败，2 表示输入或校验错误。离线验证成功只代表档案一致。
+
+`mixed` 检查可复原的表单及导航控件，`forms` 和 `navigation` 单独筛选。`attachments` 独立选择并清空内存合成文件，不提交。默认在本地排序。使用模型需在预览和批准时都显式加 `--model`，使用既有 `TESTOS_VISION_URL`、`TESTOS_VISION_MODEL`、`TESTOS_VISION_KEY` 环境配置。模型仅选择编号或停止，可能计费。不要把真实秘密写入命令或记录。
+
+复用前节建立的本地环境和首次清单。每次使用新的目录，按原端口顺序运行，关闭其他占用该端口的实例。
+
+```powershell
+& $python -B scripts/oss_ui/explore.py "$extra/check1" "$extra" "$extra/first" --exercise
+& $python -B scripts/oss_ui/explore.py "$extra/check2" "$extra" "$extra/first" --exercise
+& $python -B scripts/oss_ui/check_explorer.py --offline "$extra/synthetic"
+```
+
+这两份开源适配器显式核准各自的页面和资源，复用上游原件。Datasette 仅允许页面底部的查询耗时波动。不得把这些设置套用到其他应用。脚本只对内置隔离应用批准检查。真实模型试验需要单独授权，离线命令不使用模型。
+
+<a id="coverage"></a>
+
+### 导航与表单的联合覆盖
+
+针对同一次无凭据、已批准的本机发现，用两个独立计划检查已登记的跳转和可复原控件。预览不会执行。核对目标页面、资源与动作后才使用对应预览返回的 approval。两批必须使用同一个 $folder 和 $sha。命令示例中的编号和摘要均取自各自运行返回的 id 与 report_sha。
+
+```powershell
+testos ui-explore $folder --sha $sha --goal navigation --limit 32
+testos ui-explore $folder --sha $sha --goal navigation --limit 32 --approve $navigationApproval
+testos ui-explore $folder --sha $sha --goal forms --limit 32
+testos ui-explore $folder --sha $sha --goal forms --limit 32 --approve $formsApproval
+testos ui-explore $folder --sha $sha --coverage "${navigationId}:$navigationSha" --coverage "${formsId}:$formsSha"
+```
+
+最后一条命令不启动浏览器或模型。支持 1–16 份不同的 ui.explore/2 记录。按来源内的页面与控件序号去重，verified 包括已证实的失败，failed 保留曾经失败的位置数。unresolved 列出原因、位置与建议，不能据此自动授权。使用原 --verify 核对旧档案。预算用尽为未完成。一次或多次控件通过均不能代替业务验收。
+
+复现时使用前节的两套隔离应用和同一份上一轮清单。先跑相同预算的混合检查，再单独运行两轮扩展检查。目录名必须未使用，串行执行以免争用端口。
+
+```powershell
+& $python -B scripts/oss_ui/explore.py "$extra/matched" "$extra" "$extra/first" --exercise
+& $python -B scripts/oss_ui/explore.py "$extra/coverage1" "$extra" "$extra/first" --coverage
+& $python -B scripts/oss_ui/explore.py "$extra/coverage2" "$extra" "$extra/first" --coverage
+```
+
+--exercise 为每个应用 12 次操作，无额外按钮状态说明。脚本的 --coverage 为每个应用分别批准导航与表单，每批最多 32 次，每页每批最多 10 次。Django Admin 的三个页面各有一个主题按钮，适配器预先给出公开状态顺序。其余检查由页面结构产生。两套适配器均不发送真实模型请求。比较 index.json 中的 combined、unique_checks 和原始记录，跨轮不能累加覆盖。报告解读见[实现状态](../../docs/implementation-status.md#w4-ui-coverage)。
+
+<a id="paths"></a>
+
+### 可复原控件的前置条件
+
+继续使用上面的单视图本机发现目录 $folder 和摘要 $sha。在隔离的无凭据副本上，先观察打开、展开或选择后哪些控件可用。预览返回的每个 approval 都只可用于该次计划。先查看具体范围，再决定是否执行。
+
+```powershell
+testos ui-explore $folder --sha $sha --goal paths --limit 4
+testos ui-explore $folder --sha $sha --goal paths --limit 4 --approve $firstApproval
+$parent = "${firstId}:$firstReportSha"
+testos ui-explore $folder --sha $sha --goal paths --limit 4 --follow $parent
+testos ui-explore $folder --sha $sha --goal paths --limit 4 --follow $parent --approve $secondApproval
+testos ui-explore $folder --sha $sha --verify $secondId --report-sha $secondReportSha
+testos ui-explore $folder --sha $sha --coverage $parent --coverage "${secondId}:$secondReportSha"
+```
+
+- $firstId、$firstReportSha 取自首轮返回的 id 与 report_sha。第二轮如果还发现新的可操作目标，可用第二轮的编号和摘要再预览一次。路径上限是两个前置操作加一个目标。返回空清单时没有新的可执行项。paths 使用本地排序，不接受 --model。
+- dependencies 中 replayed 为 false 表示发现候选，为 true 表示该关系已在获准的后续操作中复现。observed_only 只记录发生变化但未获准操作的控件。dynamic_verified 单列动态生成的目标。首次发现不能替代后续验证。所有编号从 0 开始的页面和控件位置只在本次来源内有意义。
+- 普通 --goal forms 和路径中的字段可按已批准的小数步长、固定字符组要求试填。小数限 5 位整数及 4 位小数，须有上下界。格式限 1–4 组固定长度的数字、大写或小写字母，总长不超过 96，如 `[A-Z]{2}[0-9]{4}`。不支持的格式不猜测。
+- 只有视口不同的两份完整发现可用 `testos ui-map $mobileFolder --sha $mobileSha --mode viewport --previous $desktopFolder --previous-sha $desktopSha` 离线比较。隐藏与显示变化是观察项。结构不同的页面见 unpaired_pages。该命令不发出请求，也不批准新测试。
+
+复用前文开源适配器，在新的目录串行执行。路径脚本只批准第一层，不自动追加点击。
+
+```powershell
+& $python -B scripts/oss_ui/explore.py "$extra/paths1" "$extra" "$extra/first" --paths
+& $python -B scripts/oss_ui/explore.py "$extra/paths2" "$extra" "$extra/first" --paths
+& $python -B scripts/oss_ui/explore.py "$extra/narrow1" "$extra" "$extra/first" --mobile --coverage
+```
+
+两轮目录内按应用查看 index.json 的 prerequisites 与原始报告。使用 --paths 的桌面发现与 --mobile --coverage 的窄屏发现比较，二者都没有额外声明主题切换。复核结果见[实现状态](../../docs/implementation-status.md#w4-ui-paths)。
+
+<a id="field-review"></a>
+
+### 字段说明、公开别名和试填
+
+在已有的本机 `state-v1` 无凭据发现上使用。`$folder` 是发现目录，`$sha` 取自该发现的摘要。优先看离线预览的 `field_review.fields`，用 `id` 与 `actions` 中同编号的页面、控件序号对应。`purpose` 是建议用途，`basis` 表示依据，`trial` 是可执行的控件检查，`sample` 存在时展示本地生成的样本，`question` 说明需要什么独立预期。核对允许访问的页面与动作后再运行第二条命令。
+
+```powershell
+testos ui-explore $folder --sha $sha --goal forms --fields --limit 6
+testos ui-explore $folder --sha $sha --goal forms --fields --limit 6 --approve $browserApproval
+```
+
+可选的模型建议使用 `TESTOS_VISION_URL`、`TESTOS_VISION_MODEL` 和本机原有认证配置。先离线查看字段。若几个输入框难以区分，可准备一份仅含公开短别名的 JSON。`source_sha` 必须是同一份发现的完整摘要。每个别名仅支持 1 至 24 个汉字、英文字母及规范空格。只选 1 至 10 项。不要使用真实姓名、账号或业务数据。
+
+```json
+{"source_sha":"替换为本次发现摘要","labels":{"c1":"Item count","c2":"Unit price"}}
+```
+
+```powershell
+testos ui-explore $folder --sha $sha --goal forms --limit 6 --fields --model --labels aliases.json
+testos ui-explore $folder --sha $sha --goal forms --limit 6 --fields --model --labels aliases.json --approve $modelApproval
+testos ui-explore $folder --sha $sha --goal forms --limit 6 --review $review --approve $browserApproval
+testos ui-explore $folder --sha $sha --verify $runId --report-sha $reportSha
+```
+
+- 第一步只预览。核对 `send`、`instruction` 和目的地后，第二步才使用第一步的 `approval`。不传 `--labels` 时只提供前十项匿名结构，不接受仅凭数值范围猜出的用途。
+- 第二步最多调用一次模型。`DRAFT` 时取返回的 `review` 和新的 `approval`。先审查页面、样本、预算和动作。第三步按原预算和新的批准运行，不会再次调用模型。如需重新查看预览，省略第三步的 `--approve` 及参数。模型失败后改用离线命令重新预览。
+- 最后使用报告的 `id` 和 `report_sha` 离线核验。`field_results.fields` 列出每项操作和复原结果。`unknown` 表示用途不明，`NOT_RUN` 表示没有执行对应检查。控件可用不等同于数据已保存。业务预期和真实提交见[受管表单](../../docs/local-form.md)。
+
+在新目录复现。第一条使用虚构响应，第二条只在本机重放保存的建议。需要空闲的原样例端口。其余两条复用上文已准备的独立开源副本环境和已核对清单。四条命令均不调用付费模型。
+
+```powershell
+& $python -B scripts/oss_ui/check_fields.py --offline "$extra/mock-fields"
+& $python -B scripts/oss_ui/check_fields.py --replay "$extra/mock-fields"
+& $python -B scripts/oss_ui/explore.py "$extra/fields1" "$extra" "$extra/first" --fields
+& $python -B scripts/oss_ui/explore.py "$extra/fields2" "$extra" "$extra/first" --fields
+```
+
+两套样例按应用查看 `index.json` 的 `field_trials` 原始报告。仅当另行获准发送四组虚构输入时，才可使用 `check_fields.py --approved-four-synthetic` 加未使用的目录。该选项使用本机已配置的默认模型。已保存的建议可用 `--replay` 验证，无需再次付费。
+
+<a id="context-field-review"></a>
+
+### 在本机回答字段用途问题
+
+先用 `testos ui-explore $folder --sha $sha --goal forms --fields` 预览。不自动上传标签或表单值。除原生类型外，搜索区域内唯一适用的输入和标准语义属性可提供线索。只有数字键盘提示时仍需确认单位和含义。前置动作改变字段约束时先等待状态稳定，再按原审批范围核对。
+
+```powershell
+testos ui-explore $folder --sha $sha --goal forms --fields --purpose c1=quantity
+```
+
+其中 `$folder` 和 `$sha` 来自同一次发现。仅当已确认当前计划的 `c1` 代表数量时使用该示例。可重复 `--purpose`，不能与 `--model`、`--labels` 或 `--review` 混用。重复编号、未知类别和计划外字段会被拒绝。与控件声明冲突时保留未知。核对新预览后才能用相同参数及 `--approve` 试填。该过程不提交表单。
+
+模型不可用时返回 `UNAVAILABLE`、失败类别和 `offline_review`，不会自动重试。复现两组匿名结构样例可运行 `& $python -B scripts/oss_ui/check_context.py --offline "$extra/context-offline"`，输出目录必须尚不存在。该命令使用预设响应，只验证协议和本机处理。真实调用应另行获得授权。
+
+<a id="field-agent"></a>
+
+### 让模型逐步选择表单控件
+
+仅用于获准的本机公开测试副本。使用已有 `ui-tour` 发现目录 `$folder` 和摘要 `$sha`。仅支持无登录会话、无预置操作、无页面缺口的单一 Chromium 配置。表单操作仅为可恢复试填，不提交。普通命令行的模型来自 `TESTOS_VISION_URL`、`TESTOS_VISION_MODEL` 与 `TESTOS_VISION_KEY`。不要把密钥写入命令记录、工程或报告。
+
+**1. 先在本机采集。** 第一条仅预览。检查页面、来源和重新加载范围，同意后再把本次 `approval` 填入 `$captureApproval` 运行第二条。
+
+```powershell
+$scopeArgs = @('ui-explore', $folder, '--sha', $sha, '--goal', 'forms')
+testos @scopeArgs --collect-context
+testos @scopeArgs --collect-context --approve $captureApproval
+```
+
+本机会在发现目录旁保存短标题、分组和标签，可能只得到部分信息。结果的 `context` 填入 `$context`。单页可以在两条命令中都加入 `--with-image` 获取一张遮挡输入框和私有区域的 `viewport.png`。图片仍可能包含其他文字和人员信息。**请在本机查看图片及短标签，敏感内容未清除时不要批准发送。** 不采集时可直接令 `$context = 'anonymous'`，仅用匿名控件类型、必填标记和结果状态做对照。
+
+**2. 预览和执行。** 先检查 `sharing`、模型目的端、虚构样本、可操作控件和预算。这里的 `quantity` 仅表示优先检查数量，未提供重点时可选 `any`。若要分享已核对的图片，必须在 `$agentArgs` 中再次显式加入 `--with-image`。
+
+```powershell
+$agentArgs = $scopeArgs + @('--model', '--agent-context', $context, '--limit', '2', '--focus', 'quantity')
+testos @agentArgs
+testos @agentArgs --approve $agentApproval
+```
+
+其中 `$agentApproval` 必须来自上一条新预览。批准后可能产生模型费用。每次 1–6 轮，逐轮选择已列出的控件，按允许的样本试填并复原。`agent_turns` 记录选择或错误类别。`history[].trial` 区分模型建议、用途依据、约束和需人工核对的业务问题。模型没有决定写入或通过验收的权限。`budget` 代表仍有未验证控件，命令会以非零状态结束并保留报告。
+
+**3. 单独续测和复查。** 用原报告的 `id:report_sha` 作为 `$firstRef`。仅在上次有通过并复原的步骤、因预算或模型异常中断时，可为剩余项申请一次新批准。保持原来的来源、上下文、图片开关和重点。已完成的步骤不重复试填。
+
+```powershell
+$more = $scopeArgs + @('--model', '--agent-context', $context, '--focus', 'quantity', '--resume-agent', $firstRef, '--limit', '1')
+testos @more
+testos @more --approve $newApproval
+testos ui-explore $folder --sha $sha --coverage $firstRef --coverage $nextRef
+```
+
+最后一条仅按位置合并已核验的控件。`$nextRef` 为续测的新引用。禁止重用旧批准。
+
+**4. 离线比较。** 用已复核、同一来源和相同预算的首次报告做对比。独立参考文件的示例结构为 `{"source_sha":"替换为发现摘要","revision":1,"purposes":{"c1":"amount","c2":"quantity"}}`。只填写有独立依据的编号。参考文件不会发给模型，不能用作业务通过判据。
+
+```powershell
+testos ui-explore $folder --sha $sha --coverage $controlRef --coverage $modelRef --compare-fields labels.json
+```
+
+`comparison` 以参考字段数为分母，分别列出用途匹配、错误、未知和未验证。模型给出用途但控件没通过或没复原时归入未验证。预设回复仅检查协议。模型调用量显示为决策轮数，独立计费以服务商为准。
+
+**隔离环境复现。** 沿用上文两套开源副本和资源清单，以下命令不访问模型。`$extra` 是带 `env` 和 `white` 的实验目录，`$previous` 指向每个应用具备双轮索引的已核对基线。输出必须使用新目录。
+
+```powershell
+& $python -B scripts/oss_ui/explore.py "$extra/context-run" "$extra" "$previous" --collect-context
+& $python -B scripts/oss_ui/check_form_agent.py --offline "$extra/agent-run" "$extra" "$extra/context-run/dashboard"
+```
+
+真实实验使用同一份预览和本机配置的默认模型，只允许在独立授权、核实清单与遮罩图后使用脚本的付费入口。不要复用已用完的额度。详见 [ADR 0070](../../docs/adr/0070-form-agent.md)。
+
+<a id="ui-agent"></a>
+
+### 给外部 Agent 开放一次本机控件检查
+
+使用安装了 `testos-cli[mcp]` 和固定 Chromium 的环境。要求与上节相同，限定已确认 GET 无业务副作用的本机副本。用 `ui-tour` 完成一次无登录会话的完整发现。`$folder` 是发现目录，`$sha` 是其摘要。以下命令中的变量均来自本机记录。每次预览会生成新的批准值。
+
+**1. 在本机检查执行范围。** 默认只提供匿名结构，`forms` 可以加上上节单独核准的 `--context $context` 共享短标签。其他可选目标为 `navigation` 和 `mixed`。不会向客户端返回截图或输入值。
+
+```powershell
+$sessionArgs = @('ui-agent', $folder, '--sha', $sha, '--goal', 'forms', '--limit', '2')
+testos @sessionArgs
+```
+
+核对来源、允许操作、合成样本、预算和 `sharing`。内容不适合分享时不要启动。没有候选时不签发批准值。只把同一预览的 `approval` 放入可信本机启动配置，勿把预览全文、命令行权限或证据目录给模型。
+
+**2. 让 MCP 客户端通过标准输入输出启动服务。** 可执行程序为本机安装的 `testos`，参数等价于下列命令。每次启动认领一份批准。手工在终端执行会等待协议消息并占用该批准。
+
+```powershell
+testos @sessionArgs --approve $approval
+```
+
+- 调用 `observe_ui()`，读取 `turn` 和 `available`。用返回的本轮标记和一个候选编号调用 `try_control`。参数形如 `{"decision":{"turn":"本轮标记","action":"c1","purpose":"unknown"}}`。字段用途只能选返回的 `purposes`。不知道时可省略用途，停止时用 `action="stop"` 并省略用途。
+- 按新响应中的 `turn` 继续。每批最多 6 个控件，启动后 10 分钟内有效。检查 `reason`、`checked`、`evidence` 和未核验数。保存末次返回的 `run` 和 `report_sha`。FINISHED 仅表示本批结束。失败或缺少证据时保留原记录。
+- 除 `paths` 外，只有 `reason=budget` 且每步已通过并复原时，才能给原参数追加 `--after "${run}:${reportSha}"`，预览剩余项并重新批准。最多三批，不能在旧客户端里自行续期。
+
+**3. 复核结果。** 单份报告用第一条命令。多批用第二条，在相同来源上重复指定不同的 `--coverage`。这两种方式均不再打开浏览器。
+
+```powershell
+testos ui-explore $folder --sha $sha --verify $run --report-sha $reportSha
+testos ui-explore $folder --sha $sha --coverage "${run}:${reportSha}" --coverage "${nextRun}:${nextSha}"
+```
+
+如果发现和执行目录原本就在同一可信 Git 根目录的 `artifacts/` 下，还可用 `testos mcp --local-only --project $root --measurement "session:${tourId}:${sha}:${run}:${reportSha}"` 注册单独的只读服务。`$tourId` 为发现目录名。只暴露 `get_ui_check_result()`。不要移动原始证据。
+
+**4. 离线复现。** 在本机预设 `PLAYWRIGHT_BROWSERS_PATH`。前两条使用同一虚构页面，单价有意不能保留试填值，预期为数量通过、单价失败、两项均复原。最后一条需要上文 Django Admin 和 Datasette 隔离副本的依赖与首轮清单。运行目录均需为新目录。这些命令不调用付费模型。
+
+```powershell
+& $python -B scripts/oss_ui/check_ui_agent.py --offline plain "$extra/control"
+& $python -B scripts/oss_ui/check_ui_agent.py --offline testos "$extra/session"
+& $python -B scripts/oss_ui/check_ui_agent.py --recheck "$extra/session"
+& $python -B scripts/oss_ui/explore.py "$extra/scripted" "$extra" "$extra/first" --collect-context --scripted-agent
+```
+
+开源脚本只在隔离适配器内自动批准预设动作，每轮取第一个候选。以 `index.json` 的 `session_coverage` 统计同源覆盖，不能将脚本选择计为真实模型决策。详见 [ADR 0071](../../docs/adr/0071-ui-agent-session.md)。
+
+<a id="agent-paths"></a>
+
+### 复查控件前置条件
+
+在同一已批准的本机发现目录中，先预览可逆的前置操作和动作上界。操作者核对后用本次预览的批准值启动 MCP 服务。不要将批准值传给模型。
+
+```powershell
+testos ui-agent $folder --sha $sha --goal paths --limit 2
+# 核对后设置 $approval，在可信启动器中使用相同参数
+testos ui-agent $folder --sha $sha --goal paths --limit 2 --approve $approval
+```
+
+客户端用 `observe_ui()` 获取本轮标记与候选，向 `try_control` 传入形如 `{"decision":{"turn":"本轮标记","action":"候选编号"}}` 的参数。省略用途。仅匿名模式可用，不可与 `--after` 组合。检查 `changes` 和被排除的 `excluded_effects`。即使观察到新的表单操作也不会代为提交。
+
+若 `review_required` 提示有后续候选，保留已复原批次的运行编号和报告摘要。再次预览并取得新的批准值。找不到可核验后续候选时停止。最多重放两个前置操作后核验一个目标。
+
+```powershell
+$parent = "${run}:${reportSha}"
+testos ui-agent $folder --sha $sha --goal paths --limit 2 --follow $parent
+# 核对后设置 $nextApproval
+testos ui-agent $folder --sha $sha --goal paths --limit 2 --follow $parent --approve $nextApproval
+```
+
+沿用上面的 `--verify` 和 `--coverage` 离线核验。原地图中的重复操作只计一次，新增控件见 `dynamic_verified`。用下列命令在预备好的两套开源隔离副本上复现。使用新输出目录，对照各自 `index.json` 的 `session_coverage` 和 `path_coverage`，不调用模型。
+
+```powershell
+& $python -B scripts/oss_ui/explore.py "$extra/agent-paths" "$extra" "$extra/first" --collect-context --scripted-paths
+```
+
+### 离线核对未验证的控件
+
+将同一份发现记录下的运行编号和摘要逐个传给 `--coverage`。加上 `--review-gaps` 可以查看隐藏、禁用或缺少按钮预期的具体原因。它只读取核验过的记录，不会访问应用、调用模型或批准动作。
+
+```powershell
+testos ui-explore $folder --sha $sha --coverage "${run}:${reportSha}" --coverage "${nextRun}:${nextSha}" --review-gaps
+```
+
+`gap_review` 按原始页面编号和控件序号列出这三类未验证的控件。完整未验证清单仍在 `unresolved`。例如 `parent_display_none` 表示上级元素未显示，`ancestor_clip` 表示被上级容器完全裁切。旧记录缺少具体依据时标为 `unknown`。不加参数时保留原输出。
+
+`observations` 关联本次提供的路径记录。`batch` 从 0 开始，对应 `histories` 的位置。`path`、`depth` 和 `trigger` 指向该批次路径、步骤及当时的触发控件。只通过原始控件标识关联，不按操作后的排序猜测身份。若 `change` 为 `enabled` 且 `excluded` 为 `form_action`，只观察到按钮变为可用，未提交表单。后续操作仍须单独核准。
+
+### 配对导航与续测复现
+
+用新目录运行。下列命令不调用付费模型。前两条需先按上文准备隔离副本及清单。第三条使用 CPython 3.12 自带的文档生成器，预先生成三个页面并只允许本机读取固定文件。使用独立浏览器盘点后再跑两次，分母与旧清单分开。
+
+```powershell
+& $python -B scripts/oss_ui/explore.py "$extra/pairs1" "$extra" "$extra/first" --collect-context --scripted-paths --navigation-pairs
+& $python -B scripts/oss_ui/explore.py "$extra/pairs2" "$extra" "$extra/first" --collect-context --scripted-paths --navigation-pairs
+& $python -B scripts/oss_ui/docs_trial.py work/docs-fresh
+& $python -B scripts/oss_ui/check_path_client.py --offline work/paths-fresh
+& $python -B scripts/oss_ui/check_path_client.py --recheck work/paths-fresh
+& $python -B scripts/oss_ui/check_batch_client.py --offline work/batches-fresh
+```
+
+只在获准的隔离副本上将发现计划的 `navigation_pairs` 设为 true。核对 `--goal paths` 中的 `nav_toggle` 后单独批准。成功需核对实际折叠、重新显示、元素身份和恢复。普通导航、混合检查及旧计划均不会自动触发。
+
+客户端试验仅使用虚构页面。需要用户授权后才可将第一份客户端脚本的 `--offline` 换为 `--approved-two-codex`（首轮与逐层接续），或 `--approved-codex-handoff`（离线首轮、一次真实接续）。第二份脚本可单独使用 `--approved-after`（一次真实预算续测）或 `--approved-read`（关闭测试服务后一次只读复查）。每次使用新目录。非预期事件、传输异常或工具记录缺失均使验收失败。保留脱敏的 `client.json` 与原始本机检查证据，不自动重试。
+
+### Verify menu prerequisites
+
+Use only the two read-only loopback copies from the previous experiment. Keep the same
+runtime, ports, inputs and dependencies. Use fresh output directories. The adapter
+approves only its own isolated checks. No external client, business form submission or
+model call is needed.
+
+```powershell
+$python = ".venv/Scripts/python.exe"
+$env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path work/browsers).Path
+$base = "work/w69"
+$output = "work/w82"
+foreach ($name in "trial1","trial2") {
+  & $python -B scripts/oss_ui/explore.py "$output/$name" $base "$base/new4" --collect-context --scripted-paths --navigation-pairs --control-context --icon-menus
+  if ($LASTEXITCODE) { throw "Review the incomplete trial before continuing" }
+}
+foreach ($app in "dashboard","catalog") {
+  & $python -B scripts/oss_ui/compare_control_context.py --menus "work/w81/context2/$app" "$output/trial1/$app" "$output/trial2/$app"
+  if ($LASTEXITCODE) { throw "Review the comparison" }
+}
+```
+
+For other isolated local applications, opt in with `control_context` and `icon_menus`
+in the discovery plan. Preview `ui-explore --goal paths` or `ui-agent --goal paths`.
+Inspect the candidate before approval. Each approved icon check attempts to open the
+menu and dismiss it with a synthetic body click. Link destinations stay out of scope.
+The agent receives anonymous counts and an explicit supplemental flag. A confirmed
+opener adds no points to the original link inventory.
+
+To compare previously saved runs without launching the browser, supply both sources
+and their own verified histories. Repeat each coverage option as needed.
+
+```powershell
+testos ui-explore $current --sha $currentSha --coverage $currentHistory --review-gaps --previous $prior --previous-sha $priorSha --previous-coverage $priorHistory
+```
+
+Each history has the form `explore-ID:report_sha`. Include root path histories.
+`disabled_commands` shows which controls became enabled and where to check the evidence.
+An empty list in the same form is a clue only. The optional `prerequisites` comparison
+uses first-level changes to original controls. Compare `prior` and `current` within each
+trigger. A missing trial, a changed inventory or a changed effect needs review.
+No checks from the prior archive are added to the current score.
+
+### Verify view conditions
+
+Use the isolated Django Admin and Datasette runtime under `work/w69` and the saved
+second menu discovery from the previous section. Substitute the actual baseline
+directory if you used `trial2`. Keep its two loopback ports free. Run only on the
+approved disposable copies, with Python assertions enabled and fresh output paths.
+The fixture seeds one unattached group before serving any requests. It allows just
+the reviewed document and assets for each view. The only new query hides a public
+column. The only new page is the group edit view, with an empty or populated list.
+No form submissions, external clients or model calls are required.
+
+```powershell
+$python = ".venv/Scripts/python.exe"
+$env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path work/browsers).Path
+$base = "work/w82/menus2"
+$out = "work/w83"
+foreach ($name in "trial1","trial2") {
+  & $python -B scripts/oss_ui/check_view_conditions.py work/w69 $base "$out/$name"
+  if ($LASTEXITCODE) { throw "Keep the failed trial and inspect its log" }
+}
+& $python -B scripts/oss_ui/check_view_conditions.py --recheck $base "$out/trial1" "$out/trial2"
+if ($LASTEXITCODE) { throw "Inspect the recorded difference" }
+```
+
+The last command reads saved evidence offline. Each trial must contain eight
+successful, recovered gestures over five states. The adapter compares the original
+menu observations and the shape of the paired lists with the neutral views.
+It then checks each variant against its own reference and independent repeat.
+Do not sum discoveries from different states. Menu destinations and form commands
+remain untested. See [0074](../../docs/adr/0074-view-conditions.md) for the
+general contract, anonymous clues and rollback.
+
+### Recheck client replies and control context
+
+To compare the old discovery with two opt-in runs, reuse the same isolated fixtures, browser, port and reviewed inputs. Use three separate directories. The commands below assume the earlier `pairs1` run is available. No external model is called.
+
+```powershell
+& $python -B scripts/oss_ui/explore.py "$extra/context1" "$extra" "$extra/first" --collect-context --scripted-paths --navigation-pairs --control-context
+& $python -B scripts/oss_ui/explore.py "$extra/context2" "$extra" "$extra/first" --collect-context --scripted-paths --navigation-pairs --control-context
+foreach ($app in 'dashboard','catalog') {
+  & $python -B scripts/oss_ui/compare_control_context.py "$extra/pairs1/$app" "$extra/context1/$app" "$extra/context2/$app"
+}
+```
+
+Set `control_context` to true in an isolated discovery plan to include these hints in `ui-explore --coverage ... --review-gaps`. Within a page, identical group numbers identify one blocking ancestor. `controllers` lists explicit declarations. `empty_lists` counts empty public selects in the same form. Only `observations` records a measured change. A proposed next review grants no permission. An initial anonymous path offer can show `declared_unverified` counts on already authorized actions.
+
+With prior approval for a synthetic live experiment, optionally set `$env:TESTOS_CODEX_TRANSPORT='http'` in the test process before the client commands above. Remove the variable afterward. The harness uses Codex authentication and its default endpoint selection. It stores only the CLI version, requested transport, timing, categories, counts and digests in the client diagnostics. Review failures offline with the following commands. A stage that failed before the overall index was written can still be checked individually.
+
+```powershell
+& $python -B scripts/oss_ui/check_path_client.py --recheck-live-stage "$pathTrial/0"
+& $python -B scripts/oss_ui/check_batch_client.py --recheck $batchTrial
+```
+
+The replay prints the local evidence and reply comparison before checking all client events. A nonzero exit still means the strict check failed. Missing historical reply digests cannot be reconstructed from the local record alone.

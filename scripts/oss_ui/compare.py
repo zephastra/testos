@@ -18,13 +18,13 @@ NAMES = ("sqlite", "trac", "white")
 
 
 @contextmanager
-def application(home, name, root, port=0, configured=False):
+def application(home, name, root, port=0, configured=False, *, host=HOST, variant=""):
     start = time.monotonic()
     cmd = [
         home / "env/Scripts/python.exe",
         "-I",
         "-B",
-        HOST,
+        host,
         name,
         root / "instance",
         home / "white",
@@ -32,6 +32,8 @@ def application(home, name, root, port=0, configured=False):
     ]
     if configured:
         cmd.append("configured")
+    if variant:
+        cmd.append("view=" + variant)
     with subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True) as p:
         try:
             info = json.loads(p.stdout.readline())
@@ -139,12 +141,12 @@ def run(plan, folder, label):
     return record, data
 
 
-def trial(home, root, name, prior):
+def trial(home, root, name, prior, *, host=HOST):
     folder = root / name
     folder.mkdir()
     output = folder / "index.json"
     prev = json.loads((prior / name / "index.json").read_bytes()) if prior else None
-    with application(home, name, folder, prev["port"] if prev else 0) as info:
+    with application(home, name, folder, prev["port"] if prev else 0, host=host) as info:
         paths = list(info["reference"])
         origin = "http://127.0.0.1:" + str(info["port"])
         if prev:
