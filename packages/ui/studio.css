@@ -48,7 +48,6 @@
   background: radial-gradient(ellipse at 76% -20%, color-mix(in srgb,var(--primary) 8%,transparent),transparent 54%),var(--bg);
 }
 .os-shell .os-brand { letter-spacing: -.6px; font-size: 19px; gap: 9px; }
-.os-shell .os-brand svg { color: var(--primary); }
 .os-shell .os-topbar { padding-inline: 18px; gap: 14px; }
 .os-shell .os-command { border-radius: 8px; background: var(--bg); height: 34px; border: var(--hairline); }
 .os-shell .os-command kbd { font: 11px "Segoe UI",sans-serif; }

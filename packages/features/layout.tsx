@@ -5,7 +5,8 @@ import { ExtensionProvider } from "./extensions";
 import { CircleAlert, Clock3, Plus, Search, type LucideIcon } from "lucide-react";
 import { translate as tr, useLocale } from "@testos/i18n";
 import { ProjectSelector,ProjectDialog,useProjects } from "./project-space";
-import { Brand, CommandBar, StatusBar } from "./chrome";
+import { Brand } from "@testos/ui/brand";
+import { CommandBar, StatusBar } from "./chrome";
 
 type NavApp = {
   id: string;
@@ -96,13 +97,14 @@ export function Shell({
         {header ?? (
           <>
             {platform.kind === "web" ? (
-              <platform.Link href="/console" className="os-brand">
+              <platform.Link href="/console" className="os-brand" aria-label="TestOS">
                 <Brand />
               </platform.Link>
             ) : (
               <a
                 href="#home"
                 className="os-brand"
+                aria-label="TestOS"
                 onClick={() => platform.visit("home")}
               >
                 <Brand />

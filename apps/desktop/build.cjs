@@ -6,6 +6,7 @@ require("esbuild").buildSync({
   bundle: true,
   minify: true,
   jsx: "automatic",
+  loader: { ".svg": "dataurl" },
   tsconfigRaw: { compilerOptions: { jsx: "react-jsx" } },
   nodePaths: [path.resolve("../web/node_modules")],
   alias: { "@testos": path.resolve("../../packages"), "@": path.resolve("../web/src") },

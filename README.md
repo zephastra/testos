@@ -1,4 +1,4 @@
-# TestOS
+# <img src="packages/ui/testos.svg" width="30" height="30" alt=""> TestOS
 
 **AI builds. TestOS verifies.** Run browser and load tests locally, check the results against business rules you approve, and give your coding agent a failure it can reproduce.
 

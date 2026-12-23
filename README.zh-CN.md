@@ -1,4 +1,4 @@
-# TestOS
+# <img src="packages/ui/testos.svg" width="30" height="30" alt=""> TestOS
 
 **AI 写代码，TestOS 验证。** 在本机运行浏览器测试和压力测试，按你确认的业务规则核对结果，再把能复现的失败证据交给开发 Agent。
 

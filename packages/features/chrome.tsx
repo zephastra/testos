@@ -5,17 +5,6 @@ import { ThemeSwitch } from "@testos/ui/theme-switch";
 import { LanguageSwitch } from "@testos/ui/language-switch";
 
 type Launcher = { open: () => void; disabled?: boolean };
-export function Brand() {
-  return (
-    <>
-      <svg aria-hidden="true" width="28" height="28" viewBox="0 0 32 32" fill="none">
-        <path d="M3 9 16 2l13 7-13 7z" fill="currentColor" />
-        <path d="m3 15 13 7 13-7M3 22l13 7 13-7" stroke="var(--signal)" strokeWidth="2.7" strokeLinejoin="round" />
-      </svg>
-      <strong>TestOS</strong>
-    </>
-  );
-}
 export function CommandBar({
   open,
   disabled,

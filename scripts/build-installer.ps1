@@ -21,8 +21,10 @@ foreach ($item in Get-ChildItem -LiteralPath $path -Recurse -Force) {
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $csc = "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 $src = "$base.cs"
+$icon = (Resolve-Path -LiteralPath "$PSScriptRoot/../apps/desktop/src-tauri/icons/icon.ico").Path
 $opts = @('/nologo','/target:winexe','/platform:x64','/r:System.IO.Compression.dll',
-    '/r:System.IO.Compression.FileSystem.dll','/r:System.Windows.Forms.dll','/r:Microsoft.CSharp.dll')
+    '/r:System.IO.Compression.FileSystem.dll','/r:System.Windows.Forms.dll','/r:Microsoft.CSharp.dll',
+    "/win32icon:$icon")
 $installer = "$base.exe"
 (Get-Content "$PSScriptRoot/DesktopSetup.cs" -Raw -Encoding UTF8).Replace("BUILD_ID",$name) | Set-Content $src -Encoding utf8BOM
 & $csc @opts /define:MANAGER "/out:$base.manager.exe" $src

@@ -29,7 +29,6 @@
 :root[data-theme="light"] .login-copy > p,:root[data-theme="light"] .login-principles { color:#52627b; }
 :root[data-theme="light"] .os-shell :is(.os-topbar,.os-rail,.os-statusbar) { background:#fff; }
 :root[data-theme="light"] .os-shell .os-brand { color:var(--text); }
-:root[data-theme="light"] .os-shell .os-brand svg { color:var(--primary); }
 :root[data-theme="light"] .os-shell .os-main { background:radial-gradient(ellipse at 95% 0%,#e9e3fa88,transparent 55%),var(--bg); }
 :root[data-theme="light"] .os-shell .os-main-workspace { background:var(--bg); }
 :root[data-theme="light"] .os-shell :is(.os-command,.os-quick-actions a,.os-quick-actions button,.os-recent-task,.os-app-tiles>a,.os-attention,.os-shell .button-secondary) { background:var(--surface);color:var(--text);border-color:var(--border); }
