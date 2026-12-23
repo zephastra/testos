@@ -2,14 +2,20 @@
 
 import asyncio
 import re
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
-from testos_contracts.ui_state import SelectEffect, ToggleObservation, command_matches
+from testos_contracts.ui_state import (
+    FieldTrial,
+    SelectEffect,
+    ToggleObservation,
+    command_matches,
+    field_sample,
+)
 
 from .observations import Watch, compare, read_result
-from .surface import EXTENDED, SPECIAL, capture, interact
+from .surface import EXPOSED, EXTENDED, SPECIAL, capture, interact
 
 
 class Exercise(BaseModel):
@@ -30,7 +36,21 @@ class Exercise(BaseModel):
         "tab",
         "number",
         "range",
+        "hover",
+        "scroll",
+        "upload",
+        "link",
+        "fragment",
+        "panel",
+        "dialog_open",
+        "pressed",
+        "nav_toggle",
+        "icon_menu",
+        "multi",
+        "cycle",
         "length",
+        "stepped",
+        "pattern",
     ]
     ordinal: int = Field(ge=0, le=499)
     digest: str = Field(pattern="^[a-f0-9]{64}$")
@@ -148,6 +168,7 @@ class WatchedExercise(Exercise):
 SELECTOR = "a[href],button,input:not([type=hidden]),textarea,select,summary,[role=tab]"
 # Bind the control and its local context, excluding mutable cart state and enabledness.
 IDENTIFY = r"""async (el,i,hints=false)=>{
+ if(!(__exposed__)(el))return null;
  const kind=el.localName==='input'?el.type:el.localName;
  if(!['text','search','email','textarea','select','checkbox','button'].includes(kind)
     ||el.localName==='input' && kind==='button'
@@ -189,7 +210,7 @@ IDENTIFY = r"""async (el,i,hints=false)=>{
  const hex=Array.from(new Uint8Array(digest),v=>v.toString(16).padStart(2,'0')).join('');
  const result=[i,kind,hex];
  return hints===true?[...result,label]:result;
-}"""
+}""".replace("__exposed__", EXPOSED)
 OFFER = f"""async ()=>Promise.all(Array.from(document.querySelectorAll('{SELECTOR}'))
  .slice(0,500).map({IDENTIFY}))"""
 LABEL_OFFER = f"""async ()=>Promise.all(Array.from(document.querySelectorAll('{SELECTOR}'))
@@ -260,6 +281,8 @@ async def exercise(
     interrupted: Callable[[], bool],
     *,
     explore: bool = False,
+    field_trial: FieldTrial | None = None,
+    during: Callable[[], Awaitable[None]] | None = None,
 ) -> str | None:
     actual: dict[str, Any] = {"completed": 0}
     check.update(
@@ -293,7 +316,7 @@ async def exercise(
         if isinstance(op, CommandExercise):
             return await command(page, element, op, check, interrupted)
         if op.kind in EXTENDED:
-            return await interact(page, element, op.kind, check, interrupted, SELECTOR)
+            return await interact(page, element, op.kind, check, interrupted, SELECTOR, during)
         if op.kind == "button":
             before, present = await page.evaluate(SNAPSHOT, op.cents)
             if not i and present:
@@ -345,6 +368,10 @@ async def exercise(
                 observed = await element.is_checked()
                 if explore:
                     check["observed"] = (await capture(page, SELECTOR)).state
+                if during and observed != initial:
+                    await during()
+                    if interrupted():
+                        return "interaction_incomplete"
                 await element.set_checked(initial, timeout=900)
                 toggle = ToggleObservation(
                     before=initial, observed=observed, after=await element.is_checked()
@@ -364,6 +391,10 @@ async def exercise(
                 actual["changed"] = await element.evaluate("e=>e.selectedIndex") == other
                 if explore:
                     check["observed"] = (await capture(page, SELECTOR)).state
+                if during and actual["changed"]:
+                    await during()
+                    if interrupted():
+                        return "interaction_incomplete"
                 if explore and not actual["changed"]:
                     check["control_delta"] = await page.locator(SELECTOR).count() - before_count
                 if await element.evaluate("e=>e.selectedIndex") != index:
@@ -371,6 +402,9 @@ async def exercise(
                 actual["restored"] = await element.evaluate("e=>e.selectedIndex") == index
             else:
                 value = "testos@example.test" if op.kind == "email" else "testos"
+                if field_trial and field_trial.recipe:
+                    value = field_sample(field_trial.recipe, field_trial.hint)
+                    check["expected"]["recipe"] = field_trial.recipe
                 validity = "e=>[e.required,e.validity.valueMissing,e.validity.valid]"
                 start = await element.evaluate(validity)
                 await element.fill(value, timeout=900)

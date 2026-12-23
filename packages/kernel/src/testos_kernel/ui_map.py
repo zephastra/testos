@@ -34,7 +34,12 @@ def state_map(runs: list[Record]) -> Record:
                     v for v in (transition.before, transition.observed, transition.after) if v
                 )
                 transitions.append({"id": step["id"], **transition.model_dump()})
-            unverified = max(0, info["total"] - node["assertions_verified"])
+            extras = sum(
+                step["kind"] == "icon_menu" and step["result"] in ("PASS", "FAIL")
+                for step in info.get("checks", [])
+            )
+            verified = node["assertions_verified"] - extras
+            unverified = max(0, info["total"] - verified)
             counts["states"] += len(states)
             counts["transitions"] += len(transitions)
             counts["unverified"] += unverified
@@ -45,7 +50,8 @@ def state_map(runs: list[Record]) -> Record:
                     states=len(states),
                     transitions=transitions,
                     unverified=unverified,
-                    verified=node["assertions_verified"],
+                    verified=verified,
+                    **({"supplemental_verified": extras} if extras else {}),
                     failed=sum(c["result"] == "FAIL" for c in info.get("checks", [])),
                     gaps=len(node["gaps"]),
                     suggestions=len(info.get("suggested_pages", [])),

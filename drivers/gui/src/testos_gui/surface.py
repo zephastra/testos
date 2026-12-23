@@ -1,13 +1,28 @@
 """Local UI observation and bounded gestures on already approved controls."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import Any
 
 from testos_contracts.ui_state import Surface
 
-EXTENDED = ("tab", "number", "length", "range", "radio", "date", "time")
+from .native_cases import format_cases, stepped_cases
+
+EXTENDED = (
+    "pattern",
+    "stepped",
+    "tab",
+    "number",
+    "length",
+    "range",
+    "radio",
+    "date",
+    "time",
+    "hover",
+    "scroll",
+    "upload",
+)
 # Structure and flags, never user text or field contents. Active gestures are recorded separately.
 SURFACE = """async selector=>{
  const hash=async v=>Array.from(new Uint8Array(await crypto.subtle.digest(
@@ -35,8 +50,43 @@ async def capture(page: Any, selector: str) -> Surface:
     return Surface.model_validate(await page.evaluate(SURFACE, selector))
 
 
+# Some rich editors expose a full-sized proxy input inside a zero-height clipping box.
+# Do not discard ordinary fields merely because the page needs to scroll.
+EXPOSURE_BARRIER = """e=>{
+ const r=e.getBoundingClientRect();
+ if(!r.width||!r.height){
+   if(e.closest('dialog:not([open])'))return 'closed_dialog';
+   for(let p=e;p;p=p.parentElement){
+     if(getComputedStyle(p).display==='none')return p===e?'display_none':'parent_display_none';
+   }
+   return 'empty_box';
+ }
+ if(getComputedStyle(e).pointerEvents==='none')return 'pointer_events_none';
+ let top=r.top,bottom=r.bottom,left=r.left,right=r.right;
+ for(let p=e;p;p=p.parentElement){
+   const s=getComputedStyle(p);
+   if(+s.opacity===0)return 'transparent';
+   if(s.visibility!=='visible'||s.contentVisibility==='hidden')return 'css_visibility';
+   if(p===e)continue;
+   // Chromium can give descendants a layout box inside closed native disclosures.
+   if(p.localName==='details'&&!p.open&&!p.querySelector(':scope > summary')?.contains(e))
+       return 'closed_details';
+   const b=p.getBoundingClientRect();
+   if(['clip','hidden'].includes(s.overflowY)){
+      top=Math.max(top,b.top);bottom=Math.min(bottom,b.bottom);
+   }
+   if(['clip','hidden'].includes(s.overflowX)){
+      left=Math.max(left,b.left);right=Math.min(right,b.right);
+   }
+   if(top>=bottom||left>=right)return 'ancestor_clip';
+ }
+ return null;
+}"""
+EXPOSED = f"e=>({EXPOSURE_BARRIER})(e)===null"
+
 # Identity includes ordinal, constraints and local context. No supplied selector or value.
 SPECIAL = r"""async (e,i)=>{
+ if(!(__exposed__)(e))return null;
  const role=e.getAttribute('role');
  if(!e.getClientRects().length||e.matches(':disabled')||
     getComputedStyle(e).visibility!=='visible'||e.readOnly||
@@ -45,7 +95,20 @@ SPECIAL = r"""async (e,i)=>{
     /password|token|otp|secret|credit.card|cc-|one-time|transaction|webauthn/i.test(
       [e.autocomplete,e.id,e.name].join(' ')))return null;
  let kind, extra;
- if(role==='tab'){
+ if(e.localName==='button'&&e.type==='button'&&!e.form&&
+    e.hasAttribute('aria-describedby')&&!role){
+   const id=e.getAttribute('aria-describedby'), t=document.getElementById(id);
+   if(!t||t.getAttribute('role')!=='tooltip'||t.getClientRects().length||
+      t.closest('[data-private]'))return null;
+   kind='hover';extra=[id];
+ }else if(e.localName==='textarea'&&e.scrollTop===0&&e.scrollHeight>e.clientHeight+8&&
+          ['auto','scroll'].includes(getComputedStyle(e).overflowY)){
+   kind='scroll';extra=[e.clientHeight,e.scrollHeight];
+ }else if(e.localName==='input'&&e.type==='file'&&!e.multiple&&!e.files.length&&
+          !e.webkitdirectory&&!e.hasAttribute('capture')&&
+          (!e.accept||e.accept.split(',').some(a=>['.txt','text/plain'].includes(a.trim())))){
+   kind='upload';extra=[e.accept];
+ }else if(role==='tab'){
    const group=e.closest('[role=tablist]');
    if(!group||e.closest('form')||e.form||e.getAttribute('aria-selected')!=='false'||
       !['button','div','span','li'].includes(e.localName))return null;
@@ -73,6 +136,19 @@ SPECIAL = r"""async (e,i)=>{
       (e.min&&!format.test(e.min))||(e.max&&!format.test(e.max))||
       (e.min&&e.max&&e.min>e.max))return null;
    kind=e.type;extra=[e.min,e.max,e.step];
+ }else if(e.localName==='input'&&['text','search'].includes(e.type)&&!e.value&&e.pattern){
+   if(e.pattern.length>48)return null;
+   const pieces=Array.from(e.pattern.matchAll(/(\\d|\[0-9\]|\[a-z\]|\[A-Z\])\{([1-9][0-9]?)\}/g));
+   const count=pieces.reduce((sum,m)=>sum+Number(m[2]),0);
+   if(!pieces.length||pieces.length>4||pieces.map(m=>m[0]).join('')!==e.pattern||
+     count>96||count<e.minLength||e.maxLength>=0&&count>e.maxLength)return null;
+   kind='pattern';extra=[e.pattern,e.minLength,e.maxLength];
+ }else if(e.localName==='input'&&e.type==='number'&&!e.value&&
+          (e.min.includes('.')||e.max.includes('.')||e.step&&e.step!=='1')){
+   const bounds=[e.min,e.max,e.step||'1'];
+   if(!bounds.every(n=>/^-?[0-9]{1,5}(?:\.[0-9]{1,4})?$/.test(n))||
+     +e.min>=+e.max||+bounds[2]<=0)return null;
+   kind='stepped';extra=bounds;
  }else if(e.localName==='input' && ['range','number'].includes(e.type)){
    if(e.type==='number'&&e.value!=='')return null;
    if(e.type==='range'&&(getComputedStyle(e).direction!=='ltr'||e.clientWidth<80||
@@ -89,7 +165,7 @@ SPECIAL = r"""async (e,i)=>{
             e.getAttribute('aria-label'),e.labels?.[0]?.textContent.slice(0,128),extra];
  const hash=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(key)));
  return [i,kind,Array.from(new Uint8Array(hash),n=>n.toString(16).padStart(2,'0')).join('')];
-}"""
+}""".replace("__exposed__", EXPOSED)
 
 
 def temporal_cases(kind: str, low: str, high: str) -> list[tuple[str, str, int]]:
@@ -117,6 +193,7 @@ async def interact(
     check: dict[str, Any],
     interrupted: Callable[[], bool],
     selector: str,
+    during: Callable[[], Awaitable[None]] | None = None,
 ) -> str | None:
     """Exercise native constraints or reversible UI states. Never submit a form."""
     actual = check["actual"]
@@ -124,7 +201,45 @@ async def interact(
     async def sample() -> None:
         check["observed"] = (await capture(page, selector)).state
 
-    if kind == "radio":
+    if kind == "hover":
+        tip = (
+            await element.evaluate_handle(
+                "e=>document.getElementById(e.getAttribute('aria-describedby'))"
+            )
+        ).as_element()
+        if not tip or await tip.is_visible():
+            return "precondition"
+        await element.hover(timeout=900)
+        check["executed"] = True
+        await asyncio.sleep(0.35)
+        actual["changed"] = await tip.is_visible()
+        await sample()
+        await page.mouse.move(-1, -1)
+        await asyncio.sleep(0.25)
+        actual["restored"] = await tip.evaluate("e=>e.isConnected") and not await tip.is_visible()
+    elif kind == "scroll":
+        await element.hover(timeout=900)
+        await page.mouse.wheel(0, 64)
+        check["executed"] = True
+        await asyncio.sleep(0.2)
+        actual["changed"] = await element.evaluate("e=>e.isConnected&&e.scrollTop>0")
+        await sample()
+        await page.mouse.wheel(0, -64)
+        await asyncio.sleep(0.2)
+        actual["restored"] = await element.evaluate("e=>e.isConnected&&e.scrollTop===0")
+    elif kind == "upload":
+        # Memory only. No user path, disk reads, form submission or network.
+        await element.set_input_files(
+            {"name": "example.txt", "mimeType": "text/plain", "buffer": b"synthetic"}, timeout=900
+        )
+        check["executed"] = True
+        actual["changed"] = await element.evaluate(
+            "e=>e.files.length===1&&e.files[0].size===9&&e.files[0].type==='text/plain'"
+        )
+        await sample()
+        await element.set_input_files([], timeout=900)
+        actual["restored"] = await element.evaluate("e=>e.isConnected&&!e.files.length")
+    elif kind == "radio":
         original = (
             await element.evaluate_handle("""e=>Array.from(
             document.querySelectorAll('input[type=radio]')).find(o=>
@@ -143,6 +258,10 @@ async def interact(
         if interrupted():
             return "interaction_incomplete"
         if actual["changed"]:
+            if during:
+                await during()
+                if interrupted():
+                    return "interaction_incomplete"
             await original.check(timeout=900)
         actual["restored"] = await page.evaluate(active, [original, element])
     elif kind == "tab":
@@ -171,6 +290,10 @@ async def interact(
         if interrupted():
             return "interaction_incomplete"
         if actual["changed"]:
+            if during:
+                await during()
+                if interrupted():
+                    return "interaction_incomplete"
             await original.click(timeout=900)
             await asyncio.sleep(0.15)
         actual["restored"] = await page.evaluate(assess, [original, element])
@@ -209,7 +332,8 @@ async def interact(
     else:
         validity = (
             "e=>[e.validity.valid,e.validity.valueMissing,e.validity.rangeUnderflow,"
-            "e.validity.rangeOverflow,e.validity.tooShort]"
+            "e.validity.rangeOverflow,e.validity.tooShort,"
+            "e.validity.stepMismatch,e.validity.patternMismatch]"
         )
         start_flags = await element.evaluate(validity)
         if await element.input_value() != "":
@@ -225,6 +349,15 @@ async def interact(
                 return "precondition"
             names = [name for name, _, _ in temporal]
             trials = [(v, f) for _, v, f in temporal]
+        elif kind in ("stepped", "pattern"):
+            if kind == "stepped":
+                cases = stepped_cases(*await element.evaluate("e=>[e.min,e.max,e.step]"))
+            else:
+                cases = format_cases(
+                    *await element.evaluate("e=>[e.pattern,e.minLength,e.maxLength]")
+                )
+            names = [entry[0] for entry in cases]
+            trials = [(value, flag) for _, value, flag in cases]
         elif kind == "number":
             names = ["under", "min", "max", "over"]
             low, high = await element.evaluate("e=>[+e.min,+e.max]")
@@ -235,6 +368,8 @@ async def interact(
             if size > 1:
                 trials.insert(0, ("x" * (size - 1), 4))
             names = ["short", "length"][-len(trials) :]
+        if kind in ("pattern", "stepped"):
+            check["expected"]["cases"] = names
         for name, (value, flag) in zip(names, trials, strict=True):
             if interrupted():
                 return "interaction_incomplete"
@@ -249,6 +384,8 @@ async def interact(
         actual["restored"] = (
             await element.input_value() == "" and await element.evaluate(validity) == start_flags
         )
+    if interrupted():
+        return "interaction_incomplete"
     actual["completed"] = 1
     check["result"] = "PASS" if all(actual.values()) else "FAIL"
     return None if actual["restored"] else "restore_failed"

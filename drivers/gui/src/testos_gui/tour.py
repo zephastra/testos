@@ -9,7 +9,7 @@ import re
 from collections import deque
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, get_args
 
 from pydantic import (
     BaseModel,
@@ -19,7 +19,11 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
+from testos_contracts.ui_state import Autocomplete, FieldHint, FieldTrial
 
+from .affordance import KINDS, Cycle, Landing, classify, confirmed_effect, gesture
+from .captions import caption_digest, captions
+from .dependencies import MAX_EDGES, OPENERS, TARGETS, Dependency, follow_path
 from .dynamic import DynamicText, approved_pixel_changes, snapshot
 from .exercises import (
     SELECTOR,
@@ -31,9 +35,11 @@ from .exercises import (
     exercise,
 )
 from .inspection import local_origin, observe
+from .menu_probe import discover_icons
 from .observations import results
 from .session import START, RoleSession, SessionScope
 from .surface import EXTENDED, capture
+from .view_context import measure_view, view_suffix
 
 Record = dict[str, Any]
 AXE_SHA = "880970c081707360e64f34cea25ff91892f5bc95675b0776925b9709dd8a68bb"
@@ -72,6 +78,77 @@ class Toggle(BaseModel):
     dialog_id: str | None = Field(default=None, pattern=r"^[a-zA-Z0-9_-]{1,60}$")
 
 
+class ResourcePin(BaseModel):
+    """Reviewed local dependency. A cache key is never treated as a wildcard."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
+    path: str
+    kind: Literal["script", "stylesheet"]
+    query_sha256: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
+    sha256: str = Field(pattern="^[a-f0-9]{64}$")
+
+    def matches(self, address: str, kind: str) -> bool:
+        path, sep, query = address.partition("?")
+        if path != self.path or kind != self.kind:
+            return False
+        if self.query_sha256 is None:
+            return not sep
+        return bool(re.fullmatch("[a-f0-9]{6,64}", query)) and (
+            hashlib.sha256(query.encode()).hexdigest() == self.query_sha256
+        )
+
+    def accepts(self, media: str, content: bytes) -> bool:
+        allowed = (
+            {"text/css"}
+            if self.kind == "stylesheet"
+            else {"application/javascript", "text/javascript"}
+        )
+        return (
+            media.partition(";")[0].strip().lower() in allowed
+            and hashlib.sha256(content).hexdigest() == self.sha256
+        )
+
+
+async def field_hints(page: Any, indices: list[int]) -> list[Record]:
+    observed = await page.evaluate(
+        """([selector,indices,tokens])=>{
+        const all=document.querySelectorAll(selector);
+        return indices.filter(i=>all[i]).map(i=>{
+            const e=all[i], hint={ordinal:i, required:!!e.required ||
+                e.getAttribute('aria-required')==='true'};
+            // Only expose closed categories. A keyboard hint alone cannot decide purpose.
+            const names = (e.getAttribute('aria-labelledby')||'').trim().split(' ');
+            const name_source = names.some(n=>n && document.getElementById(n))?'reference':
+                e.getAttribute('aria-label')?'aria':e.labels?.length?'label':
+                e.placeholder?'placeholder':'none';
+            const group=e.closest('dialog,[role=dialog]')?'dialog':e.closest('fieldset')?
+                'fieldset':e.form?'form':'none';
+            const keyboard=['numeric','decimal','tel','email','url','search'].includes(e.inputMode)?
+                e.inputMode:'other';
+            const declared=(e.getAttribute('itemprop')||'').trim().split(' ');
+            const props=['email','telephone','postalCode','streetAddress','price','quantity',
+                'identifier','description','url'].filter(k=>declared.includes(k));
+            const scope=e.closest('search,[role=search]');
+            const only=scope && scope.querySelectorAll(
+                'input:not([type]),input[type=text],input[type=search],textarea,[role=searchbox]');
+            const search=e.getAttribute('role')==='searchbox'||
+                !!(only && only.length===1 && only[0]===e);
+            hint.context={name_source,group,keyboard,search,
+                property:props.length>1?'ambiguous':props[0]||'none'};
+            const token=(e.autocomplete||'').split(' ').at(-1);
+            if(tokens.includes(token))hint.autocomplete=token;
+            if(['number','range'].includes(e.type))
+                hint.bounds=[e.min||'0',e.max||'100',e.step||'1'];
+            if(e.minLength>=0&&e.minLength<=524288)hint.minimum_length=e.minLength;
+            if(e.maxLength>=0&&e.maxLength<=524288)hint.maximum_length=e.maxLength;
+            return hint;
+        });
+        }""",
+        [SELECTOR, indices, list(get_args(Autocomplete))],
+    )
+    return [FieldHint.model_validate(value).model_dump(exclude_none=True) for value in observed]
+
+
 class Tour(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
     version: Literal[1] = 1
@@ -80,6 +157,18 @@ class Tour(BaseModel):
     explore: Literal["state-v1"] | None = None
     pages: list[str] = Field(min_length=1, max_length=128)
     assets: list[str] = Field(default_factory=list, max_length=80)
+    resource_pins: list[ResourcePin] = Field(default_factory=list, max_length=80)
+    landing: Landing | None = None
+    chain: list[Dependency] | None = Field(default=None, max_length=MAX_EDGES)
+    cycles: list[Cycle] = Field(default_factory=list, max_length=12)
+    navigation_pairs: bool = Field(default=False, strict=True)
+    control_context: bool = Field(default=False, strict=True)
+    icon_menus: bool = Field(default=False, strict=True)
+    view_context: bool = Field(default=False, strict=True)
+    view_query_sha256: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
+    view_guard: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
+    field_trial: FieldTrial | None = None
+    guard: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
     session: SessionScope | None = None
     toggles: list[Toggle | Exercise | WatchedExercise | CommandExercise] = Field(
         default_factory=list, max_length=120
@@ -99,6 +188,29 @@ class Tour(BaseModel):
     @model_serializer(mode="wrap")
     def legacy_scope(self, handler: SerializerFunctionWrapHandler) -> Record:
         data: Record = handler(self)
+        if self.chain is None:
+            data.pop("chain", None)
+        if not self.landing:
+            data.pop("landing", None)
+        if not self.cycles:
+            data.pop("cycles", None)
+        if not self.navigation_pairs:
+            data.pop("navigation_pairs", None)
+        if not self.control_context:
+            data.pop("control_context", None)
+        if not self.icon_menus:
+            data.pop("icon_menus", None)
+        if not self.view_context:
+            data.pop("view_context", None)
+        for field in ("view_query_sha256", "view_guard"):
+            if getattr(self, field) is None:
+                data.pop(field, None)
+        if not self.resource_pins:
+            data.pop("resource_pins", None)
+        if self.field_trial is None:
+            data.pop("field_trial", None)
+        if self.guard is None:
+            data.pop("guard", None)
         if self.session is None:
             data.pop("session", None)
         if not self.runtime:
@@ -136,7 +248,117 @@ class Tour(BaseModel):
                 or any(not any(static_kind(p, k) for k in STATIC_KINDS) for p in self.assets)
             ):
                 raise ValueError("Invalid isolated role, route or resource scope")
-        paths = self.pages + self.assets
+        if self.chain is not None:
+            if (
+                not self.guard
+                or self.pixels
+                or self.axe
+                or self.landing
+                or self.session
+                or len(self.themes) * len(self.views) * len(self.engines) != 1
+                or len(self.toggles) != 1
+                or type(self.toggles[0]) is not Exercise
+                or self.toggles[0].kind not in OPENERS
+                or any(
+                    e.target.path != self.pages[0]
+                    or e.target.kind not in TARGETS
+                    or e.target.expect != "restore"
+                    for e in self.chain
+                )
+                or any(e.target.kind not in OPENERS for e in self.chain[:-1])
+            ):
+                raise ValueError("Invalid dependency path")
+        if self.cycles and (
+            not self.explore
+            or not self.discover
+            or self.session
+            or any(r.path not in self.pages for r in self.cycles)
+            or len(set((r.path, r.ordinal) for r in self.cycles)) != len(self.cycles)
+        ):
+            raise ValueError("Invalid presentation-state checks")
+        guarded = [op for op in self.toggles if isinstance(op, Exercise) and op.kind in KINDS]
+        if self.navigation_pairs and (
+            not self.explore or not self.discover or self.session or self.pixels or self.axe
+        ):
+            raise ValueError("Navigation pairs require an isolated discovery")
+        if self.control_context and (
+            not self.explore or not self.discover or self.session or self.pixels or self.axe
+        ):
+            raise ValueError("Control context requires an isolated discovery")
+        if self.icon_menus and not self.control_context:
+            raise ValueError("Icon menus require isolated control context")
+        if (self.view_query_sha256 or self.view_guard) and not self.view_context:
+            raise ValueError("View pins require opt-in view context")
+        if self.view_context and (
+            not self.control_context
+            or len(self.pages) != 1
+            or self.data_revision == "unspecified"
+            or len(self.themes) * len(self.views) != 1
+            or self.landing
+            or self.cycles
+            or self.field_trial
+            or bool(self.view_guard) != bool(self.toggles)
+            or any(not any(static_kind(p, k) for k in STATIC_KINDS) for p in self.assets)
+            or (
+                self.toggles
+                and (
+                    self.chain != []
+                    or not self.guard
+                    or len(self.toggles) != 1
+                    or type(self.toggles[0]) is not Exercise
+                    or self.toggles[0].kind not in ("multi", "icon_menu")
+                )
+            )
+        ):
+            raise ValueError("Review a single isolated view and a reversible list or menu gesture")
+        if any(op.kind == "icon_menu" for op in guarded) and (
+            not self.icon_menus or self.chain != []
+        ):
+            raise ValueError("Review one icon separately. No menu commands are allowed")
+        if any(op.kind == "nav_toggle" for op in guarded) and (
+            not self.navigation_pairs or self.chain is None
+        ):
+            raise ValueError("Review navigation pairs separately as prerequisites")
+        if guarded and (
+            not self.guard or self.pixels or self.axe or len(self.views) * len(self.themes) != 1
+        ):
+            raise ValueError("Single guarded control required")
+        if bool(self.landing) != any(op.kind == "link" for op in guarded):
+            raise ValueError("One explicit landing required for a link")
+        if self.landing and (
+            len(self.landing.path) > 160
+            or not ROUTE.fullmatch(self.landing.path)
+            or self.landing.path in self.assets
+            or any(r.path == self.landing.path for r in self.resource_pins)
+            or any(not any(static_kind(a, k) for k in STATIC_KINDS) for a in self.assets)
+        ):
+            raise ValueError("Invalid local landing scope")
+        if any(
+            op.kind == "cycle"
+            and not any(r.path == op.path and r.ordinal == op.ordinal for r in self.cycles)
+            for op in guarded
+        ):
+            raise ValueError("A cycle needs independent public expectations")
+        if (self.resource_pins or self.guard) and (not self.explore or self.session):
+            raise ValueError("Requires a local state map without role credentials")
+        if len(self.assets) + len(self.resource_pins) > 80:
+            raise ValueError("Resource limit exceeded")
+        if self.guard and (len(self.pages) != 1 or len(self.toggles) != 1 or not self.discover):
+            raise ValueError("Guard a single observed action")
+        if self.field_trial and (
+            not self.guard
+            or self.chain is not None
+            or self.landing
+            or self.session
+            or not isinstance(self.toggles[0], Exercise)
+            or self.toggles[0].expect != "restore"
+            or self.toggles[0].ordinal != self.field_trial.hint.ordinal
+            or self.toggles[0].kind in KINDS | {"button", "tab", "hover", "upload", "scroll"}
+            or self.field_trial.recipe
+            and self.toggles[0].kind not in ("text", "textarea")
+        ):
+            raise ValueError("Expected one reviewed field")
+        paths = self.pages + self.assets + [r.path for r in self.resource_pins]
         if any(len(p) > 160 or not ROUTE.fullmatch(p) for p in paths):
             raise ValueError("Only simple absolute paths are accepted")
         for values in (
@@ -305,13 +527,19 @@ def candidates(raw: list[Any], path: str) -> list[Toggle]:
 class Probe:
     def __init__(self, plan: Tour, path: str, mock: dict[str, str] | None, axe: str | None):
         self.plan, self.path, self.mock, self.axe = plan, path, mock, axe
+        self.view_suffix = view_suffix(plan.view_query_sha256)
+        if self.view_suffix and (mock is not None or path != plan.pages[0]):
+            raise ValueError("Use the reviewed local document")
         self.links: list[int] = []
         self.session: RoleSession | None = None
         self.resources: set[str] = set()
         self.static: dict[str, str] = {}
         self.info: Record = {}
         self.label_hints: dict[str, str] | None = None
+        self.captions: dict[str, dict[int, dict[str, str]]] | None = None
         self.image: bytes | None = None
+        self.armed = False
+        self.landed = False
         self.interacting = False
         self.interrupted = False
         self.rechecking = False
@@ -319,14 +547,32 @@ class Probe:
         self.gaps: list[str] = []
         self.stage: Callable[[str], None] | None = None
 
+    def resource(self, url: str, kind: str) -> ResourcePin | None:
+        if self.mock is not None or not url.startswith(self.plan.origin + "/"):
+            return None
+        return next(
+            (
+                p
+                for p in self.plan.resource_pins
+                if p.matches(url.removeprefix(self.plan.origin), kind)
+            ),
+            None,
+        )
+
     def allowed(self, url: str, first: bool, kind: str = "") -> bool:
         if first:
-            return url == self.plan.origin + self.path
+            return url == self.plan.origin + self.path + self.view_suffix and (
+                not self.view_suffix or kind == "document"
+            )
         if not url.startswith(self.plan.origin + "/"):
             return False
         path = url.removeprefix(self.plan.origin)
+        if self.resource(url, kind):
+            return True
         if path in self.plan.assets:
-            return not self.plan.session or static_kind(path, kind)
+            return not (
+                self.plan.session or self.plan.guard or self.plan.view_context
+            ) or static_kind(path, kind)
         if self.plan.session:
             return False
         if (
@@ -367,11 +613,62 @@ class Probe:
             self.info["surface"] = (await capture(page, SELECTOR)).model_dump()
             self.info["inventory"] = await page.evaluate("""()=>({
               forms:document.forms.length,
+              tables:document.querySelectorAll('table,[role=grid],[role=table]').length,
+              search:document.querySelectorAll('input[type=search],[role=search]').length,
+              menus:document.querySelectorAll('nav,[role=navigation],[role=menu]').length,
+              dialogs:document.querySelectorAll('dialog,[role=dialog]').length,
               canvases:document.querySelectorAll('canvas').length,
               buttons:document.querySelectorAll('button,input[type=button],input[type=submit],'+
                 '[role=button]').length
             })""")
+        hints = []
+        icons = await discover_icons(page) if self.plan.icon_menus else []
+        if icons:
+            self.info["menu_icons"] = icons
+        if self.plan.view_context:
+            view = await measure_view(page, icons)
+            self.info["view_context"] = view.model_dump()
+            if self.plan.view_guard:
+                target = operations[0]
+                if (
+                    view.signature() != self.plan.view_guard
+                    or not isinstance(target, Exercise)
+                    or not view.clue(target.kind, target.ordinal)
+                ):
+                    self.gaps.append("view_changed")
+        if self.plan.explore and self.plan.discover and not self.plan.session:
+            hints = await classify(
+                page,
+                [r for r in self.plan.cycles if r.path == self.path],
+                navigation_pairs=self.plan.navigation_pairs,
+                control_context=(
+                    self.plan.control_context and not self.rechecking and not operations
+                ),
+            )
+            self.info["affordances"] = hints
+        if self.rechecking and self.plan.field_trial:
+            field = self.plan.field_trial.hint
+            approved_caption = self.plan.field_trial.caption_sha
+            if (
+                approved_caption
+                and caption_digest((await captions(page, [field.ordinal]))[field.ordinal])
+                != approved_caption
+            ):
+                self.gaps.append("control_changed")
+                return
+            if await field_hints(page, [field.ordinal]) != [field.model_dump(exclude_none=True)]:
+                self.gaps.append("control_changed")
+                return
         if self.rechecking:
+            if self.plan.guard:
+                self.info["fresh_candidates"] = (
+                    [
+                        option.digest
+                        for option in (await discover(page, self.path, explore=True))[:30]
+                    ]
+                    + [v["digest"] for v in hints if "kind" in v]
+                    + [v["digest"] for v in icons]
+                )
             return
         ids = [t.test_id if isinstance(t, Toggle) else "" for t in operations]
         dialogs = [t.dialog_id if isinstance(t, Toggle) else None for t in operations]
@@ -419,6 +716,20 @@ class Probe:
                     and 0 <= form < 32
                     and type(required) is bool
                 ]
+                if self.plan.explore and not self.plan.session:
+                    # Restrict both sides of the browser boundary to public native constraints.
+                    self.info["field_hints_v1"] = await field_hints(
+                        page,
+                        [
+                            a.ordinal
+                            for a in choices[:30]
+                            if a.kind not in ("button", "hover", "tab", "scroll", "upload")
+                        ],
+                    )
+                if self.captions is not None:
+                    self.captions[self.path] = await captions(
+                        page, [v["ordinal"] for v in self.info.get("field_hints_v1", [])]
+                    )
                 positions = await page.evaluate(
                     """([selector,indices])=>{
                     const all=document.querySelectorAll(selector);
@@ -438,7 +749,16 @@ class Probe:
                     and all(type(v) is int and abs(v) < 1000000 for v in (i, x, y))
                 ]
             for pos, op in enumerate(operations):
-                if isinstance(op, Exercise):
+                if isinstance(op, Exercise) and op.kind == "icon_menu":
+                    continue
+                if isinstance(op, Exercise) and op.kind in KINDS:
+                    if (
+                        op.ordinal < len(hints)
+                        and hints[op.ordinal] == dict(kind=op.kind, digest=op.digest)
+                        and op.ordinal < len(state["items"])
+                    ):
+                        state["items"][op.ordinal][1] = pos
+                elif isinstance(op, Exercise):
                     if any(t.digest == op.digest and t.test_id == op.test_id for t in choices):
                         state["items"][op.ordinal][1] = pos
                 elif op.aria_digest and op.ordinal is not None and op in offered:
@@ -527,11 +847,36 @@ class Probe:
             self.stage("controls")
         checks: list[Record] = []
         self.info["checks"] = checks
+        # Keep the read-only inventory for replay even when a changed view blocks the gesture.
+        if "view_changed" in self.gaps:
+            return
         if self.session and self.session.failure:
             return
         if interactive:
             self.interacting = True
-            await page.context.set_offline(True)
+            if not self.plan.landing:
+                await page.context.set_offline(True)
+            caption_changed = False
+            trial = self.plan.field_trial
+            if trial and trial.caption_sha:
+                idx = trial.hint.ordinal
+                caption_changed = (
+                    caption_digest((await captions(page, [idx]))[idx]) != trial.caption_sha
+                )
+            if self.plan.guard and (
+                caption_changed
+                or self.plan.view_guard
+                and (await measure_view(page, icons)).signature() != self.plan.view_guard
+                or self.gaps
+                or self.interrupted
+                or self.plan.field_trial
+                and self.plan.field_trial.hint.model_dump(exclude_none=True)
+                not in self.info.get("field_hints_v1", [])
+                or self.info["surface"]["state"] != self.plan.guard
+                or (await capture(page, SELECTOR)).state != self.plan.guard
+            ):
+                self.gaps.append("control_changed")
+                return
         for i, name in enumerate(ids):
             op = operations[i]
             if interactive and (self.interrupted or (checks and checks[-1]["result"] != "PASS")):
@@ -545,18 +890,41 @@ class Probe:
                     "result": "UNTESTED",
                 }
                 checks.append(action)
-                if op.ordinal >= len(state["items"]) or state["items"][op.ordinal][1] != i:
+                if op.kind == "icon_menu":
+                    if not any(
+                        m["index"] == op.ordinal and m["digest"] == op.digest for m in icons
+                    ):
+                        self.gaps.append("control_changed")
+                        break
+                elif op.ordinal >= len(state["items"]) or state["items"][op.ordinal][1] != i:
                     self.gaps.append("control_changed")
                     break
                 try:
                     if self.plan.explore:
                         action["before"] = (await capture(page, SELECTOR)).state
-                    reason = await exercise(
-                        page, op, action, lambda: self.interrupted, explore=bool(self.plan.explore)
-                    )
+                    if self.plan.chain is not None:
+                        reason = await follow_path(page, self, op, action, self.plan.chain)
+                    elif op.kind in KINDS:
+                        reason = await gesture(page, op, action, self)
+                    else:
+                        reason = await exercise(
+                            page,
+                            op,
+                            action,
+                            lambda: self.interrupted,
+                            explore=bool(self.plan.explore),
+                            field_trial=self.plan.field_trial,
+                        )
                     await asyncio.sleep(0.15)
                     if self.plan.explore:
                         action["after"] = (await capture(page, SELECTOR)).state
+                        if (
+                            self.plan.view_guard
+                            and (await measure_view(page, icons)).signature()
+                            != self.plan.view_guard
+                        ):
+                            action["result"] = "UNTESTED"
+                            reason = "view_not_restored"
                         if (
                             isinstance(op, CommandExercise)
                             and action["result"] == "PASS"
@@ -569,6 +937,17 @@ class Probe:
                             reason = "command_unstable"
                         if op.kind == "button":
                             action["observed"] = action["after"]
+                    if (
+                        op.kind == "link"
+                        and self.plan.landing
+                        and (
+                            page.url != self.plan.origin + self.plan.landing.path
+                            or action.get("after") != action.get("observed")
+                        )
+                    ):
+                        action["result"] = "UNTESTED"
+                        self.gaps.append("landing_unstable")
+                        break
                     if self.interrupted:
                         action["result"] = "UNTESTED"
                         self.gaps.append("interaction_incomplete")
@@ -576,7 +955,31 @@ class Probe:
                     if reason:
                         self.gaps.append(reason)
                         break
-                except Exception:
+                except Exception as exc:
+                    # Browser exception messages can contain URLs, selectors and page text.
+                    # Preserve a bounded category and the last observed step, never the message.
+                    from playwright.async_api import Error as BrowserError
+                    from playwright.async_api import TimeoutError as BrowserTimeout
+
+                    action["interruption"] = dict(
+                        category=(
+                            "timeout"
+                            if isinstance(exc, (BrowserTimeout, TimeoutError))
+                            else "browser"
+                            if isinstance(exc, BrowserError)
+                            else "driver"
+                        ),
+                        depth=len(action.get("trail", [])),
+                        phase=(
+                            "after_gesture"
+                            if action["executed"]
+                            else "awaiting_gesture"
+                            if "expected" in action
+                            else "before_gesture"
+                        ),
+                    )
+                    if action["result"] == "PASS":
+                        action["result"] = "UNTESTED"
                     self.gaps.append("interaction_incomplete")
                     break
                 continue
@@ -670,6 +1073,7 @@ async def traverse(
     progress: Callable[[Record], None] | None = None,
     label_hints: dict[str, str] | None = None,
     session: RoleSession | None = None,
+    form_captions: dict[str, dict[int, dict[str, str]]] | None = None,
 ) -> Record:
     if bool(session) != bool(plan.session):
         raise ValueError("Missing isolated session")
@@ -688,6 +1092,7 @@ async def traverse(
         key = f"{profile}-p{index}"
         probe = Probe(plan, path, mock, axe)
         probe.label_hints = label_hints
+        probe.captions = form_captions
         if progress:
             context_info = {
                 "profile": profile,
@@ -737,8 +1142,32 @@ async def traverse(
             if plan.explore and not recovered:
                 probe.info["recovery_mismatch"] = [k for k, ok in recovery.items() if not ok]
             probe.info["fresh_state"] = recovered
+            if plan.guard and recovered:
+                probe.info["fresh_candidates"] = recheck.info.get("fresh_candidates", [])
             checks = probe.info.get("checks", [])
             for check in checks:
+                if check["kind"] == "link" and plan.landing:
+                    check["landed_state"] = check.pop("after", None)
+                    check["after"] = recheck.info.get("surface", {}).get("state")
+                    if (
+                        not recovered
+                        or probe.interrupted
+                        or check.get("before") != check.get("after")
+                        or plan.toggles[0].ordinal is None
+                        or not isinstance(plan.toggles[0], Exercise)
+                        or plan.toggles[0].digest not in probe.info.get("fresh_candidates", [])
+                    ):
+                        check["result"] = "UNTESTED"
+                        probe.gaps.append("unverified_landing")
+                if check["result"] == "PASS" and check["kind"] in KINDS:
+                    action = plan.toggles[0]
+                    if (
+                        not isinstance(action, Exercise)
+                        or action.digest not in probe.info.get("fresh_candidates", [])
+                        or not confirmed_effect(check, plan.landing, plan.cycles, action)
+                    ):
+                        check["result"] = "UNTESTED"
+                        probe.gaps.append("unverified_effect")
                 if check.get("expected", {}).get("state") == "command":
                     # An intentional new field remains until the independent reload.
                     check["settled"] = check.pop("after", None)
@@ -836,9 +1265,14 @@ async def run_tour(
     label_hints: dict[str, str] | None = None,
     chromium_path: str | None = None,
     allow_session: bool = False,
+    form_captions: dict[str, dict[int, dict[str, str]]] | None = None,
 ) -> tuple[list[Record], dict[str, bytes]]:
     from playwright.async_api import async_playwright
 
+    if form_captions is not None and (
+        plan.session or plan.toggles or not plan.explore or not plan.discover
+    ):
+        raise ValueError("Only collect captions in a read-only local discovery")
     if plan.session and (not allow_session or mock is not None or label_hints is not None):
         raise ValueError("Role sessions require explicit local approval")
     axe = None
@@ -885,6 +1319,7 @@ async def run_tour(
                                         progress,
                                         label_hints,
                                         session,
+                                        form_captions,
                                     )
                                 )
                         except Exception as exc:

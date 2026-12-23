@@ -72,6 +72,9 @@ async def observe(
 ) -> dict[str, Any]:
     origin = local_origin(url)
     url = origin + (urlsplit(url).path or "/")
+    if probe and probe.view_suffix:
+        # Only the first reviewed document gets the exact, separately pinned parameter.
+        url += probe.view_suffix
     counts: Counter[str] = Counter()
     # Only fixed categories, never the blocked URL, headers or query.
     blocked_resources: dict[str, Counter[str]] = {}
@@ -108,6 +111,21 @@ async def observe(
             reason = "blocked_method"
         elif not req.url.startswith(origin + "/"):
             reason = "blocked_origin"
+        elif probe and getattr(probe, "armed", False) and probe.plan.landing:
+            if req.is_navigation_request():
+                # A new window can start a request before its frame is available.
+                try:
+                    main_document = req.frame == page.main_frame
+                except Exception:
+                    main_document = False
+                if (probe.landed or req.resource_type != "document"
+                        or req.url != origin + probe.plan.landing.path
+                        or not main_document):
+                    reason = "blocked_navigation"
+                else:
+                    probe.landed = True
+            elif not probe.landed or not probe.allowed(req.url, False, req.resource_type):
+                reason = "blocked_interaction"
         elif req.is_navigation_request() and requests != 1:
             reason = "blocked_navigation"
         elif probe and probe.interacting:
@@ -153,7 +171,22 @@ async def observe(
             # Browser-managed redirects can bypass route callbacks. Never follow them.
             response = await route.fetch(max_redirects=0, timeout=5000)
             try:
-                if 300 <= response.status < 400:
+                pin = (
+                    probe.resource(req.url, req.resource_type)
+                    if probe and hasattr(probe, "resource") else None
+                )
+                if (probe and getattr(probe, "armed", False) and req.is_navigation_request()
+                    and (response.status != 200 or "content-disposition" in response.headers
+                    or response.headers.get("content-type","").split(";")[0].strip().lower()
+                    != "text/html")):
+                    record("blocked_landing",response.status)
+                    await route.abort()
+                elif pin and (response.status != 200 or not pin.accepts(
+                    response.headers.get("content-type", ""), await response.body()
+                )):
+                    record("blocked_resource_changed")
+                    await route.abort()
+                elif 300 <= response.status < 400:
                     record("blocked_redirect", response.status)
                     await route.abort()
                 else:
@@ -198,10 +231,19 @@ async def observe(
                     any(code.startswith("blocked_") for code in counts)):
                     probe.session.stop("session_resource_incomplete")
                 else:
-                    await probe.collect(page)
+                    if getattr(getattr(probe, "plan", None), "guard", None) and (
+                        pending or any(v for k, v in counts.items() if k != "console_error")
+                    ):
+                        probe.gaps.append("control_changed")
+                    else:
+                        await probe.collect(page)
     except Exception:
         navigation = "incomplete"
     gaps = [name for name in counts if name.startswith("blocked_") or name == "over_budget"]
+    if probe and getattr(probe, "landed", False) and probe.plan.landing:
+        url = origin + probe.plan.landing.path
+        if counts["http_error"] or counts["transport_error"] or counts["page_error"]:
+            gaps.append("landing_error")
     if navigation != "loaded" or not metrics or page.url != url:
         gaps.append("navigation_or_snapshot")
     if pending:
