@@ -330,7 +330,7 @@ def performance(url: str) -> None:
 
 
 
-def sequence(generated: bool = False) -> None:
+def sequence(generated: bool = False, guided: bool = False) -> None:
     import asyncio
     import shutil
     import sqlite3
@@ -380,7 +380,33 @@ def sequence(generated: bool = False) -> None:
             page.locator(".wf-tile").filter(has_text="联合验证").click()
             panel = page.locator(".wf-local")
             panel.get_by_label("配置方式").select_option("sequence")
-            if generated:
+            if guided:
+                wizard = panel.locator(".wf-guided")
+                wizard.locator("summary").click()
+                assert wizard.get_by_label("操作范围").input_value() == "create"
+                wizard.get_by_label("操作范围").select_option("delete")
+                wizard.get_by_text("预览建议步骤").click()
+                attach = wizard.get_by_text("核对并绑定明细计划")
+                attach.wait_for()
+                assert attach.is_disabled() and wizard.locator("li").count() == 3
+                wizard.get_by_label("每条修改次数").select_option("2")
+                assert not attach.count()
+                wizard.get_by_text("预览建议步骤").click()
+                attach.wait_for()
+                assert wizard.locator("li").count() == 4 and attach.is_disabled()
+                wizard.get_by_label("预期保存值").fill("same")
+                wizard.get_by_label("页面明细表").fill("entries:0:1")
+                assert attach.is_disabled()
+                wizard.get_by_label("接口明细路径").fill("items:ref:amount")
+                assert Copy(project, key).matches()
+                for theme in ("light", "dark"):
+                    page.locator(".os-theme select").select_option(theme, force=True)
+                    page.locator(f'html[data-theme="{theme}"]').wait_for()
+                    assert panel.evaluate("e=>e.scrollWidth<=e.clientWidth+1")
+                    wizard.locator("ol").scroll_into_view_if_needed()
+                    page.screenshot(path=out / f"draft-{theme}.png")
+                attach.click()
+            elif generated:
                 editor = panel.locator(".wf-form-editor")
                 editor.wait_for()
                 for op, n in (("create", 2), ("create", 9), ("update", 3), ("delete", None)):
@@ -412,6 +438,8 @@ def sequence(generated: bool = False) -> None:
             report = page.locator(".wf-result[data-state=done]").filter(has_text="SQLite").first
             report.wait_for(timeout=100000)
             assert "删除 · PASS" in report.inner_text()
+            if guided:
+                assert report.inner_text().count("UI PASS · API PASS · SQLite PASS") == 4
             report.locator(".wf-local-read summary").click()
             report.get_by_text("重新核对证据").click()
             report.get_by_text("原始证据已核对", exact=False).wait_for()
@@ -421,7 +449,7 @@ def sequence(generated: bool = False) -> None:
             page.screenshot(path=out / "sequence-report.png")
         _, rid, sha = tag.split(":")
         result = read_result(project, rid, sha)
-        totals = [7, 16, 17, 14] if generated else [12, 9, 5]
+        totals = [6, 14, 6, 5] if guided else [7, 16, 17, 14] if generated else [12, 9, 5]
         assert [s["after"]["api"] for s in result["evidence"]["steps"]] == totals
         assert Copy(project, key).matches()
         server = create_server(project=project, local_only=True, measurement=tag)
@@ -558,8 +586,8 @@ def tabs() -> None:
 for case in sys.argv[3:] or ["code", "missing", "site", "tabs", "performance"]:
     if case in {"code", "missing"}:
         code(case == "missing")
-    elif case in ("sequence", "generated"):
-        sequence(case == "generated")
+    elif case in ("sequence", "generated", "guided"):
+        sequence(case != "sequence", case == "guided")
     elif case == "tabs":
         tabs()
     else:

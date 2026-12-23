@@ -72,6 +72,7 @@ export const capabilities = {
 } as const;
 export type Kind = keyof typeof capabilities;
 export function stepDriver(n:Step) {
+  if(n.kind==="verification"&&n.ref.startsWith("text:"))return "Chromium · SQLite";
   return n.kind==="verification"&&n.ref.startsWith("form:")?"Chromium · API · SQLite":capabilities[n.kind].driver;
 }
 export type Step = {
@@ -282,7 +283,7 @@ export function parseSteps(input: unknown): Step[] {
       extra.metric=n.metric;
     } else if(n.metric!==undefined) throw Error("Unexpected metric");
     if(kind==="verification" && (sample||dark||mobile||resources||n.pages?.length||n.actions?.length||
-      (ref.startsWith("form:") ? !!url || !/^form:[a-f0-9]{64}$/.test(ref) :
+      (/^(form|text):/.test(ref) ? !!url || !/^(form|text):[a-f0-9]{64}$/.test(ref) :
        ref?!/^[a-f0-9]{64}$/.test(ref)||!/^http:\/\/127\.0\.0\.1:\d{4,5}$/.test(url):!!url)))
       throw Error("Invalid verification reference");
     if (n.quick!==undefined) {

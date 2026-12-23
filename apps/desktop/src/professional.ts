@@ -1,10 +1,13 @@
 import {translate as tr} from "@/lib/i18n";
-import type { LocalTools, LocalResult, Probe } from "@testos/platform/professional";
+import type { LocalTools, LocalResult, Probe, TextAction } from "@testos/platform/professional";
 import type {Step, Proof} from "@testos/platform/workflow";
 import {call} from "./desktopRuntime";
 
 export const localTools:LocalTools = {
+  textSources:root=>call("professional",{action:"text_sources",root}),
+  textPropose:(root,source,goal,approved)=>call("professional",{action:"text_propose",root,source,goal,approved}),
   sources:root=>call("professional",{action:"form_sources",root}),
+  generate:(root,profile,params)=>call("professional",{...params,action:"form_generate",root,profile}),
   compile:(root,profile,moves)=>call("professional",{action:"form_compile",root,profile,moves}),
   suggest:(form,approved)=>call("professional",{action:"form_suggest",form,approved}),
   scan:p=>call("professional",{...p,action:"scan"}),
@@ -21,11 +24,23 @@ function reading(r:LocalResult) {
     r.p95_ms!=null && "P95 "+r.p95_ms.toFixed(2)+" ms"].filter(Boolean).join(" · ");
 }
 const operation=(name:string)=>tr(name==="create"?"新增":name==="update"?"修改":"删除");
+function explainCheck(check:string) {
+  const [,key]=check.split(".");
+  const label=key==="saved_text"?tr("数据库中的记录与提交内容不一致"):
+    key==="visible_result"?tr("重新打开列表后未能核实提交内容"):
+    key==="other_rows"?tr("其他记录发生了意外变化"):"";
+  return label?label+" · "+check:check;
+}
 function details(r:LocalResult) {
   if(r.lifecycle)return [
-    "UI · API · SQLite",
-    ...r.lifecycle.map((step,i)=>(i+1)+" · "+operation(step.operation)+" · "+step.business),
-    ...(r.discrepancies??[]),
+    r.decisions==null?"UI · API · SQLite":"UI · SQLite · "+tr("模型决策")+" × "+r.decisions,
+    ...r.lifecycle.map((step,i)=>{
+      const after=r.record_review?.[i]?.after;
+      return (i+1)+" · "+operation(step.operation)+" · "+step.business+
+        (after?"\n  UI "+after.page+" · API "+after.api+" · SQLite "+after.database:"");
+    }),
+    ...(r.discrepancies??[]).map(explainCheck),
+    ...(r.stops??[]),
     tr("环境恢复")+" · "+r.recovery,
   ].join("\n");
   if(r.steps) return [
@@ -44,11 +59,24 @@ function details(r:LocalResult) {
 export async function professional(n:Step,approved?:string,root?:string):Promise<Probe> {
   const verification=n.kind==="verification";
   const form=verification&&n.ref.startsWith("form:");
+  const browser=verification&&n.ref.startsWith("text:");
   const action=(verification?"verify":"load")+(approved?"_run":"_preview");
   const data=await call("professional",{action,approved:approved??"",root:root??"",url:n.url,quick:n.quick,ref:n.ref});
   if(!approved){
-    if(!(form?/^[a-f0-9]{32}\.[a-f0-9]{64}$/:/^[a-f0-9]{64}$/).test(data.digest))throw Error("Invalid preview");
-    const review=form?[
+    if(!((form||browser)?/^[a-f0-9]{32}\.[a-f0-9]{64}$/:/^[a-f0-9]{64}$/).test(data.digest))throw Error("Invalid preview");
+    const review=browser?[
+      root,tr("AI 文本表单")+" · "+data.scope.adapter+" · "+data.scope.adapter_sha.slice(0,12),
+      tr("恢复受管副本")+" · "+data.fixture,
+      data.model+" · "+data.destination+" · "+tr("模型调用上限")+" "+data.max_calls,
+      tr("只发送匿名控件约束与验证状态。模型选择填写顺序与提交时机。每次提交后核对页面与数据库。"),
+      tr("仅操作新记录，不删除。适配器以当前用户权限运行，仅恢复受管 SQLite 副本。"),
+      ...data.scope.assisted.draft.actions.map((step:TextAction,i:number)=>{
+        const fields=data.scope.forms[step.operation].controls.map((field:{name:string},j:number)=>
+          field.name+" = "+step.values["f"+(j+1)]);
+        return (i+1)+" · POST · "+operation(step.operation)+" · "+fields.join(" · ");
+      }),
+      tr("请展开完整计划核对所有动作、字段、判据与资源。"),
+    ].join("\n"):form?[
       root,tr("连续表单验证")+" · "+data.scope.adapter+" · "+data.adapter_sha.slice(0,12),
       tr("恢复受管副本")+" · "+data.fixture,
       tr("每步提交后核对两处页面、接口与数据库。仅恢复受管 SQLite 副本，适配器以当前用户权限运行。"),
@@ -76,7 +104,7 @@ export async function professional(n:Step,approved?:string,root?:string):Promise
   if(data.digest!==approved||r.plan!==approved||r.release!=="UNDECIDED"||
     !["PASS","BLOCK","INCONCLUSIVE"].includes(r.gate)||
     !/^[a-f0-9]{32}$/.test(r.id)||!/^[a-f0-9]{64}$/.test(data.sha)||
-    data.kind!==(form?"form":verification?"verification":(n.quick?.segments??1)>1?"series":"load"))
+    data.kind!==(browser?"browser":form?"form":verification?"verification":(n.quick?.segments??1)>1?"series":"load"))
     throw Error("Invalid measurement");
   const proof: Proof={
     id:r.id,hash:data.sha,state:r.gate==="PASS"?"done":"review",

@@ -19,7 +19,7 @@ export function VerificationSettings({node,tools,root,select,patch}:Props) {
   const [fields,set]=useState(defaults);
   const [text,edit]=useState("");
   const [advanced,expand]=useState(false);
-  const [sequence,setSequence]=useState(node.ref.startsWith("form:"));
+  const [sequence,setSequence]=useState(/^(form|text):/.test(node.ref));
   const [busy,setBusy]=useState(false);
   const [error,warn]=useState("");
   const [scan,inventory]=useState<Awaited<ReturnType<LocalTools["scan"]>>>();
@@ -86,7 +86,7 @@ export function VerificationSettings({node,tools,root,select,patch}:Props) {
     {error&&<div className="node-issue" role="alert">{error}</div>}
     {busy&&<small role="status">{tr("正在核对本机范围…")}</small>}
     {root&&<fieldset disabled={busy}>
-      {locked?<><strong>{sequence?tr("连续表单验证"):node.url}</strong>
+      {locked?<><strong>{node.ref.startsWith("text:")?tr("AI 文本表单"):sequence?tr("连续表单验证"):node.url}</strong>
         <small>{tr("计划已固定")} · {node.ref.slice(0,12)}</small>
         {fixture&&<small>{tr("恢复受管副本")} · {fixture}</small>}
         {text&&<details><summary>{tr("完整计划")}</summary><pre>{text}</pre></details>}
@@ -162,7 +162,7 @@ export function EvidenceReader({tools,root,item}:{tools:LocalTools;root:string;i
   const [git,enable]=useState(false);
   const pin=item.professional;
   if(!pin||!item.id||!item.hash||!/^[a-f0-9]{32}$/.test(item.id)||!/^[a-f0-9]{64}$/.test(item.hash)||
-     !["verification","load","series","form"].includes(pin.kind))return null;
+     !["verification","load","series","form","browser"].includes(pin.kind))return null;
   const ref:Pin={kind:pin.kind,id:item.id,sha:item.hash};
   const verification=pin.kind==="verification";
   const args=verification?"--verification "+ref.id+" --verification-sha "+ref.sha:"--measurement "+[pin.kind,ref.id,ref.sha].join(":");

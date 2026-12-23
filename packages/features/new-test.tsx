@@ -1580,7 +1580,7 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
   };
   const settings = (n: Step) =>
     n.kind==="metric"?"ui.v1 → "+n.metric+" · metric.v1":
-    n.kind==="verification" ? (n.ref?(n.ref.startsWith("form:")?tr("连续表单验证"):n.url)+" · "+tr("计划已固定")+" "+n.ref.slice(0,10):tr("请完成联合验证配置并保存到节点")):
+    n.kind==="verification" ? (n.ref?(n.ref.startsWith("text:")?tr("AI 文本表单"):n.ref.startsWith("form:")?tr("连续表单验证"):n.url)+" · "+tr("计划已固定")+" "+n.ref.slice(0,10):tr("请完成联合验证配置并保存到节点")):
     n.quick ? quickSummary(n) :
     n.kind==="assertion" ? tr("问题数为零，至少验证交互次数")+" ≥ "+(n.minimum??0)
     : n.kind === "ui"
@@ -2745,7 +2745,9 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
                       checked={confirm}
                       onChange={(e) => setConfirm(e.target.checked)}
                     />
-                    {audit.plan.some(n=>n.kind==="verification"&&n.ref.startsWith("form:"))
+                    {audit.plan.some(n=>n.kind==="verification"&&n.ref.startsWith("text:"))
+                      ?tr("我已审核全部节点及样本，允许按列出的范围调用模型、运行可信适配器并写入受管副本。")
+                      :audit.plan.some(n=>n.kind==="verification"&&n.ref.startsWith("form:"))
                       ?tr("我已审核全部节点，允许本机运行可信适配器并在受管副本执行所列写入，包括计划中明确列出的删除。")
                       :suite?.method && suite.method!=="document" &&
                     audit.plan.some(n=>n.kind==="suite") && audit.plan.every(n=>n.kind==="suite"||n.kind==="report")

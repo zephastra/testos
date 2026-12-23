@@ -95,6 +95,8 @@ for origin, package, tool in [
     ("apps/cli", "testos_cli", "engine_store"),
     ("apps/cli", "testos_cli", "flow_worker"),
     ("packages/kernel", "testos_kernel", "form"),
+    ("packages/kernel", "testos_kernel", "browser_case"),
+    ("drivers/gui", "testos_gui", "browser_case"),
     ("packages/kernel", "testos_kernel", "assistant"),
     ("packages/kernel", "testos_kernel", "strength"),
     ("apps/cli", "testos_cli", "ui_report"),
@@ -104,7 +106,14 @@ for origin, package, tool in [
     ("drivers/gui", "testos_gui", "exercises"),
     ("drivers/gui", "testos_gui", "observations"),
     ("drivers/gui", "testos_gui", "inspection"),
+    ("drivers/gui", "testos_gui", "affordance"),
+    ("drivers/gui", "testos_gui", "menu_probe"),
+    ("drivers/gui", "testos_gui", "view_context"),
+    ("drivers/gui", "testos_gui", "captions"),
+    ("drivers/gui", "testos_gui", "dependencies"),
+    ("drivers/gui", "testos_gui", "native_cases"),
     ("packages/kernel", "testos_kernel", "ui_map"),
+    ("packages/kernel", "testos_kernel", "ui_explore"),
     ("packages/kernel", "testos_kernel", "ui_review"),
     ("packages/kernel", "testos_kernel", "machines"),
     ("packages/kernel", "testos_kernel", "mutation"),
@@ -120,6 +129,7 @@ for origin, package, tool in [
         "local_observer", "local_fixture", "local_load", "local_series", "local_soak",
         "load_history", "local_api", "local_retest", "ui_tour", "ui_map",
         "form_check", "form_workflow", "form_suggest", "form_adapter", "form_planner",
+        "form_generate", "browser_case", "browser_choice", "browser_directed", "browser_workflow",
     )),
     *(("drivers/gui", "testos_gui", name) for name in (
         "form", "form_scan", "session", "dynamic", "plugin", "web", "actions", "base", "verifiers",
@@ -241,7 +251,9 @@ subprocess.run(
     [
         runtime / "python.exe", "-I", "-B", "-S", "-c",
         "import sys;sys.path.insert(0,sys.argv[1]);"
-        "from testos_cli import professional, form_planner, form_workflow, form_suggest",
+        "from testos_cli import professional, form_planner, form_workflow, form_suggest, ui_map;"
+        "from testos_cli import browser_workflow;"
+        "from testos_cli.form_generate import review, samples",
         str(out / "modules"),
     ],
     check=True,

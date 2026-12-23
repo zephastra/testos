@@ -109,7 +109,20 @@ def dispatch(req: Record) -> Any:
             os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(BASE / "modules" / "browsers")
         from testos_cli.professional import dispatch as professional
 
-        return professional(history_file().parent, req)
+        folder = history_file().parent
+        if req.get("action") == "text_propose" or (
+            req.get("action") in ("verify_preview", "verify_run")
+            and str(req.get("ref", "")).startswith("text:")
+        ):
+            sys.path.insert(0, str(BASE))
+            import local_models
+
+            active = local_models.profiles({"op": "models"}, folder)["active"]
+            if not active:
+                raise ValueError("请先在设置中添加默认模型")
+            provider = local_models.profiles({"op": "assistant", "id": active}, folder)
+            return professional(folder, req, provider)
+        return professional(folder, req)
     if op in ("quick_preview", "quick_run"):
         from testos_cli.quick_performance import dispatch as measure
         return measure(history_file().parent, req)

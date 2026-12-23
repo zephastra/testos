@@ -1,6 +1,6 @@
 import {useEffect,useRef,useState} from "react";
 import {translate as tr} from "@testos/i18n";
-import type {LocalTools, FormAdvice, FormMove, FormProfile} from "@testos/platform/professional";
+import type {LocalTools, FormAdvice, FormMove, FormProfile, FormGeneration, TextSurvey, TextProposal} from "@testos/platform/professional";
 import type {Step} from "@testos/platform/workflow";
 
 const primary="button button-primary";
@@ -14,9 +14,23 @@ export function FormSequenceSettings({node,tools,root,patch}:Props){
   const [ref,setRef]=useState(node.ref);
   const [busy,setBusy]=useState(false);
   const [error,warn]=useState("");
-  const valid=/^form:[a-f0-9]{64}$/.test(ref);
+  const valid=/^(form|text):[a-f0-9]{64}$/.test(ref);
+  const [mode,setMode]=useState(node.ref.startsWith("text:")?"text":"number");
   const alive=useRef(false);
   useEffect(()=>{alive.current=true;return ()=>{alive.current=false}},[]);
+  async function draft(profile:string,params:FormGeneration){
+    if(!tools?.generate||!root||busy||node.ref)return;
+    setBusy(true);warn("");
+    try{
+      const result=await tools.generate(root,profile,params);
+      if(!alive.current)return;
+      if(result.execution!=="NOT_RUN")throw Error();
+      if(result.status==="NEEDS_REVIEW")return result.actions;
+      if(!params.expected||!params.api_rows||!params.page_rows||!/^form:[a-f0-9]{64}$/.test(result.workflow))throw Error();
+      patch({ref:result.workflow,url:""});
+    }catch{throw Error(tr("无法生成计划，请核对字段约束、预期和明细位置。"))}
+    finally{setBusy(false)}
+  }
   async function generate(profile:string,moves:FormMove[]){
     if(!tools?.compile||!root||busy||node.ref)return;
     setBusy(true);warn("");
@@ -37,24 +51,111 @@ export function FormSequenceSettings({node,tools,root,patch}:Props){
     } catch {warn(tr("本机未找到匹配的计划。请核对工程、适配器与受管副本。"))}
     finally {setBusy(false)}
   }
+  const textMode=mode==="text"&&!!tools;
+  const existing=<>
+    <label>{tr("本机计划引用")}<input autoComplete="off" value={ref}
+      placeholder={!tools?"form:… / text:…":textMode?"text:…":"form:…"} maxLength={80}
+      disabled={busy} onChange={e=>{setRef(e.target.value.trim());warn("")}}/></label>
+    <button className={textMode?secondary:primary} type="button"
+      disabled={busy||!valid||!!tools&&ref.startsWith("text:")!==textMode} onClick={bind}>
+      {tr(tools?"核对并绑定计划":"保存计划引用")}</button>
+  </>;
   return <section className="wf-sequence">
     {!tools&&<strong>{tr("连续表单验证")}</strong>}
-    <small>{tr("可连续操作多条新记录，每步核对表单、汇总页、接口和数据库。执行前需单独授权。")}</small>
+    {tools?.textSources&&tools.textPropose&&root&&!node.ref&&
+      <label>{tr("表单类型")}<select disabled={busy} value={mode} onChange={e=>{setMode(e.target.value);setRef("");warn("")}}>
+        <option value="number">{tr("数值表单")}</option><option value="text">{tr("AI 文本表单")}</option>
+      </select></label>}
+    {(mode==="text"||ref.startsWith("text:"))?
+      <small>{tr("仅在受管副本中新增一条虚构记录，可再修改一次。每次提交后核对页面和 SQLite。")}</small>:
+      <small>{tr("可连续操作多条新记录，每步核对表单、汇总页、接口和数据库。执行前需单独授权。")}</small>}
     {!tools&&<p>{tr("网页仅保存计划引用。请在原电脑的桌面端核对完整计划并授权执行。")}</p>}
     {node.ref?<><code>{node.ref}</code>
       <button type="button" className={secondary} onClick={()=>{setRef("");patch({url:"",ref:""})}}>{tr("重新配置")}</button></>:
-    <><FormBuilder tools={tools} root={root} bind={generate} busy={busy}/>
-      <label>{tr("本机计划引用")}<input autoComplete="off" value={ref} placeholder="form:…" maxLength={80}
-      disabled={busy} onChange={e=>{setRef(e.target.value.trim());warn("")}}/></label>
-      <button className={primary} type="button" disabled={busy||!valid} onClick={bind}>
-        {tr(tools?"核对并绑定计划":"保存计划引用")}</button>
+    <>{mode==="text"&&tools?.textSources&&tools.textPropose&&root?
+      <TextPlanner key={root} root={root} sources={tools.textSources} request={tools.textPropose}
+        busy={busy} lock={setBusy} bind={workflow=>patch({ref:workflow,url:""})}/>:
+      <FormBuilder tools={tools} root={root} bind={generate} busy={busy} draft={draft}/>}
+      {textMode?<details><summary>{tr("绑定已有文本计划")}</summary>{existing}</details>:existing}
       {error&&<p role="alert">{error}</p>}
       <details><summary>{tr("如何获取计划引用")}</summary>
         <p>{tr("准备受管 SQLite 副本与可信的本地适配器，在工程目录预览计划。复制返回的 workflow 字段。")}</p>
         <code>testos form-check sequence.json --adapter harness.py --fixture &lt;ID&gt; --workflow</code>
+        <p>{tr("文本计划需先在本机核对表单，再从桌面端生成或使用以下命令。")}</p>
+        <code>testos browser-plan --help</code>
       </details>
     </>}
   </section>;
+}
+
+function TextPlanner({root,sources,request,bind,busy,lock}:{
+  root:string;sources:NonNullable<LocalTools["textSources"]>;request:NonNullable<LocalTools["textPropose"]>;
+  bind:(workflow:string)=>void;busy:boolean;lock:(v:boolean)=>void;
+}){
+  const [items,list]=useState<TextSurvey[]>([]);
+  const [source,select]=useState("");
+  const [goal,edit]=useState("");
+  const [result,show]=useState<TextProposal>();
+  const [error,warn]=useState("");
+  const [refresh,reload]=useState(0);
+  const [loading,load]=useState(true);
+  const alive=useRef(false);
+  useEffect(()=>{
+    let current=true;
+    alive.current=true;
+    load(true);show(undefined);warn("");select("");list([]);
+    sources(root).then(({items,invalid})=>{
+      if(!current)return;
+      list(items);
+      if(items.length===1)select(items[0].ref);
+      if(invalid)warn(tr("部分来源已变化，请重新检查表单。"));
+    }).catch(()=>{if(current)warn(tr("无法读取本机表单来源。"))})
+      .finally(()=>{if(current)load(false)});
+    return ()=>{current=false;alive.current=false};
+  },[root,sources,refresh]);
+  async function next(){
+    if(!source||!goal.trim()||busy)return;
+    lock(true);warn("");
+    try{
+      const approval=result?.status==="PREVIEW"?result.approve:undefined;
+      const reply=await request(root,source,goal.trim(),approval);
+      if(reply.execution!=="NOT_RUN"||(!approval&&reply.status!=="PREVIEW")||
+        (reply.status==="DRAFT"&&!/^text:[a-f0-9]{64}$/.test(reply.workflow)))throw Error();
+      if(alive.current)show(reply);
+    }catch{if(alive.current){show(undefined);warn(tr("请检查默认模型与本机表单来源，再重新预览。"))}}
+    finally{if(alive.current)lock(false)}
+  }
+  return <div className="wf-form-source">
+    <label>{tr("已核对的表单来源")}
+      <select value={source} disabled={busy||loading||!items.length}
+        onChange={e=>{select(e.target.value);show(undefined);warn("")}}>
+        <option value="">{tr("选择表单来源")}</option>
+        {items.map(s=><option key={s.ref} value={s.ref}>{new Date(s.time).toLocaleString()} · {s.ref.slice(0,8)}</option>)}
+      </select>
+    </label>
+    <button className={secondary} type="button" disabled={busy||loading} onClick={()=>reload(n=>n+1)}>{tr(loading?"正在处理…":"刷新来源")}</button>
+    {!loading&&!items.length&&<><p>{tr("请先用 testos browser-survey 核对本机表单、角色与字段映射。")}</p>
+      <p>{tr("检查时请使用当前桌面版附带的 Chromium。")}</p>
+      <code>testos browser-survey --help</code></>}
+    {error&&<small role="alert">{error}</small>}
+    {source&&<>
+      <p>{tr("只填写可发送给模型的虚构目标。请勿包含账号、网址或真实数据。")}</p>
+      <label>{tr("测试目标")}<input value={goal} disabled={busy} maxLength={500} placeholder={tr("例如，新增一条虚构记录，再修改并检查保存结果")}
+        onChange={e=>{edit(e.target.value);show(undefined);warn("")}}/></label>
+      {result?.status==="PREVIEW"&&<>
+        <p>{result.model} · {result.destination} · {tr("调用一次生成草案，不提交表单。")}</p>
+        <code>{JSON.stringify(result.send)}</code>
+      </>}
+      {result?.status==="STOPPED"&&<small role="alert">{tr("未生成可用计划，请补充目标或核对字段。")} · {result.category}</small>}
+      {result?.status==="DRAFT"?<>
+        {result.draft.actions.map(a=><div key={a.operation}><strong>{tr(a.operation==="create"?"新增":"修改")}</strong>
+          <code>{JSON.stringify(a.values)}</code></div>)}
+        <small>{tr("执行前需另行授权。")} · {tr("模型调用上限")} {result.limit}</small>
+        <button type="button" className={primary} disabled={busy} onClick={()=>bind(result.workflow)}>{tr("核对并绑定计划")}</button>
+      </>:<button type="button" className={primary} disabled={busy||!goal.trim()} onClick={next}>
+        {tr(busy?"正在处理…":result?.status==="PREVIEW"?"确认发送":"预览请求")}</button>}
+    </>}
+  </div>;
 }
 
 function FormAdvicePanel({request,profile,accept}:{request:NonNullable<LocalTools["suggest"]>;
@@ -122,7 +223,9 @@ function legal(n:number,field?:Sample) {
   return n>=field.low!&&n<=field.high!&&(n-field.low!)%field.step===0;
 }
 
-function FormBuilder({tools,root,bind,busy}:{tools?:LocalTools;root?:string;
+type DraftPlan=(profile:string,params:FormGeneration)=>Promise<FormMove[]|undefined>;
+
+function FormBuilder({tools,root,bind,busy,draft}:{tools?:LocalTools;root?:string;draft:DraftPlan;
     bind:(profile:string,moves:FormMove[])=>void;busy:boolean}){
   const [profiles,list]=useState<FormProfile[]>([]);
   const [selected,choose]=useState("");
@@ -160,9 +263,73 @@ function FormBuilder({tools,root,bind,busy}:{tools?:LocalTools;root?:string;
       </>}
       {error&&<small role="alert">{error}</small>}
     </div>}
+    {(!tools||!!(profile&&tools.generate))&&<GuidedPlan key={selected+":"+refresh} {...{profile,draft,busy}}/>}
     {profile||!tools?<StepEditor key={selected} {...{tools,profile,bind,busy}}/>:
       tools.suggest&&<FormAdvicePanel request={tools.suggest}/>}
   </>;
+}
+
+function GuidedPlan({profile,draft,busy}:{profile?:FormProfile;draft:DraftPlan;busy:boolean}){
+  const [end,setEnd]=useState<Operation>("create");
+  const [records,setRecords]=useState(1);
+  const [rounds,setRounds]=useState(1);
+  const [moves,setMoves]=useState<FormMove[]>([]);
+  const [expected,setExpected]=useState("");
+  const [page,setPage]=useState("");
+  const [api,setApi]=useState("");
+  const [rev,setRev]=useState("1");
+  const [error,warn]=useState("");
+  const limit=Math.min(4,Math.floor(6/records)-(end==="delete"?2:1));
+  const updates=end==="create"?1:Math.min(rounds,limit);
+  const stepCount=records*(1+(end==="create"?0:updates)+(end==="delete"?1:0));
+  const complete=!!(expected.trim()&&page.trim()&&api.trim()&&/^[1-9]\d{0,8}$/.test(rev));
+  function reset(){
+    setMoves([]);setExpected("");warn("");
+  }
+  async function submit(){
+    if(!profile||busy)return;
+    warn("");
+    try{
+      const actions=await draft(profile.profile,{generate:end,records,updates,...(moves.length?{
+        expected:expected.trim(),page_rows:page.trim(),api_rows:api.trim(),rule_revision:Number(rev)
+      }:{})});
+      if(actions)setMoves(actions);
+    }catch{warn(tr("无法生成计划，请核对字段约束、预期和明细位置。"))}
+  }
+  const options:Operation[]=["create","update","delete"];
+  return <details className="wf-guided">
+    <summary>{tr("按字段约束生成步骤")}</summary>
+    <fieldset disabled={busy} className="wf-form-next">
+      <label>{tr("操作范围")}<select value={end} onChange={e=>{reset();setEnd(e.target.value as Operation);setRounds(1)}}>
+        {options.map((op,i)=><option key={op} value={op}
+          disabled={!!profile&&options.slice(0,i+1).some(o=>!profile.operations.includes(o))}>
+          {options.slice(0,i+1).map(opName).join(" → ")}
+        </option>)}
+      </select></label>
+      <div className="wf-bounds">
+        <label>{tr("新记录数")}<select value={records} onChange={e=>{reset();setRecords(Number(e.target.value));setRounds(1)}}>
+          <option>1</option><option>2</option>
+        </select></label>
+        {end!=="create"&&<label>{tr("每条修改次数")}<select value={updates} onChange={e=>{reset();setRounds(Number(e.target.value))}}>
+          {Array.from({length:limit},(_,i)=><option key={i}>{i+1}</option>)}
+        </select></label>}
+      </div>
+      <small>{stepCount}/6 · {tr("仅操作本计划新增的记录。生成草稿不会提交表单。")}</small>
+      {!profile?<><small>{tr("将参数带到原电脑并填写表单来源指纹。此处不执行测试。")}</small>
+        <code>testos form-plan --profile PROFILE_SHA --generate {end} --records {records} --updates {updates}</code>
+        <small>{tr("根据草稿补充保存预期、页面明细和接口明细，生成计划引用。")}</small></>:
+        moves.length===0?<button type="button" className={secondary} onClick={submit}>{tr("预览建议步骤")}</button>:
+        <><ol className="wf-form-trail">{moves.map((m,i)=><li key={i}>
+          {opName(m.operation)} #{m.slot}{m.value!=null&&<strong>{m.value}</strong>}</li>)}</ol>
+          <small>{tr("请按业务规则独立填写预期。原样保存填 same，否则按新增和修改的顺序填写整数，用逗号分隔。")}</small>
+          <label>{tr("预期保存值")}<input autoComplete="off" value={expected} maxLength={90} onChange={e=>setExpected(e.target.value)}/></label>
+          <label>{tr("页面明细表 ID、键列、值列（从 0 起）")}<input autoComplete="off" placeholder="tableId:0:1" maxLength={150} value={page} onChange={e=>setPage(e.target.value)}/></label>
+          <label>{tr("接口明细路径、键字段、值字段")}<input autoComplete="off" placeholder="list:id:value" maxLength={512} value={api} onChange={e=>setApi(e.target.value)}/></label>
+          <label>{tr("判据版本")}<input inputMode="numeric" maxLength={9} value={rev} onChange={e=>setRev(e.target.value)}/></label>
+          <button type="button" className={primary} disabled={!complete} onClick={submit}>{tr("核对并绑定明细计划")}</button></>}
+      {error&&<small role="alert">{error}</small>}
+    </fieldset>
+  </details>;
 }
 
 function StepEditor({tools,profile,bind,busy}:{tools?:LocalTools;profile?:FormProfile;

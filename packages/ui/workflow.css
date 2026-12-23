@@ -394,3 +394,9 @@
 .wf-sequence .wf-form-samples button {padding:4px 9px; width:auto; min-height:30px}
 .wf-sequence :is(select,input,fieldset,details,.button) {min-width:0; max-width:100%}
 .wf-sequence .button {white-space:normal}
+.wf-guided {border-block-end:1px solid var(--line); padding-block-end:12px}
+.wf-guided .wf-form-next, .wf-guided label {display:grid; min-width:0; gap:8px}
+.wf-guided .wf-form-next {gap:12px}
+.wf-guided small {line-height:1.55}
+.wf-guided .wf-form-trail {padding:6px 12px 6px 32px; border:1px solid var(--line); border-radius:8px}
+.wf-guided li:last-child {border:0}

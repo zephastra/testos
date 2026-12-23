@@ -347,11 +347,18 @@ with sync_playwright() as pw:
     desktop.goto(Path("apps/desktop/dist/index.html").resolve().as_uri())
     desktop.locator(".os-rail").get_by_text("设置",exact=True).click()
     desktop.locator(".model-item").wait_for()
+    mark_svg = Path("packages/ui/testos.svg").read_bytes()
+    assert Path("apps/web/public/favicon.svg").read_bytes() == mark_svg
     for theme in ("light", "dark"):
         for client in (desktop, page):
             client.locator(".os-theme select").select_option(theme)
             client.locator(f'html[data-theme="{theme}"]').wait_for()
+            mark = client.locator(".os-brand .testos-mark")
+            mark.evaluate("img => img.decode()")
+            assert mark.evaluate("img => img.naturalWidth > 0 && img.width === img.height")
             client.screenshot(animations="disabled")
+        desktop_mark = desktop.locator(".testos-mark").screenshot()
+        assert desktop_mark == page.locator(".testos-mark").screenshot()
         for selector in (
             ".model-rail",
             ".model-detail",
@@ -849,6 +856,22 @@ with sync_playwright() as pw:
     print("Web extension discovery, installation and compilation OK")
     home.locator(".wf-tile").filter(has_text="联合验证").click()
     panel=home.locator(".wf-sequence")
+    guided=panel.locator(".wf-guided")
+    guided.locator("summary").click()
+    assert "--generate create --records 1 --updates 1" in guided.inner_text()
+    guided.get_by_label("操作范围").select_option("delete")
+    guided.get_by_label("每条修改次数").select_option("4")
+    assert "--generate delete --records 1 --updates 4" in guided.inner_text()
+    guided.get_by_label("新记录数").select_option("2")
+    assert "--generate delete --records 2 --updates 1" in guided.inner_text()
+    assert guided.get_by_label("每条修改次数").locator("option").count()==1
+    assert not guided.locator("button").count()
+    for theme in ("light","dark"):
+        home.locator(".os-theme select").select_option(theme,force=True)
+        home.locator(f'html[data-theme="{theme}"]').wait_for()
+        assert guided.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+        guided.screenshot(path=f"work/sequence-guided-web-{theme}.png",animations="disabled")
+    guided.locator("summary").click()
     panel.get_by_text("编排操作并生成命令").click()
     for op, n in (("create", 3), ("update", 4), ("delete", None)):
         panel.get_by_label("操作类型").select_option(op)
@@ -863,6 +886,17 @@ with sync_playwright() as pw:
         assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
     panel.get_by_text("撤回最后一步").click()
     assert "--step delete" not in panel.inner_text()
+    field = panel.get_by_label("本机计划引用")
+    field.fill("text:"+"b"*63)
+    assert panel.get_by_text("保存计划引用", exact=True).is_disabled()
+    field.fill("text:"+"b"*64)
+    panel.get_by_text("保存计划引用", exact=True).click()
+    panel.get_by_text("text:"+"b"*64, exact=True).wait_for()
+    for theme in ("light","dark"):
+        home.locator(".os-theme select").select_option(theme,force=True)
+        home.locator(f'html[data-theme="{theme}"]').wait_for()
+        assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+    panel.get_by_text("重新配置",exact=True).click()
     panel.get_by_label("本机计划引用").fill("form:"+"a"*64)
     panel.get_by_text("保存计划引用", exact=True).click()
     panel.get_by_text("重新配置",exact=True).wait_for()

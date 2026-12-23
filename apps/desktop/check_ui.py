@@ -181,7 +181,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         if req["op"] == "pick":
             if probe_pick:
                 return str(folder / "mutation-example")
-            if {"--framework-only","--professional","--sequence"} & set(sys.argv):
+            if {"--framework-only","--professional","--sequence","--text-sequence"} & set(sys.argv):
                 return str(trial)
             if {"--ports-only", "--typed-only", "--no-suite-only", "--ux-only"} & set(sys.argv):
                 return str(trial)
@@ -231,6 +231,121 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         page.get_by_text(name, exact=True).first.click()
 
     page.locator(".os-app-tiles a").first.wait_for(timeout=30000)
+    if "--text-sequence" in sys.argv:
+        import sqlite3
+        from contextlib import closing
+        from http.server import BaseHTTPRequestHandler, HTTPServer
+        from threading import Thread
+
+        from testos_cli.local_fixture import Fixture, create
+
+        trial = Path(temp) / "text"
+        trial.mkdir()
+        os.environ["TESTOS_PROJECT_HOME"] = temp
+        program = Path("testing/form_example/text.py").read_text(encoding="utf8")
+        (trial / "adapter.py").write_text(
+            program.replace('FAULT = "none"', 'FAULT = "silent"'), encoding="utf8"
+        )
+        seed = trial / "seed.db"
+        with closing(sqlite3.connect(seed)) as db:
+            db.executescript("CREATE TABLE notes(ref INTEGER PRIMARY KEY,content TEXT);"
+                             "INSERT INTO notes VALUES(5,'Reference');")
+        key = create(trial, seed, create(trial, seed, "")["digest"])["fixture"]
+        survey = [sys.executable, "-B", "-m", "testos_cli.main", "browser-survey",
+                  key, "adapter.py", "brief", "writer", "/notes", "/add", "/change/{id}",
+                  "5", "notes", "ref", "--field", "memo=content", "--project", str(trial)]
+        local = dict(os.environ, PLAYWRIGHT_BROWSERS_PATH=str(folder / "modules/browsers"))
+        review = json.loads(subprocess.check_output(survey, env=local))
+        observed = json.loads(subprocess.check_output(
+            [*survey, "--approve", review["approve"]], env=local
+        ))
+        assert observed["status"] == "READY"
+        turns: list[str] = []
+
+        class LocalModel(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:
+                data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                assert data["model"] == "offline" and self.path == "/v1/chat/completions"
+                content = data["messages"][1]["content"]
+                private = ("ExampleOne", "ExampleTwo", "Reference", "memo", "/notes")
+                assert all(v not in content for v in private)
+                state = json.loads(content)
+                answer: dict[str, Any]
+                if "goal" in state:
+                    answer = dict(actions=[dict(operation="create", values=dict(f1="ExampleOne")),
+                                           dict(operation="update", values=dict(f1="ExampleTwo"))])
+                    turns.append("draft")
+                else:
+                    turns.append(state["available"][0])
+                    answer = dict(action=turns[-1], ids=state["pending"])
+                body = json.dumps(dict(choices=[dict(finish_reason="stop",
+                                      message=dict(content=json.dumps(answer)))])).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+        with HTTPServer(("127.0.0.1", 0), LocalModel) as service:
+            Thread(target=service.serve_forever, daemon=True).start()
+            page.set_default_timeout(18000)
+            try:
+                send(dict(op="models", action="save", model="offline",
+                          url=f"http://127.0.0.1:{service.server_port}/v1"))
+                page.locator(".os-rail").get_by_text("新建测试",exact=True).click()
+                page.locator(".wf-tile").filter(has_text="联合验证").click()
+                panel = page.locator(".wf-local")
+                panel.get_by_text("选择工程目录",exact=True).click()
+                panel.get_by_label("配置方式").select_option("sequence")
+                panel.get_by_label("表单类型").select_option("text")
+                goal_field = panel.get_by_label("测试目标", exact=True)
+                goal_field.fill("Create a fictional note")
+                panel.get_by_text("预览请求",exact=True).click()
+                panel.get_by_text("确认发送",exact=True).wait_for()
+                goal_field.fill("Create and edit a fictional note")
+                assert not panel.get_by_text("确认发送",exact=True).count()
+                panel.get_by_text("预览请求",exact=True).click()
+                panel.get_by_text("确认发送",exact=True).wait_for()
+                assert not turns
+                panel.get_by_text("确认发送",exact=True).click()
+                panel.get_by_text("ExampleTwo",exact=False).first.wait_for()
+                panel.locator(".wf-form-source").evaluate("el=>el.scrollIntoView({block:'center'})")
+                for theme in ("light","dark"):
+                    page.locator(".os-theme select").select_option(theme,force=True)
+                    page.locator(f'html[data-theme="{theme}"]').wait_for()
+                    assert panel.evaluate("el=>el.scrollWidth<=el.clientWidth+1")
+                    page.screenshot(path=f"work/text-desktop-{theme}.png",animations="disabled")
+                panel.locator(".wf-form-source").get_by_text("核对并绑定计划",exact=True).click()
+                panel.get_by_text("计划已固定",exact=False).wait_for()
+                click("预览并执行")
+                audit = page.locator(".wf-review")
+                audit.locator(".wf-local-scope").filter(has_text="ExampleTwo").wait_for()
+                assert "memo = ExampleOne" in audit.inner_text()
+                assert audit.get_by_text("运行工作流",exact=True).is_disabled()
+                assert turns == ["draft"]
+                audit.locator("input[type=checkbox]").check()
+                click("运行工作流")
+                reports = page.locator(".wf-result[data-state=review]")
+                report = reports.filter(has_text="SQLite").first
+                report.wait_for(timeout=65000)
+                assert "修改 · BLOCK" in report.inner_text()
+                assert "update.visible_result" in report.inner_text()
+                assert "update.saved_text" in report.inner_text() and Fixture(trial, key).matches()
+                assert "数据库中的记录与提交内容不一致" in report.inner_text()
+                report.locator(".wf-local-read summary").click()
+                report.get_by_text("重新核对证据").click()
+                report.get_by_text("原始证据已核对",exact=False).wait_for()
+                assert turns == ["draft", "fill", "submit", "fill", "submit"]
+                print("Desktop text plan, packaged bridge, BLOCK, restored and rechecked", turns)
+                page.screenshot(path="work/text-desktop-result.png",animations="disabled")
+            except BaseException:
+                print(page.locator("main").inner_text()[-1000:])
+                page.screenshot(path="work/text-desktop-error.png",animations="disabled")
+                raise
+            finally:
+                service.shutdown()
+        browser.close()
+        raise SystemExit(0)
     if "--sequence" in sys.argv:
         import asyncio
         import shutil
