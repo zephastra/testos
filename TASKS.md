@@ -6,8 +6,32 @@
 
 ## W4 专业测试
 
+- [x] W4 运维维护 · [隔离官网与 TestOS 生产网络](docs/implementation-status.md#w4-site-isolation)。已核对公网资源、服务别名、Web 重建、原有数据卷和启动配置。未停机重启整个官网或公共代理。
+
 - [x] W4.P4 / P9 [本机限定范围](docs/implementation-status.md#w4-form-compiler)。已核对来源、生成步骤、独立规则、跨记录状态、越权与恢复、客户端与开源对照。模型建议 5/6 匹配，1 次无有效响应。
-- [ ] W4.P4 / P9 未覆盖的纯文本结果验证和独立项目验收。保留 Flaskr 自动提交未执行及 Trac、Excalidraw 资源缺口。项目方提供副本、角色、预期和复核人后恢复独立试用。
+- [x] W4.P4 / P9 [纯文本记录的本机验证](docs/implementation-status.md#w4-browser-case)。服务端分配键、独立回读、权限与恢复、可复用步骤、布局变化后人工重审、MCP 核对。保留早期数值流程在 Flaskr 上未执行的结果。
+- [x] W4.P4 / P9 [逐轮浏览器决策的本机验证](docs/implementation-status.md#w4-ui-explore)。通用手势、结构提示、核准范围内选择与离线复核。6 次虚构场景模型决策和离线对照完成。Django Admin、Datasette 在核对依赖后两轮各核验 13/108 个控件，保留原始失败及未覆盖项。
+- [x] W4.P4 / P9 [原页面控件覆盖与复原](docs/implementation-status.md#w4-ui-coverage)。同预算核验 24/108。分批扩展三轮各 46/108，含 3 项已声明的主题切换。仅结构生成 43/108。旧记录复核、去重与越界拦截通过。
+- [x] W4.P4 / P9 [控件前置条件与约束数据的本机验证](docs/implementation-status.md#w4-ui-paths)。两个前置操作加一个目标的分层回放只在隔离样例通过。开源适配器复查到 1 条启用条件与 2 个窄屏控件，不增加桌面计数。
+- [x] W4.P4 / P9 [字段用途建议与可复核试填](docs/implementation-status.md#w4-field-review)。4 组虚构模型建议与本机冲突处理符合预设。两套开源副本各轮 14 个可试填字段均已操作并复原，仅 2 项可从原生声明识别用途，12 项待澄清。未在开源应用中提交表单。
+- [x] W4.P4 / P9 [独立预期与逐条回读的本机验证](docs/implementation-status.md#w4-record-readback)。受管表单每步核对页面、接口和 SQLite 的完整整数明细。相同合计下的展示错配、缺证停步、跨记录操作、恢复与原失败复测已验证。
+- [x] W4.P4 / P9 [字段澄清、动态约束与生成步骤的本机验证](docs/implementation-status.md#w4-context-plan)。按已核对的表单生成 v4 草案，缺预期不提交。两轮各试填并还原 14 项。原有 12 项用途不明，新一轮仍有 11 项不明。真实模型歧义组不可用。
+- [x] W4.P4 / P9 [带上下文的逐步试填和续测](docs/implementation-status.md#w4-form-agent)。虚构表单完成同预算首轮对照并保留两次回复格式失败。短标签组续测成功。默认模型实际参与本机 Django Admin 的 2 次可逆试填。未提交表单。
+- [x] W4.P4 / P9 [外部 Agent 逐步检查与离线复查](docs/implementation-status.md#w4-agent-session)。两次真实 Codex 会话均检出同一合成故障，客户端事件保留 REVIEW。两套开源副本由脚本调用会话，复核并还原 43/108。保留续测前的 38/108 和未测原因。
+- [x] W4 公开仓库入门维护。两分支中英文说明、30 秒回放、首次失败与修复后复测已核对。[发布范围与检查](docs/implementation-status.md#w4-agent-paths)。流量变化未评估。
+- [x] W4.P4 / P9 [外部 Agent 控件依赖检查](docs/implementation-status.md#w4-agent-paths)。本机验证逐层复核、重新批准、恢复和离线核对。两套开源副本复查了 7 个前置操作，1 个表单动作变为可用，未执行。去重后仍为 43/108。
+- [x] W4 维护 · [层叠 T 与桌面打包检查](docs/implementation-status.md#w4-brand-t)。统一两端的品牌标志、浏览器标签和 Windows 图标，补齐本地打包依赖。
+- [x] W4.P4 / P9 [未验证控件的原因复查](docs/implementation-status.md#w4-gap-review)。在两套本机副本上复核 11 项隐藏、3 项禁用、5 项缺少按钮预期。旧报告可回查，状态变化不计入已测。
+- [x] W4.P4 / P9 [结构配对、受约束的多步计划与跨端交接](docs/implementation-status.md#w4-guided-ui)。同一清单两轮各 45/108，含 2 个新核验的导航开关。独立 PyDoc 清单两轮各 12/142。受管连续表单、历史比较、本机 EXE、Web 引用与离线交接已核对。
+- [x] W4.P4 / P9 [Local client reply checks, control relationships and review templates](docs/implementation-status.md#w4-client-replies). All 10 new replies matched local evidence. Both isolated runs reproduced 45/108. The incomplete local template cannot create an executable reference.
+- [ ] W4.P4 / P9 Strict Codex acceptance remains open. Preserve both 0/4 series. The new series had zero connection errors and 18 unverified tool events. The maintainer needs an independently attributable client trace or a supported direct-call mode before rerunning the same strict check. Do not retry unchanged sessions.
+- [x] W4.P4 / P9 [Reversible menu prerequisites and offline comparison](docs/implementation-status.md#w4-menu-prerequisites). Two local trials each confirmed two supplemental openers, four distinct visible links and an enabling path for one of three disabled form commands. No menu destination or form command was invoked. The original score remains 45/108.
+- [x] W4.P4 / P9 [Conditional menus and paired lists on disposable views](docs/implementation-status.md#w4-view-conditions). Two final local trials each reproduced eight recovered checks in five states. Two menu entries became visible in separate variants. A populated list enabled one command on load and selecting its item enabled another on the edit page. The original add page remains separate. No menu destination or form command was activated. Original coverage remains 45/108.
+- [x] W4.P4 / P9 [Model-directed submissions on two disposable copies](docs/implementation-status.md#w4-directed-submissions). The default model drafted samples and decided when to fill and submit. Four posts, one injected silent edit caught, both databases restored and both receipts verified offline. Desktop bridge and Web reference handling checked separately. Original coverage remains 45/108.
+- [ ] W4.P4 / P9 Review whether an agent can use the anonymous counts to choose a useful first step or request missing context on isolated, ambiguous controls. Compare with the same options without counts and keep unobserved dependencies, the two icon-button warnings and console event open. Preserve the 63 original gaps separately from supplemental checks, theme checks and PyDoc. Additional pages, queries and writes require owner approval. Business actions also require independent expectations and resettable data.
+- [ ] W4.P4 / P9 复查带图组的第二步与不同模型在同一来源下的表现。原额度已用完，须由用户授权新的目标模型与额度后恢复。不将离线模拟计为真实能力。
+- [ ] W4.P4 / P9 在获准的可恢复副本上核对陌生字段与独立业务预期。结构核验已超过本机 40% 检查点。字段语义与业务正确性分开验收，保留原始未知和模型失败记录。缺证不得判为业务通过。
+- [ ] W4.P9 独立项目试用。模型未接入真实业务项目。含单独声明的历史对照仍有 62 项未核验，保留 Trac、Excalidraw 等缺口。项目方提供授权可恢复副本、角色、独立业务预期和复核人后恢复。
 
 <a id="w4-professional"></a>
 

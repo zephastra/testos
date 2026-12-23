@@ -1,6 +1,350 @@
 # TestOS 实现状态
 
+<a id="w4-site-isolation"></a>
+
+### 2026-12-23 · W4 生产维护 · 官网与 TestOS 网络隔离
+
+生产主机使用非 root Podman 5.8 和 podman-compose 1.5，TestOS 应用版本保持在 `b1e198143bcb`。迁移前两个 Web 都在官网网络注册了 `web`。官网已指定 `zephastra_web`。TestOS 改用[独立网络与专用代理入口](operations.zh-CN.md#zephastra-ingress)，修正旧镜像内 favicon 的读取权限。更新了两侧 Compose、开机启动及发布脚本。没有运行数据库迁移。
+
+用临时副本验证新入口后再切换。重建 TestOS Web 后地址改变，代理解析到新容器。期间官网 Web、公共 Nginx 以及 TestOS 后端的容器标识和启动时间均未改变。移除临时副本后，专用入口仅有 Nginx 和 TestOS Web，官网网络只有一个 `web`。主机回源连续 5 轮通过，外部 HTTPS 连续 3 轮核对两站标题、原图、48 和 96 像素图片、两站 favicon、API 和扩展索引。旧空闲 worker 在 40 秒后被强制停止，无运行中任务，新 worker 可读取两条已完成记录。
+
+主机私有备份 `~/deploy/testos/backups/network-isolation-20261223` 保存迁移前配置、数据库备份、证据归档和核对记录。数据库实例标识、数据导出摘要和证据文件摘要一致。官网按现有生产组合配置模拟单独重建 Web，仅命中官网 Web。未重启整套官网，未执行新业务版本发布。两站仍共用公共代理，停用代理会同时中断两站。恢复 W4.P4 / P9 原有范围，未变更产品验收状态。
+
 <a id="w4-professional"></a>
+
+<a id="w4-directed-submissions"></a>
+
+### 2026-12-23 · W4.P4 / P9 · Live model decisions and independent write checks
+
+Windows, CPython 3.12.11, Chrome for Testing 159.0.8154.6.
+[Workflow and replay](local-form.md#model-directed-text) · [Trial](../scripts/oss_ui/check_directed.py).
+
+Both fresh copies used the same fictional create-and-edit goal. The default model used
+five calls per copy, ten of twelve authorized. One call proposed the operations and
+distinct inputs. Four calls chose fill, submit, fill, submit after browser observations.
+Chromium generated each native form request offline. The existing local transport
+delivered the checked body to the application. Every submission triggered a fresh
+listing read and an independent SQLite projection. The model received no input
+values, page content, paths, project files, account data or screenshots.
+
+| Isolated target | Create | Edit | Recovery | Decision |
+| --- | --- | --- | --- | --- |
+| Flaskr at `22d924701a6a`, two controls per form | 302, page and database matched | 302, both matched | RESTORED | PASS |
+| TestOS text fixture with silent edit fault, one control per form | 303, both matched | 303, both stale | RESTORED | BLOCK |
+
+No new upstream defect was confirmed. The local trials used an existing trusted
+adapter, predefined test role, public routes, field mapping, record key and persistence
+expectation. The survey was offline. This check does not establish autonomous
+onboarding, login, scripted forms, deletion or arbitrary business rule inference.
+The original Django Admin and Datasette views were untouched. Coverage remains
+45/108 with 63 gaps. Strict Codex attribution, external P9 and clean Windows remain open.
+
+Local evidence is under `work/w84`. See `summary.json`, the two `first-*-live.log`
+files, `budget/attempt-*.json` and the two `first-*-offline.log` files. All ten
+outbound observation fingerprints matched the two runs, whose original snapshots
+remain under `work/w64/w84-first-{upstream,silent}`. Both verdicts and restored
+fixtures were checked offline. No release decision was made.
+
+The focused local suite recorded 80 passed and three optional k6 skips in `core.log`.
+Eight of those cases passed again after the final comparison guard in `directed-final.log`.
+The early-submit negative control initially expected a restore. No POST occurred,
+so the correct evidence was UNCHANGED. Packaging initially missed menu_probe and
+view_context. Both are now included. Shared UI checks, both builds, desktop types
+and `check_web_models.py` passed. The built desktop frontend with packaged Python
+bridge used a loopback model simulator in Edge at 1220×800. The test invalidated
+a changed goal, reviewed actual samples, required confirmation, observed BLOCK,
+restored and reopened the result. Both themes were checked on desktop and Web.
+Web accepts a pinned reference only. The EXE startup and local team window were
+smoke-tested separately. No paid model call came from the native EXE.
+See `desktop-final.log`, `web-check-final.log`, `pack3.log` and `native-final.log`.
+
+<a id="w4-view-conditions"></a>
+
+### 2026-12-23 · W4.P4 / P9 · Conditions for hidden menu entries and disabled commands
+
+Windows, CPython 3.12.11, Chromium 159.0.8154.6, desktop light profile.
+[Decision and rollback](adr/0074-view-conditions.md) · [Reproduction](../scripts/oss_ui/README.md#verify-view-conditions).
+
+The CLI and local agent tool can bind a reversible list selection or menu opening to
+anonymous counts in one reviewed view. The browser checks the counts again before
+acting and after restoration. The only extra page and presentation parameter were
+approved for disposable local copies. The fixture prepared an unattached group and
+synthetic data before serving read-only requests. The adapter used the first offered
+ID in each round. These results measure the tools, without a model choosing actions.
+
+| Local state | Recovered gestures per run | Observed effect |
+| --- | ---: | --- |
+| Datasette 0.65.1, two populated columns | 2 | Four distinct links visible across two menus, matching the saved first steps |
+| Same columns, one blank cell | 2 | Five links visible, including the filter for nonblank rows |
+| One column hidden | 1 | Three links visible, including the command to show all columns |
+| Django Admin 5.2.20, empty destination list | 1 | Selecting a source option enabled the add button. Both removal commands stayed disabled |
+| Same edit page, one assigned item | 2 | Remove all was enabled at load. Remove became enabled after selecting that item |
+
+The two edit views started with zero highlighted options. An assigned item and an
+active selection are different conditions. A separate DOM read identified the controls.
+The edit page and the original add page have different ordinals. Only the paired-list
+structure and first selection effect were compared. The edit-page observations give
+no execution credit on the add page. The six catalog links appeared across different
+states. None was followed. No form command was clicked or submitted.
+
+Local evidence under `work/w83/` includes the earlier `first` and `second` trials
+and the final `final1` and `final2` trials. The final offline comparison in `final.log`
+checked both fresh runs against each other and the neutral controls against
+`work/w82/menus2`. Each final run had eight successful gestures with recovery.
+`original-dashboard.log` and `original-catalog.log` rechecked the earlier histories.
+The baseline remains **29/62 + 16/46 = 45/108** with 63 unverified controls.
+Supplemental openers, declared theme checks and PyDoc remain separate.
+
+Both dashboard states retain `REVIEW`. Each has two possible clipping findings
+and one console error. A read-only follow-up in `review2.log` found background icons
+and a negative text indent on both 24 px buttons. The console error matched browser
+policy terms. These observations do not confirm a defect or justify suppressing the
+findings. The initial diagnostic stopped during browser setup (`review.log`).
+
+The first changed-view test blocked the action but lost the inventory needed for
+offline explanation (`focus.xml`). The fix preserves the changed inventory and records
+`view_changed` with zero operations (`drift.xml`). Tests also covered changed counts
+after a gesture, private cells, parameter mismatches and offline replay without the
+parameter. The scoped regression suite passed 151 tests with zero skips
+(`regression.xml`). Ruff passed and mypy checked 275 files (`types2.log`).
+
+Business submissions remain `NOT_RUN` and business results `INCONCLUSIVE`.
+No external AI, live client, customer site or Web/EXE acceptance was run.
+The strict client gate remains open. The next check is whether anonymous context
+helps an agent choose an action or ask for clarification under the same permissions.
+
+<a id="w4-menu-prerequisites"></a>
+
+### 2026-12-23 · W4.P4 / P9 · Hidden menus and first-step comparisons
+
+Windows, CPython 3.12.11 and Chromium. Local evidence in `work/w82/`.
+[Decision and rollback](adr/0073-menu-prerequisites.md) · [Replay instructions](../scripts/oss_ui/README.md#verify-menu-prerequisites).
+
+The CLI and anonymous agent tool now support an opt-in check for standalone column-header
+icons on isolated copies. The browser measures which original links appear, dismisses the
+menu with a synthetic body click and verifies the restored state in a fresh context.
+The offline coverage report lists disabled commands with the paths that enabled them.
+It can compare first-level effects across independently verified histories with matching
+plans and environments. It does not replay checks or transfer prior results.
+
+| Read-only fixture | Original controls verified in each trial | Additional openers | Distinct links revealed | Repeated first-step checks |
+| --- | ---: | ---: | ---: | ---: |
+| Django Admin | 29/62 | 0 | 0 | 6 |
+| Datasette | 16/46 | 2 | 4 | 5 |
+
+The script used the local agent interface, with the first offered action chosen at each turn.
+Both `menus1` and `menus2` reproduced the original 45/108 after comparison with
+`work/w81/context2`. See `final-dashboard.log` and `final-catalog.log`. On catalog page 2,
+icon 0 exposed links 23 and 24. Icon 1 exposed 23 through 26. Links 27 and 28 stayed
+hidden. Six observed pairs describe four distinct links. No link in the menu was followed.
+On dashboard page 2, selecting options at control 17 enabled command 19. Commands 20 and
+23 had no observed enabling path. An empty list in the same form does not establish a
+cause. All three commands remained outside the grant.
+
+The first catalog session (`first.log`) stopped without a receipt because the new gesture
+was missing from the transition map. The first isolated test (`first.xml`) also found a
+missing offline action type. Both original failures were retained. After registering the
+gesture, the focused tests and local copy runs succeeded. A separate synthetic trial
+detected a missing menu entry despite identical initial controls. Earlier `work/w80/third`
+and `work/w81/context1` and `context2` reports still replayed. No paid model, live client,
+public site, business submission or Web/EXE acceptance was run. Business results remain
+inconclusive. The separate strict client gate remains open.
+
+**Failure history.** The wider regression run (`regression.xml`) had 142 passes and one
+incomplete nested-dialog interaction. The original browser record had no exception category.
+The cause remains unknown. New exercise records retain a bounded interruption category,
+phase and depth without exception text. The original case and an intentionally obstructed
+opener passed their checks (`dialog.xml`). The obstruction recorded a timeout with zero
+coverage credit. No timeout, retry policy or success criterion changed. Offline replay of
+the earlier `work/w81/offline-path` and `offline-batch` trials verified both pairs of restored
+checks and detected the injected mismatch. The final rerun passed all 144 checks
+(`final-regression.xml`). It covered UI exploration, maps, role sessions, asset drafts,
+browser tours, form agent rules and client event checks. Ruff and mypy passed
+(274 files checked by mypy).
+
+<a id="w4-client-replies"></a>
+
+### 2026-12-23 · W4.P4 / P9 · Client evidence, control context and review templates
+
+Windows, CPython 3.12.11, Chromium, k6 and Codex CLI 0.180.0-alpha.5. Local evidence is under `work/w81/`. [Decision and rollback](adr/0072-guided-ui-and-form-checks.md) · [Replay instructions](../scripts/oss_ui/README.md#recheck-client-replies-and-control-context) · [Review file](local-form.md#根据已发现的表单自动生成步骤).
+
+**Strict client result remains 0/4.** Six isolated Codex CLI attempts used only synthetic tasks and anonymous controls. The first HTTP read probe (`read-http`) had no connection errors and two extra tool events. The direct-model probe (`read-direct`) stopped before any TestOS call with an unclassified error. The bundled and account catalogs differed. The account listed only code-mode clients. No application default or user configuration was changed.
+
+In four subsequent HTTP sessions the harness reconstructed the expected replies from the approved local check. The CLI reply digests matched in order. Each client emitted additional `exec` events with a name but no status or parent reference. The [CLI event schema](https://github.com/openai/codex/blob/main/codex-rs/exec/src/exec_events.rs) distinguishes generic attempts from command and MCP events. Their purpose remains unverified. No exceptions were added to the gate.
+
+| Independent trial | Saved stage | Matching replies | Connection errors | Extra events |
+| --- | --- | ---: | ---: | ---: |
+| Initial exploration | `initial/0` | 3/3 | 0 | 5 |
+| Approved prerequisite after a scripted first stage | `handoff/1` | 3/3 | 0 | 5 |
+| Resume after a scripted budget stop | `resume` | 3/3 | 0 | 5 |
+| Read after the fixture stopped | `read-receipts` | 1/1 | 0 | 3 |
+
+The first stage stopped at the strict gate. There was no successful two-live-session chain. Resume detected the deliberately rewritten field, retained the failure and verified recovery. Offline trials `offline-path` and `offline-batch` passed. The original `work/w80` trials retain 20 connection errors and lack reply digests. Two older path prompts also differ from the current prompts. The first offline comparison failed on that difference. The final `verified-replay.json` separates both prompt mismatches from the remaining event failures. All eight strict failures reproduced. The [HTTP setting](https://developers.openai.com/codex/config-reference/) was confined to the harness. This comparison does not establish a general network fix.
+
+**Control review.** The scripted local Django Admin and Datasette runs in `context1` and `context2` were compared with `work/w80/third` using `scripts/oss_ui/compare_control_context.py`. Only the opt-in context flag changed in the plans. Both runs reproduced 29/62 and 16/46, respectively. See `compare-dashboard.log` and `compare-catalog.log`. No upstream submissions or paid semantic decisions were made. Of 11 hidden controls, eight shared three blocking containers of sizes 1, 1 and 6. Three disabled buttons were form commands in a form with one empty list. Only one enabling event was observed. The list does not prove causation. The verified total remains **45/108**, leaving 63 gaps.
+
+**Local business review.** With `form-plan --generate`, the optional `--review-template` writes a new local JSON file with known mappings and sample inputs. A reviewer supplies independent HTTP status codes, stored values and page/API mappings. The existing expectations importer rejected incomplete files and accepted the completed transformed-value example without executing it. No inference of business correctness or approval is implied.
+
+**Regression evidence.** `browser.xml` (80), `forms.xml` (91) and `retest.xml` (11) contain 182 distinct passing tests. The first client subset skipped the load fixture until the local k6 flags were supplied. The rerun included the bounded loopback test. The final client subset in `client-replay.xml` repeats 10 tests and is excluded from the total. Ruff passed and mypy checked 272 files. No Web/EXE integration of the new options, independent customer trial, public ERP run or WorkBuddy session was attempted. Phase 4 remains active. See [open tasks](../TASKS.md).
+
+<a id="w4-guided-ui"></a>
+
+### 2026-12-22 至 23 · W4.P4 / P9 · 控件配对、分批续测和连续明细检查
+
+Windows 本机，CPython 3.12.11、Chromium、WebView2。沿用 Phase 4 顺序。[范围、兼容与回退](adr/0072-guided-ui-and-form-checks.md) · [脚本](../scripts/oss_ui/README.md#配对导航与续测复现) · [表单用法](local-form.md#根据已发现的表单自动生成步骤)。以下路径相对于本机仓库，受管副本和原始证据留在本地。
+
+**原清单。** 用相同七个页面、视口、控件结构和静态资源，在新发现计划中明确启用导航配对。脚本选择授权候选，无模型决策、无主题声明。首轮动作缺少状态类型映射，中途停止，保留 `work/w80/first.log` 和 `first/`。修正后 `second/` 与 `third/` 均为 Django Admin 5.2.20 的 29/62 和 Datasette 0.65.1 的 16/46，合计 **45/108（41.7%）**。相对旧 43 项保留原核验，新增两项均实测了导航折叠与重新展开。历史上含单独声明的 46 项另列，不相加。复核见 `work/w80/recheck.py`、`final-comparison.log` 和 `legacy.log`。
+
+- 63 项未核验中，19 项页面未登记、13 项表单动作、11 项隐藏、7 项查询、4 项外部链接、3 项禁用、3 项按钮缺独立预期、2 项链接效果不明、1 项无可选项。禁用项中只观察到 1 项启用，未提交。纯结构覆盖达到本机 40% 检查点。结果不代表业务通过。
+- 新会话能提示检查目的、同组字段、可用用途依据和需澄清的地方。缩短合成姓名以适应 6 字符上限的浏览器试填与还原已核对。原清单 14 个表单控件中，本轮脚本不提供用途建议，仅 1 个记录为已识别，13 个仍需澄清。未进行另一轮付费语义模型对照，不据此宣称原模型的 3/14 有改善。
+
+**独立应用。** 在未改动的 Flaskr 副本中两次核对服务端分配的同一记录、修改、删除、复原和种子数据，见 `work/w64/w80-repeat/index.json` 与 `work/w80/flaskr.log`。另用 CPython 自带 PyDoc 的固定渲染页面验证迁移。首轮深度为零且清单含无直接链接的模块，仅 1/3 页，第二轮脚本从错误的报告类型读取提交状态，两次均保留为未完成。换用明确相连的数学模块、主题和关键词页及既有会话报告后，`work/w80/pydoc3/` 两轮均载入 3/3 页，独立浏览器清点与 TestOS 均为 142 个控件。两轮各核验 12 个，未测 108 个带查询链接、12 个目标不明、6 个表单动作、4 个超范围链接。仅允许固定的本机 GET，未开放通用文档服务器。约 4 秒为启动及盘点耗时，不含适配开发，不能视为首次接入总成本。
+
+**连续表单。** 明确选择操作范围后，可为一条新记录安排多次不同值修改，或对两条新记录交错操作。每份计划最多六步。页面、接口与受管 SQLite 明细分开核对。同计划复测离线比对原失败，保留缺失证据和未执行步骤。EXE 与 CLI 共用生成和注册，缺独立预期或映射不签发可运行引用。Web 提供相同操作范围、命令生成和引用保存，仅桌面或本机命令能访问副本。实际 EXE 在合成副本上执行新增、两次修改、删除，四步均通过三处核对，数据恢复并经只读工具回查。未接入任意网站写入。
+
+**客户端仍待复核。** `work/w80/path-offline3/` 及 `offline-final/` 通过离线握手、分批、恢复和注入错误检查。首次离线脚本将有长度约束的控件误作普通文本，保留 `path-offline.log`，后续要求核对必填、短值、合法长度及恢复。真实 Codex 使用四场独立虚构任务，每场仅有匿名控件和合成结果。首轮、由脚本首轮交接的前置条件复放、由脚本首轮交接的预算续测、停服后的只读复查，记录分别为 `path-client/0`、`handoff/1`、`approved-after`、`approved-read` 下的 `client.json`。10 次预期 MCP 调用均完成，预算续测识别了故意改写输入的故障，恢复成功。每场均出现 5 条连接错误和额外的 `tool:exec` 事件，**严格客户端检查 0/4 通过**。首个双会话脚本在首轮失败后即停止，无连续两次真实客户端通过的结论。不能用工具完成记录代替完整事件核验。无需继续消耗额度重试同一环境。
+
+**本机回归。** `work/w80/{nav,controls,forms,fit,ret}.xml` 按测试类与名称去重 224 项通过。仓库 Ruff 与 272 个 Python 源文件类型检查通过。共享界面检查、两端构建、桌面类型检查、深浅主题及本机安装、回退和卸载保留数据通过。见 `work/w80/` 下 `web1.log`、`native1/sequence.json`、`native1/draft-*.png`、`setup.log` 和 `package.txt`，本机构建 1797954344446090600。测试并非全仓集成，未覆盖干净 Windows、真实 ERP、独立用户或 WorkBuddy。独立试用条件及下一项仍见 [任务清单](../TASKS.md#w4-professional)。
+
+<a id="w4-brand-t"></a>
+
+### 2026-12-22 · W4 维护 · 层叠 T 与桌面打包
+
+采用用户选定的[层叠 T](../packages/ui/testos.svg)。官网首页、登录页、Web 与桌面工作台共用一个标志组件，中英文 README 引用同一源文件。装好 Web 依赖后运行 `node scripts/build-icons.cjs` 更新网页标签和 Windows ICO。主程序、安装器与维护工具共用 16 至 256 像素的 10 档图标。保留运行状态和业务操作图标。
+
+Windows 本机验证记录位于 `work/brand-t/`。两端构建、共享检查和深浅主题标题栏图标比对通过，见 `web-final.log`、`clients.log`、`index.png`、`login.png`。首次打包因缺失 `testos_gui.affordance` 失败。补齐六个运行依赖并增加导入检查。构建 1797950309292664500 已核对三份程序的嵌入图标、隔离安装与回退、卸载保留数据、原生启动、模拟团队窗口及本机模拟模型，见 `icons.log`、`setup.log`、`native.log`、`release-personal.log` 与 `release-ui.log`。仅本机验证，未覆盖用户现有安装或发布线上版本。
+
+<a id="w4-gap-review"></a>
+
+### 2026-12-22 · W4.P4 / P9 · 未验证控件的原因复查
+
+Windows 本机，Python 3.12、Chromium。新增 [`ui-explore --coverage … --review-gaps`](../scripts/oss_ui/README.md#离线核对未验证的控件)，按原始控件关联已核对的操作与状态变化。新增原因只用于解释。旧发现记录缺少细分原因时显示 `unknown`，不传入该选项时保持原覆盖报告。旧记录、批准范围与执行条件未变。
+
+- 同一组 7 个登记页面复跑。Django Admin 27/62，Datasette 16/46，原清单与本轮未验证控件逐项相同。11 个隐藏控件中 8 个由上级元素隐藏、2 个自身隐藏、1 个被容器裁切。3 个禁用控件都有原生禁用属性。勾选一个复选框后观察到其中 1 个变为可用，因属于表单操作未触发。
+- 5 个按钮在本轮均缺少预期。另核对历史上同结构页面的独立声明，3 个位置有主题切换的操作及复原记录，另 2 个仍缺预期。没有跨批次沿用授权或增加分数。仅结构自动核验 43/108，未核验 65。未提交表单，业务结论仍为 INCONCLUSIVE。
+- 本机 `work/w79/` 的 `dashboard/gap-review.json` 和 `catalog/gap-review.json` 由 `recheck.py` 离线重算。`previous.py` 核对历史主题切换，`legacy.log` 记录旧批次复核。`review-tests.xml` 为 23 项选定回归通过，未跑全仓。无付费模型或真实客户端调用。
+
+<a id="w4-agent-paths"></a>
+
+### 2026-12-22 · W4.P4 / P9 · 前置操作、恢复与覆盖核对
+
+**公开仓库** · 简介、官网与 12 个主题已更新。本次 [main](https://github.com/zephastra/testos/actions/runs/51061993143) 和 [dev/next](https://github.com/zephastra/testos/actions/runs/51062623061) 的变更仅含两份 README 和两份 30 秒回放，自动检查均通过。回放采用已有的本机合成订单记录。主分支入门与订单示例相关测试 9 项通过。独立示例中，恰好 100 元触发原始 BLOCK，修复后复测 PASS，仍可查看原失败。尚无流量改善或独立试用结论。
+
+**仅本机开发工作区** · Windows、Python 3.12.11、Playwright 1.65.3、Chrome for Testing 159.0.8154.6。[决策与回退](adr/0071-ui-agent-session.md) · [用法](../scripts/oss_ui/README.md#agent-paths)。本机记录 `work/w78/summary.md`，在原仓库运行 `.venv/Scripts/python.exe -B work/w78/verify.py` 复核。
+
+- 外部 Agent 可从已批准的候选中尝试前置操作，观察哪些控件变为可见或可用。下一层须引用已复原的记录并重新预览批准。最多重放两个前置操作再核验一个目标。重放失败、控件变化或证据缺失时，未到达的目标不计入已核验。动态新增项单列。
+- 使用脚本在 7 个已登记页面逐步调用。Django Admin 5.2.20 复查 4 个前置操作，1 个表单动作被启用，仅记录变化。Datasette 0.65.1 复查 3 个。两个副本均未发现可在当前授权内继续的目标。新增核验 0，去重后分别为 27/62 和 16/46，合计 43/108，余 65 项。未提交表单，未确认业务成功。
+- 首轮离线核对发现，追加依赖检查后基线也引用了后续批次。另发现相对路径下续测复核失败。已修复引用列表共享和路径读取，保留两套原记录。在新目录重跑后，前后两组报告各自可独立重建，计数不变。
+- 本轮控件与权限相关 29 项、会话相关 7 项通过，含本机 MCP 标准输入输出客户端、隔离页面的多层依赖和失败保护。修复后其中 11 项重跑通过。规范检查和类型检查通过。未跑全库回归，未在真实模型、外部客户端、Web、EXE 或客户环境验收本次改动。下一步在原清单核对隐藏、禁用和按钮预期，任何扩权均需另行批准。
+
+<a id="w4-agent-session"></a>
+
+### 2026-12-22 · W4.P4 / P9 · 外部 Agent 逐步使用本机浏览器工具
+
+**仅本机限定范围已验证** · Windows、Python 3.12.11、Playwright 1.65.3、Chrome for Testing 159.0.8154.6。[决策与回退](adr/0071-ui-agent-session.md) · [用法与复现](../scripts/oss_ui/README.md#ui-agent)。本机记录 `work/w77/summary.md`，在原仓库运行 `.venv/Scripts/python.exe -B work/w77/verify.py` 离线核对。
+
+- `ui-agent` 让操作者先检查范围和共享内容，再给客户端一次性授权。客户端读取已观察的候选、选择下一项及可选用途，TestOS 限制样本和预算、执行和复原、核对回执并保留失败。拒绝范围外操作和旧轮次。预算用完后可在复核原记录并重新批准后继续。只读 MCP 可以离线复查一份固定报告。
+- 真实 Codex CLI 两组各一次，同一虚构任务和浏览器，预先指定检查顺序。受限 Playwright 对照组和 TestOS 组均观察到数量正确、单价未保留试填值，均复原 2/2。单价故障为人为注入。零中途人工纠正。前者 4 次工具调用、客户端 43.66 秒，后者 3 次、55.97 秒。两组准备方式不同，各有 5 个工具调用前的连接错误事件，均完成但保留 REVIEW。没有证明额外缺陷发现、提速或降本。最终返回的细分观察、只读复查和跨批续测仅在本机离线核对。
+- Django Admin 5.2.20 与 Datasette 0.65.1 的 7 个登记页面由脚本逐步选择，未向模型发送页面。第一轮 38/108，5 项未选。支持重新审批续测后在新一轮核验 27/62 和 16/46，合计 43/108（39.8%），14 个表单控件和 29 个导航控件均已复原。与原结构基线持平。65 项未核验，包括登记外页面 19、表单动作 13、隐藏 11、查询链接 7、缺按钮预期 5、外域 4、禁用 3、链接效果待核对 2、缺选项 1。无表单提交或业务通过结论。
+- 初次回归 154/155，Windows 默认编码读取 UTF-8 失败。测试改为显式 UTF-8 后复跑。合并新增和重跑结果，按同一用例最近一次结果去重共 193 项通过。规范检查、两种平台配置的类型检查及上一轮证据复查通过。当前入口为 CLI / MCP。Web、EXE、WorkBuddy、真实项目写入和独立业务验收均未验证。
+
+<a id="w4-form-agent"></a>
+
+### 2026-12-22 · W4.P4 / P9 · 表单上下文、逐步决策与单独续测
+
+**本机限定范围已验证** · Windows、Python 3.12.11、Chrome Headless Shell 159.0.8154.6。[决策与回退](adr/0070-form-agent.md) · [用法与复现](../scripts/oss_ui/README.md#field-agent)。本机报告 `work/w76/summary.md`，从仓库根目录运行 `.venv/Scripts/python.exe -B work/w76/verify.py` 离线核对。
+
+- 公开本机表单可单独批准短标签与分组采集，单页可另选遮挡后的截图。模型按批准范围选下一项，建议用途和独立核对方式。TestOS 约束试填值，复查控件和上下文，记录恢复并缩小候选范围。已实现一次重新审批的剩余项续测及离线同预算对比。
+- 虚构的两个同型输入框，离线均试填成功但用途未知。真实匿名组主动停止。短标签组与带图组首次各正确选择并复原数量字段，第二轮均未通过回复格式校验。保留失败。细化异常类别、明确返回值范围后，仅复查短标签组剩余的单价，试填并复原成功。不能由此推断旧回复的具体错误、图片增益或模型排名。
+- 默认模型共 8 次获准调用，其中 2 次用于 Django Admin 本机副本。10 个候选中实际选择名称和搜索，2 项均试填并恢复。名称用途来自模型，搜索有原生声明。Datasette 仅采集，未发送截图或调用模型。未提交表单或产生业务通过判定。原控件覆盖率不变。
+- 界面相关回归 159 项与追加 24 项按用例去重共 180 项通过，无跳过。规范检查和两种平台配置的类型检查通过。原 `work/w75` 证据可复查。另一个真实模型、陌生应用连续写入、独立业务判据、外部客户端及 Web / EXE 界面未验收。
+
+<a id="w4-context-plan"></a>
+
+### 2026-12-22 · W4.P4 / P9 · 字段澄清、动态约束与自动生成步骤
+
+**本机范围已核验，陌生应用自主验收未通过** · Windows、Python 3.12.11、Chrome Headless Shell 159.0.8154.6。[决策与回退](adr/0069-context-plan.md) · [试填](../scripts/oss_ui/README.md#context-field-review) · [生成步骤](local-form.md#context-plan)。本机记录 `work/w75/summary.md`，从仓库根目录用 `.venv/Scripts/python.exe -B work/w75/verify.py` 离线复核。
+
+- 字段可结合标准语义和搜索区域提出用途，提示冲突时追问。支持本机按匿名编号回答，仍需核对样本和独立预期。已验证异步范围改变、持续忙碌、声明漂移、越权拒绝和复原。仅观察稳定性，不重复点击。
+- Django Admin、Datasette 的相同 7 个页面上，两轮各试填并复原 14 个字段，未提交。核对历史两轮均只有 2 个用途建议，新两轮各 3 个，新增一个搜索用途，11 个未知。没有独立标签，不能计算准确率。控件复查共 46/108，含已声明的 3 次主题切换。仅结构生成 43/108，仍差 1 个达到 40%。62 个未验证。
+- 受管表单可按末步和记录数生成步骤。缺少独立预期或明细映射时仅返回问题。两组本机合成验证中，保存时按规则变换数值的三步通过，页面明细对调且合计正确的故障在首步被拦截，接口和数据库正确，后两步未执行。两次均恢复。另以原有文本流程复查 Flaskr，两轮均通过并恢复，未验证该应用的整数计划生成。
+- 默认模型两次仅用匿名虚构结构。明确语义组 3 项匹配，歧义组不可用，原记录无法定位原因。随后补充失败类别与离线建议，8 项错误处理回归通过。离线预设响应不能补作真实模型结果。
+- `ui.xml`、`business.xml`、`fields.xml`、`recheck.xml` 与 `context.xml` 按用例去重共 221 项通过，无跳过。规范检查与两种平台配置的类型检查通过，未在 Linux 上运行浏览器。保留首次样例冲突、错误基线和离线检查失败。未调用客户系统，未做独立客户端或 Web / EXE 界面验收。下一项需项目方提供获准的可恢复副本、角色、独立预期和复核人。
+
+<a id="w4-record-readback"></a>
+
+### 2026-12-22 · W4.P4 / P9 · 多步业务操作与逐条回读
+
+**限定范围通过** · Windows、Python 3.12.11、Chrome for Testing 159.0.8154.6。[决策与回退](adr/0068-record-readback.md) · [使用与复现](local-form.md#record-readback) · [示例规则](../testing/form_example/record-expectations.json)。本机证据在 `work/w74/summary.md`。本轮使用合成表单和人工编写的规则，无独立验收人。
+
+- `form-plan --expectations` 将独立预期、修订号和记录编号与每步操作一起固定。结果页、API 和受管 SQLite 副本分别核对完整键值对和目标行，保留原有数量、合计及恢复检查。既有 `form:` 引用可预览，审批后执行并回读每一步各来源的核对结果。未新增写入权限。
+- 同一故障下，页面把两条明细配反，合计依然为 12。原 v3 计划 PASS，新增 v4 检查首步 BLOCK。修复后以相同范围重审，三步 PASS，原始失败仍可复核。接口错配、错误持久化值均 BLOCK。起始重复键零提交，接口明细缺失在第一次提交后停止，两个场景均 INCONCLUSIVE。两条新记录按转换后的值交错执行六步，合计 5 → 19 → 33 → 27 → 21 → 13 → 5。最终 8 份报告中 7 次运行有写入且均 RESTORED，1 次 UNCHANGED。发布均 UNDECIDED。
+- `baseline.xml` 原有 87 项与 `final.xml` 专项 9 项均通过，无跳过。`types2.txt` 规范、Windows 和 Linux 类型检查通过。旧证据中 v2 五份、v3 四份完整记录可读，损坏原件及其复测拒绝。保留初次返回类型错误 `types.txt`、浏览器重复启动失败 `review.xml` 和修复后 `visibility.xml`。早期 `records.xml` 的接口缺失样例还缺少一次页面读数，原因未确定。加强断言后复测仅接口缺证，页面与数据库正确。
+- 限 1–6 步、至多 256 行完整整数明细及本机受管副本，未自动将用途不明的字段转为写入。未运行外部应用写入、真实模型、独立客户端或 Web / EXE 界面验收。下一项是在授权可恢复副本上由独立预期核对业务结果，保留 12 项字段待澄清和桌面覆盖缺口。
+
+<a id="w4-field-review"></a>
+
+### 2026-12-22 · W4.P4 / P9 · 陌生表单字段用途、试填与追问
+
+**本机命令行，限定范围核验** · Windows、Python 3.12、Playwright Chromium。[决策与回退](adr/0067-field-review.md) · [使用与复现](../scripts/oss_ui/README.md#field-review)。`ui-explore --goal forms --fields` 按原生类型和有限的自动填充声明给出用途建议、试填方式、需要独立核对的问题。可单独批准向模型提交匿名约束和操作者提供的公开短别名。相同外观的字段可能需要不同样本。冲突时保留未知。批准模型请求不批准浏览器操作，批准控件检查不批准保存。
+
+- `work/w73/paid/checks.json` 记录获准的 4 次虚构表单调用。两项相同数字约束配不同短别名，分别建议数量和金额。含糊别名保持未知。邮箱框配数量别名时模型给出数量，由本机规则拦截。无别名时仅保留有声明的用途。四组最终输出符合预设，未在真实业务页面调用模型。复用已存建议试填虚构页面，6 个控件全部恢复。没有提交，业务结论保留 `INCONCLUSIVE`。
+- `work/w73/oss1`、`oss2` 两次重新部署本机隔离样例。Django Admin 5.2.20 的 3 页和 Datasette 0.65.1 的 4 页共登记 108 个控件位置。本轮仅试填其中 10 + 4 个可复原字段，两轮各 14/14 完成控件检查及复原。未附加人工别名，原生声明只给出 2 个搜索用途，余下 12 项待澄清。保留两份地图的 `REVIEW`。没有新增已确认业务缺陷，也不增加上轮 46/108 的累计覆盖。`verify.py` 复核两轮顺序、摘要、动作、工具回执、恢复、旧地图、旧报告与模型结果，摘要见 `verified.json`。
+- `work/w73/fields1.xml` 首轮 22 通过、1 失败。字段自动填充声明变化时虽未操作，却过早返回且未保留原因。已修复，`fields3.xml` 23 项通过。最终合并回归 `combined.xml` 143 项通过，涵盖上述专项。`business.xml` 独立回读、合成数据、受控提交、跨记录与恢复 87 项通过。两组合计 230 项，无失败或跳过。 `types3.txt` 记录规范检查和 266 个源文件的 Windows / Linux 类型配置通过。未测试完整仓库、桌面或 Web 集成。
+- 自动发现与独立业务预期、跨页写入的关联仍待核对。独立项目试用等待项目方授权的可恢复副本、角色、预期及复核人。
+
+<a id="w4-ui-paths"></a>
+
+### 2026-12-22 · W4.P4 / P9 · 控件依赖、视口和受约束数据
+
+**限本机命令行** · Windows、Python 3.12、Playwright Chromium。[决策与回退](adr/0066-ui-paths.md) · [使用与复现](../scripts/oss_ui/README.md#paths)。支持从已批准的匿名发现提取前置操作和可见、启用、插入、选项变化，按证据逐层预览、核准、回放及逆序复原。最多两层前置加一个目标。加入桌面与窄屏观察对照、小数步长和固定字符组的浏览器边界样本。未提交业务表单，没有新增 Web、EXE、Agent 入口或付费模型调用。
+
+- `work/w72/final_verified.json` 和 `final_verify.py` 复核 `path1`、`path2`、`finalDesktop` 的登记清单、计划摘要、操作顺序、观察和回执。Django Admin 5.2.20 每轮核验 4 个前置控件，选中多选框后有一个原先禁用的按钮启用，属于表单操作，仅观察。Datasette 0.65.1 每轮核验 3 个前置控件。两者均未发现额外可自动回放的子目标。7 个控制位置均已在上一轮覆盖，不增加桌面分子。
+- `narrow1`、`finalMobile` 的 390 × 844 视图对比 1366 × 768 桌面，7 个登记页面结构可配对。Django 有 14 个控件位置在窄屏隐藏，窄屏核验 21/62。Datasette 窄屏多出可操作的排序与降序选择，核验 18/46。两轮窄屏各 39/108，单独统计。桌面仍沿用 W71 的 43 项结构生成、3 项人工声明。宽度导致的差异不直接定为缺陷。
+- `chains2.xml` 早期 8 通过、1 失败。闭合 details 内的子控件也可能有布局尺寸，已按展开状态和摘要区修正。`native.xml` 复测通过。`all.xml` 浏览器专项 118 项通过，含层级表单、动态插入不占原序号、选项卡、级联选择、漂移与网络拦截、历史地图、角色和百页合成巡检。进一步补强案例证据后 `critical.xml` 7 项重点复测通过，含同名选项值变化及缺失中间证据，部分重叠。`types4.txt` 规范检查与 264 个文件的 Windows / Linux 类型配置通过。未重跑全仓或原生桌面。
+- 自动回放到深层字段仅在隔离样例得到正向证据。两套开源应用的实际观察不能证明任意陌生页面、模型语义、数据持久化或完整业务验收。未新增确认的真实业务缺陷。独立试用仍等授权可恢复副本、角色、业务预期和复核人。
+
+<a id="w4-ui-coverage"></a>
+
+### 2026-12-22 · W4.P4 / P9 · 可复原控件与覆盖缺口
+
+**限定本机验证** · Windows、Python 3.12、Playwright Chromium。[决策与回退](adr/0065-ui-coverage.md) · [使用与复现](../scripts/oss_ui/README.md#coverage)。新手势和覆盖合并由命令行提供。用隔离的公开应用验证通用机制，预先准备了页面、静态依赖和本机环境。没有调用付费模型、客户系统或真实登录会话。没有新增 Web、EXE 或 Agent 入口。
+
+| 计数范围 | Django Admin 5.2.20 | Datasette 0.65.1 | 合计 |
+| --- | ---: | ---: | ---: |
+| 登记的 3 + 4 个页面 | 62 | 46 | 108 |
+| 旧版混合批次，各应用上限 12 | 9 | 4 | 13 / 108 |
+| 新版混合批次，各应用上限 12 | 12 | 12 | 24 / 108 |
+| 新版导航与表单分别批准，每批上限 32 | 30 | 16 | 46 / 108 |
+
+- `work/w71/verified.json` 从原始计划、选择记录、浏览器证据、恢复状态和审计回执重算。`work/w70/repeat2` 两份旧记录均可复核。`matched` 使用与旧版相同的发现计划、操作上限和无模型排序，两套应用均因预算停止。每轮计数按页面及控件位置去重，不将多轮结果相加。
+- 扩展检查 `first`、`second`、`third` 三轮发现页面的结构摘要、控件数和受控静态资源均与基线相同，三轮检查顺序及结果一致。每页每批上限仍为 10。每轮 25 项登记链接、4 项锚点、14 项表单交互和 3 项公开主题切换均核对复原。含适配器预置的 3 项为 42.6%，达到本机含人工声明的 40% 目标。仅结构生成的部分为 43/108（39.8%），未到 40%。主题预期和路由留在适配器。不能将提升全部归于算法，也不能推断任意应用的业务通过率。
+- `first` 将两个未授权按钮误归入其他测试类型，已修正。后两轮的原因和位置一致。62 项未核验中，19 项未登记目标、13 项表单操作、11 项隐藏、7 项查询链接、4 项外链、3 项禁用、2 项按钮效果未知、2 项特殊链接、1 项无可用选项。页面原有提示保留。没有确认新的真实业务缺陷。模拟菜单只改展开标记、实际面板未显示时能检出失败。
+- `work/w71/all1.xml` 首轮 105 项通过，1 项在汇总缺少操作类型的记录时报错。改从已核对的动作计划取类型后，`count2.xml` 10 项通过。新增弹出窗口拦截后 `focused.xml` 24 项通过，含旧失败、错页、目标漂移、跳转拦截、缺证、重复计数和 7 类可复原操作。两套有重叠，不相加。`types4.txt` 代码规范和 Windows / Linux 两种类型配置通过。未重跑全仓测试。独立验收、跨系统的连续写入和恢复仍须另行验证。
+
+<a id="w4-ui-explore"></a>
+
+### 2026-12-22 · W4.P4 / P9 · 逐轮浏览器决策
+
+**限定本机验证** · Windows、Python 3.12、Playwright Chromium。[决策与回退](adr/0064-ui-explore.md) · [用法和复现](../scripts/oss_ui/README.md#explore)。`testos ui-explore` 基于已核准的发现记录，按控件类型、必填项、表单分组和页面关系提供动作。每轮重新开页核对，复原后再发现。新增悬停、文本区滚动、内存文件选择与清空。执行结果、只读审计、原始浏览器证据可离线复核。没有新增 Web / EXE 入口。
+
+- `work/w70/verified.json` 核对 `repeat1` 和 `repeat2` 两轮本机适配器，发现计划摘要、顺序、结果和告警一致。Django Admin 5.2.20 加载登记的 3/3 页，已核验 9/62 个控件，Datasette 0.65.1 加载 4/4 页，已核验 4/46 个控件。每轮均为 13 项前端交互复原成功，95 项未核验。两轮不重复计算覆盖。保留两个页面的控制台错误、可能截断的文字与一个控件中心遮挡提示。未确认真实业务缺陷。
+- `work/w69/new4` 的两份发现均被资源范围阻断。新适配器核对脚本、样式及一枚图标，未改上游应用。`work/w70/initial` 记录额外图标缺口。`adaptive1` 的编辑器代理输入未复原，核查发现零高裁剪容器，驱动增加通用排除。`adaptive2` 的下拉框已还原但重新加载快照不同，查到上游页脚显示查询耗时。仅在该适配器的三个已知页明确声明既有 duration 规则并重审。`adaptive3` 的 Django 运行在第 7 项前遇到 5 次传输错误，保留为未完成，原因未确认。每轮人工配置路由、资源及预期，没有人工接入时间统计。开源应用使用离线调度。
+- `dry1` 和 `model` 为同一虚构页面的对照。用户批准的 6 次调用全部用完。模型只收到固定虚构目标、匿名动作、类型与状态。表单三次、悬停与滚动两次、选择附件一次，逐次复核均成功。只有三次存在多个候选，离线同样完成六项，不能推断模型优于本地排序。未传真实站点、凭据、截图、项目或输入值。模型试验早于裁剪判断修正，后续只对记录离线核验，未重新调用。
+- `work/w70/full1.xml` 在新增测试收集前默认回归 780 通过、127 跳过、1 警告。`legacy1.xml` 地图、会话与资源 14 项通过。`final_browser.xml` 共 83 项通过，包含本轮 14 项、百页合成地图、手势、漂移、网络拦截、时间波动与相对路径核验。 `types3.txt` 样式及 Windows / Linux 类型检查通过。套件有重叠，不能直接相加。
+- 仅限获准的本机隔离页面，未测试公网 ERP、生产写入、真实编码客户端或未登记页面。项目方提供可恢复副本、授权角色、独立业务预期和复核人后，继续 W4.P9 独立试用。
+
+<a id="w4-browser-case"></a>
+
+### 2026-12-22 · W4.P4 / P9 · 隔离浏览器的文本记录
+
+**结论** · Windows、Python 3.12、Playwright Chromium 的限定验证。CLI 已接入，MCP 只读回查。独立 P9 未验收。[决策](adr/0063-browser-case.md) · [操作](local-form.md#browser-case) · [开源复现](../scripts/oss_ui/README.md#browser-case)。本机证据保留在 `work/w69` 和 `work/w64`。
+
+- `browser-survey` 审批后通过两次已审计的只读检查核对新增、编辑和可选删除表单。可经过最多三个已登记中间页。`browser-run` 独立审批，回读列表和数据库的指定字段、核对非目标记录、逐步停止、强制恢复。`browser-result` 核验轨迹和导出步骤。`browser-history` 查看本地索引。`browser-repair` 仅针对布局位置漂移生成重查结果，修改字段、数据或断言须重新评审。发布判断始终 UNDECIDED。
+- `work/w64/text4/index.json` 和 `work/w69/fl4.txt` 对应原样 Flaskr。人工配置本地适配器、测试会话、允许路由与字段预期，测试脚本在独占副本内按预设范围批准。准备与探测 4.59 秒，两次执行 6.03 和 6.25 秒，均使用服务端分配的 48，完成新增、重新查询、修改和获准删除，核对恢复。原数值方案的未执行状态、旧脚本对照分别保留。未验证真实登录。合成笔记应用使用另一套路由、字段和键，覆盖有无删除、菜单路径和错误场景。`manual.json` 是从新目录运行手册命令的索引。
+- `work/w64/phase5a` 与 `phase4c` 复核同一批计划。sqlite-web 登记页 6/6、控件 12/162，Trac 10/10、0/443，Excalidraw 1/1、0/29。后两者仍有资源缺口。新增 Django Admin 5.2.20 和 Datasette 0.65.1 只读试验在 `work/w69/new3`、`new4`。人工配置依赖、隔离环境与参考路由。首轮启动和参考清单收集分别为 1.12 + 3.64 秒、1.30 + 4.45 秒，不含人工时间和依赖准备。单入口仅加载各自首页，指定清单后分别加载 3/3、4/4，已验证控件 0/55、0/46。遇到范围外路径，两者均 INCOMPLETE。人工准备动作未独立计时计数。未把加载页面计为完整测试，未把缺口环境下的观察计为真实缺陷。
+- `new1.txt` 的连接队列故障与 `new2.txt` 缺少依赖均在隔离启动器中解决。`int1.xml` 的 MCP 夹具缺少 Git 根目录，`full1.txt` 的测试模块重名，`int5.xml` 中命令行导出名称遮蔽，均已修正。`int5.xml` 的 27 项旧表单测试通过。`int6.xml` 35 项当前专项通过，含错误写行、界面与存储不一致、未保存、处理布局漂移、脚本与工具审计改动、实际运行生成的 Playwright 提交函数，以及未获准路径不跟随。`full3.xml` 默认回归 780 通过，127 跳过，1 警告。不同套件存在重叠。`types4.txt` 样式及双平台类型检查通过。
+- 仅使用本地离线决策和模型替身，未调用付费模型或真实编码客户端。模型只选择匿名检查次序或停止，不能授权写入、修改判据。Web / EXE 没有新增入口。下一项仍是 W4.P4 / P9。待验证真实模型与独立环境，需项目方提供授权可恢复副本、角色、业务预期与复核人。公网系统未测试。
 
 <a id="w4-form-compiler"></a>
 

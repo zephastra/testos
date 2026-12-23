@@ -9,6 +9,7 @@ Read [the vision](VISION.md), [the roadmap](ROADMAP.md), [architecture](docs/arc
 
 ## Professional testing
 
+- Use the model's understanding, reasoning, planning and decision-making to choose among observed, authorized options. TestOS supplies general testing tools, controlled execution environments, reliable observations, independent verification, evidence and reusable project memory. Avoid hardcoding business intelligence the model can provide. Keep permissions, budgets, approved expectations, recovery and final verdicts under deterministic control. A model upgrade must leave prior evidence and approved plans usable.
 - Keep customer vocabulary, paths, field mappings, action permissions and business rules in reviewed project assets or isolated adapters. Derive actions from observed structure and declared capabilities. Never branch in the shared engine on a site, label, framework or customer. AI can propose intent and samples. The kernel enforces authorization, execution limits, independent checks, restoration and evidence.
 
 - Build local-first testing infrastructure that coding agents can use. Make the smallest useful path available without requiring the canvas. Reuse the same execution and evidence contracts across entry points.
