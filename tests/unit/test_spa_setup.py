@@ -68,11 +68,11 @@ def sample():
 def fake_sql(tables, rows):
     def query(statement):
         assert "READ ONLY" in statement
-        if "pg_constraint" in statement:
+        if "pg_constraint" in statement and "LIMIT 33" not in statement:
             assert "'locations','stocks'" in statement
             return json.dumps(tables)
         assert "LIMIT 33" in statement and '"stocks"' in statement
-        return json.dumps(rows)
+        return json.dumps(dict(catalog=tables, records=rows, journal={}))
 
     return query
 

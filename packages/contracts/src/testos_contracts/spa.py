@@ -11,7 +11,7 @@ Text = Annotated[str, Field(min_length=1, max_length=96)]
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
-class SpaAccess(PublicSpec):
+class SpaPermissions(PublicSpec):
     """Operator-owned routes and intended change, shared by setup and replay."""
 
     role: Name
@@ -21,7 +21,6 @@ class SpaAccess(PublicSpec):
     status: int = Field(ge=200, le=299)
     changes: dict[Name, Text] = Field(min_length=1, max_length=6)
     labels: list[Text] = Field(min_length=1, max_length=24)
-    submit: Text
     reads: list[
         Annotated[
             str,
@@ -42,10 +41,44 @@ class SpaAccess(PublicSpec):
             or self.assets == "/"
             or self.assets.endswith("/")
             or self.endpoint not in self.reads
-            or self.submit not in self.labels
             or any(PUBLIC.search(k) for k in [*self.labels, *self.changes])
         ):
             raise ValueError("Review the edit scope, sample and visible labels")
+        return self
+
+
+class SpaAccess(SpaPermissions):
+    submit: Text
+
+    @model_validator(mode="after")
+    def selected_action(self) -> Self:
+        if self.submit not in self.labels:
+            raise ValueError("Review the submit action")
+        return self
+
+
+class SpaIntake(SpaPermissions):
+    """Local read permissions and a proposed edit ceiling. No executable binding."""
+
+    sign_in: Route
+    login_path: Route
+    option: tuple[Name, Name] | None = None
+    tables: list[Name] = Field(min_length=1, max_length=5)
+    before: dict[Name, Text] = Field(min_length=1, max_length=8)
+
+    @model_validator(mode="after")
+    def reviewed_intake(self) -> Self:
+        if (
+            "method" not in self.model_fields_set
+            or self.login_path in [self.page, self.endpoint, self.refresh, *self.suppress]
+            or len(set(self.tables)) != len(self.tables)
+            or len(set(self.reads)) != len(self.reads)
+            or set(self.changes) - set(self.before)
+            or any(v == self.before[k] for k, v in self.changes.items())
+            or len(set(self.before.values())) != len(self.before)
+            or any(PUBLIC.search(k) for k in [*self.tables, *self.before])
+        ):
+            raise ValueError("Review the permitted observation")
         return self
 
 

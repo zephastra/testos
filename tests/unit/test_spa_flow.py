@@ -76,6 +76,9 @@ def test_rehearsal_never_dispatches(example):
     boundary.intercept()
     boundary.handle(route)
     assert boundary.proposed == {"method": "PATCH", "endpoint": plan.endpoint}
+    from testos_cli.project_scan import fingerprint
+
+    assert boundary.body_digest == fingerprint({"ink": "Black"})
     assert ev["writes"] == []
     boundary.handle(route)
     assert stopped == [True, True] and ev["denied"] and ev["writes"] == []
@@ -140,20 +143,17 @@ def test_projection_hides_unapproved_values_and_requires_complete_rows(example):
     rows = dict(things=[dict(id=2, ink="Blue", stamp={"pg": "2021-01-01"})])
 
     def sql(statement):
-        if "pg_constraint" in statement:
-            return json.dumps(
-                dict(
-                    things=dict(
-                        keys=[["p", 1, "id", None, None, None]],
-                        columns=dict(
-                            id="integer", ink="text", stamp="timestamp", private_token="text"
-                        ),
-                    )
-                )
+        meta = dict(
+            things=dict(
+                keys=[["p", 1, "id", None, None, None]],
+                columns=dict(id="integer", ink="text", stamp="timestamp", private_token="text"),
             )
+        )
+        if "LIMIT 33" not in statement:
+            return json.dumps(meta)
         assert "private_token" not in statement and '"stamp"::text' in statement
         assert "READ ONLY" in statement and "TimeZone='UTC'" in statement
-        return json.dumps(rows)
+        return json.dumps(dict(catalog=meta, records=rows, journal={}))
 
     for bad in [
         None,
@@ -222,3 +222,49 @@ def test_partial_configuration_without_original_profile(example, tmp_path):
     bundle["selection"]["fields"]["ink"] = "f3"
     with pytest.raises(ValueError):
         rebuild(bundle, missing)
+
+
+def test_observed_only_draft_cannot_import_unused_access_or_guess_evidence(example):
+    from testos_cli.project_scan import fingerprint
+    from testos_cli.spa_flow import intent_inputs, observation_bundle, rebuild
+
+    grant, _, obs, proposal, facts = example
+    facts["login"] = grant.login.model_dump(mode="json", exclude_none=True)
+    facts["screen"] = grant.login.path
+    facts["wire"]["body"] = fingerprint(grant.changes)
+    facts["storage"]["match"] = dict(table="things", columns=dict(ink="ink"))
+    obs["offer"]["buttons"]["b3"] = "Dismiss"
+    profile, score = generate(grant, obs, proposal, facts, True, observed_only=True)
+    assert set(profile.labels) == {"Ink", "Accept"}
+    assert profile.reads == ["/things/2"]
+    assert profile.login == grant.login
+    assert score["external"] == 4
+    packet = observation_bundle(obs, proposal, facts, True)
+    goal = intent_inputs(grant)
+    assert rebuild(packet, goal, observed_only=True) == profile
+    with pytest.raises(ValueError):
+        rebuild(packet, goal)
+    for override in [
+        dict(reads=["/new"]),
+        dict(labels=["Dismiss"]),
+        dict(changes={"ink": "Amber"}),
+    ]:
+        with pytest.raises(ValueError):
+            rebuild(packet, goal | override, observed_only=True)
+    for key in ("match", "body"):
+        bad = deepcopy(packet)
+        del bad["facts"]["storage" if key == "match" else "wire"][key]
+        with pytest.raises(ValueError):
+            rebuild(bad, goal, observed_only=True)
+    for required in [
+        dict(tables=["things", "related"]),
+        dict(refresh="/renew"),
+        dict(suppress=["/ignore"]),
+    ]:
+        with pytest.raises(ValueError):
+            generate(
+                grant.model_copy(update=required), obs, proposal, facts, True, observed_only=True
+            )
+    proposal["columns"]["ink"] = "different"
+    with pytest.raises(ValueError):
+        rebuild(packet, goal, observed_only=True)

@@ -8,12 +8,13 @@ from typing import Any
 
 import httpx
 import typer
-from testos_contracts.spa import Selection, SpaEdit, SpaSetup
+from testos_contracts.spa import CookieLogin, Selection, SpaEdit, SpaIntake, SpaSetup
 
 from .local_api import decode
 from .local_retest import read
 from .project_scan import fingerprint as sha
-from .spa_storage import Row, snapshot, valid
+from .spa_journal import Stream
+from .spa_storage import Row, capture, snapshot, valid
 
 
 def candidates(obj: Row, path: tuple[str, ...] = ()) -> Iterator[tuple[list[str], Row]]:
@@ -25,21 +26,34 @@ def candidates(obj: Row, path: tuple[str, ...] = ()) -> Iterator[tuple[list[str]
 
 
 def locate(setup: SpaSetup, api: Row, schema: Row, rows: Row) -> tuple[Row, Row]:
-    """Do not guess a wrapper, table, or field based on captions or order."""
-    names = [*setup.changes, *setup.unchanged]
+    binding, values, _ = match_record(setup, api, schema, rows)
+    return binding, values
+
+
+def match_record(
+    setup: SpaSetup | SpaIntake, api: Row, schema: Row, rows: Row
+) -> tuple[Row, Row, int]:
+    """Match one public sample. A pinned execution must also match its approved ID."""
+    names = (
+        list(setup.before) if isinstance(setup, SpaIntake) else [*setup.changes, *setup.unchanged]
+    )
     matches = []
     for path, obj in candidates(api):
         values = {k: obj.get(k) for k in names}
         if not all(type(v) is str and 0 < len(v) <= 96 for v in values.values()):
             continue
+        if isinstance(setup, SpaIntake) and values != setup.before:
+            continue
         if len(set(values.values())) != len(names):
             continue
         for table, spec in schema.items():
             key = spec["primary"]
-            if type(obj.get(key)) is not int or obj[key] != setup.sample:
+            if type(obj.get(key)) is not int or (
+                isinstance(setup, SpaSetup) and obj[key] != setup.sample
+            ):
                 continue
             for row in rows[table]:
-                if row[key] != setup.sample:
+                if row[key] != obj[key]:
                     continue
                 mapping = {}
                 for name, value in values.items():
@@ -60,6 +74,7 @@ def locate(setup: SpaSetup, api: Row, schema: Row, rows: Row) -> tuple[Row, Row]
                                     references=refs,
                                 ),
                                 values,
+                                obj[key],
                             )
                         )
     if len(matches) != 1:
@@ -94,6 +109,49 @@ def unpack(setup: SpaSetup, binding: Row, obj: Row) -> Row:
     return {name: obj[name] for name in binding["columns"]}
 
 
+def login_cookie(
+    ctx: Any, origin: str, spec: CookieLogin, identity: str, password: str, refresh: str | None
+) -> None:
+    body = {spec.identity: identity, spec.password_key: password}
+    if spec.option:
+        key, value = spec.option
+        body[key] = value
+    res = ctx.request.post(origin + spec.path, data=body, max_redirects=0, timeout=8000)
+    try:
+        if res.status != 200 or not ctx.cookies(origin + (refresh or "/")):
+            raise ValueError("No confirmed fixture session")
+    finally:
+        res.dispose()
+
+
+def fetch_json(
+    origin: str,
+    route: str,
+    reads: list[str],
+    identity: str,
+    password: str,
+    bearer: str,
+    basic: bool,
+) -> Row:
+    if route not in reads:
+        raise ValueError("Outside reviewed JSON reads")
+    auth = (identity, password) if basic else None
+    headers = {} if basic else {"Authorization": "Bearer " + bearer}
+    with httpx.Client(base_url=origin, trust_env=False, auth=auth, timeout=6) as client:
+        with client.stream("GET", route, headers=headers) as res:
+            if (
+                res.status_code != 200
+                or res.headers.get("content-type", "").split(";")[0] != "application/json"
+            ):
+                raise ValueError("No approved JSON response")
+            raw = bytearray()
+            for block in res.iter_bytes():
+                if len(raw) + len(block) > 65536:
+                    raise ValueError("Review sample size")
+                raw.extend(block)
+    return decode(bytes(raw))
+
+
 class LearnedSite:
     """The environment owns the copy, recovery, transient secrets and any extra oracles."""
 
@@ -108,6 +166,7 @@ class LearnedSite:
         projection: dict[str, list[str]] | None = None,
         checks: Callable[[], Row] | None = None,
         basic: bool = False,
+        streams: dict[str, Stream] | None = None,
     ):
         if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{4,5}", lab.origin):
             raise ValueError("Use an isolated local fixture")
@@ -116,44 +175,31 @@ class LearnedSite:
         self.seed, self.origin = lab.seed, lab.origin
         self._identity, self._password, self._bearer = identity, password, bearer
         self.projection = projection
+        if checks is not None and streams is not None:
+            raise ValueError("Ambiguous journal source")
+        self.streams = streams
         self.checks = checks
         self.basic = basic
         self.learned: Row = {}
 
     def login(self, ctx: Any) -> None:
-        spec = self.setup.login
-        body = {spec.identity: self._identity, spec.password_key: self._password}
-        if spec.option:
-            key, value = spec.option
-            body[key] = value
-        res = ctx.request.post(self.origin + spec.path, data=body, max_redirects=0, timeout=8000)
-        try:
-            if res.status != 200 or not ctx.cookies(self.origin + (self.setup.refresh or "/")):
-                raise ValueError("No confirmed fixture session")
-        finally:
-            res.dispose()
+        login_cookie(
+            ctx, self.origin, self.setup.login, self._identity, self._password, self.setup.refresh
+        )
 
     def fetch(self) -> Row:
         return self.read_json(self.setup.endpoint)
 
     def read_json(self, route: str) -> Row:
-        if route not in self.setup.reads:
-            raise ValueError("Outside reviewed JSON reads")
-        auth = (self._identity, self._password) if self.basic else None
-        headers = {} if self.basic else {"Authorization": "Bearer " + self._bearer}
-        with httpx.Client(base_url=self.origin, trust_env=False, auth=auth, timeout=6) as client:
-            with client.stream("GET", route, headers=headers) as res:
-                if (
-                    res.status_code != 200
-                    or res.headers.get("content-type", "").split(";")[0] != "application/json"
-                ):
-                    raise ValueError("No approved JSON response")
-                raw = bytearray()
-                for block in res.iter_bytes():
-                    if len(raw) + len(block) > 65536:
-                        raise ValueError("Review sample size")
-                    raw.extend(block)
-        return decode(bytes(raw))
+        return fetch_json(
+            self.origin,
+            route,
+            self.setup.reads,
+            self._identity,
+            self._password,
+            self._bearer,
+            self.basic,
+        )
 
     def learn(self, extra: dict[str, tuple[str, str]]) -> SpaEdit:
         schema, rows = snapshot(self.lab.sql, self.setup, self.projection)
@@ -174,10 +220,10 @@ class LearnedSite:
         return unpack(self.setup, self.learned, self.fetch())
 
     def database(self) -> tuple[Row, Row]:
-        values, stable = project(
-            self.setup, self.learned, *snapshot(self.lab.sql, self.setup, self.projection)
-        )
-        extra = self.checks() if self.checks is not None else self.lab.extra_checks()
+        schema, rows, extra = capture(self.lab.sql, self.setup, self.projection, self.streams or {})
+        values, stable = project(self.setup, self.learned, schema, rows)
+        if self.streams is None:
+            extra = self.checks() if self.checks is not None else self.lab.extra_checks()
         if "preserved" in extra:
             raise ValueError("Reserved check")
         return values, dict(preserved=stable, **extra)

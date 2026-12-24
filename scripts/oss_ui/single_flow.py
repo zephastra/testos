@@ -9,25 +9,61 @@ from time import monotonic
 from playwright.sync_api import sync_playwright
 from testos_cli.local_retest import read, write
 from testos_cli.spa import events, inspect_site, preview, sha, verified_record
-from testos_cli.spa_flow import gaps, generate, infer, login_shape, observed_relations, rehearsal
-from testos_cli.spa_journal import Stream, journal
+from testos_cli.spa_flow import (
+    gaps,
+    generate,
+    infer,
+    intent_inputs,
+    leaves,
+    observation_bundle,
+    observed_relations,
+    rehearsal,
+)
+from testos_cli.spa_intake import bind, collect
+from testos_cli.spa_journal import Stream
 from testos_cli.spa_setup import LearnedSite, compile_review, offer, review
-from testos_contracts.spa import Selection, SpaSetup
+from testos_contracts.spa import Selection, SpaIntake, SpaSetup
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-from check_grafana import FAULT, Trial  # noqa: E402
 from check_spa import client, launch, suggest  # noqa: E402
 from directus_lab import Lab  # noqa: E402
+from grafana_lab import FAULT, FaultLab  # noqa: E402
 
 # Only lifecycle, pinned build and fault injection come from the existing laboratories.
 LABS = {
-    "grafana": (Trial, lambda lab: FAULT, sha(Trial.original), sha(FAULT)),
+    "grafana": (FaultLab, lambda lab: FAULT, sha(FaultLab.original), sha(FAULT)),
     "directus": (Lab, lambda lab: lab.fault()[0], Lab.clean_sha, Lab.fault_sha),
 }
 
 
+def permissions(case):
+    asset = read(HERE / "single_flow.json")[case]
+    asset.pop("profile", None)
+    asset.pop("case", None)
+    rules = read(HERE / "edit_permissions.json")[case]
+    asset["permissions"] = rules
+    scope = SpaIntake.model_validate_json(
+        json.dumps(
+            {
+                **{k: v for k, v in rules.items() if k != "rehearsal_label"},
+                "before": asset["before"],
+                "sign_in": asset["sign_in"],
+            }
+        )
+    )
+    return asset, scope
+
+
+def laboratory(asset):
+    lab = LABS[asset["environment"]][0]()
+    if "permissions" in asset:
+        lab.authorization = asset["permissions"]
+    return lab
+
+
 def load(case):
+    """Legacy evidence only."""
     asset = read(HERE / "single_flow.json")[case]
     profile = read(HERE / asset["profile"])
     if "case" in asset:
@@ -53,7 +89,7 @@ def site_for(lab, asset, grant, profile):
         lab.token,
         basic=asset["auth"] == "basic",
         projection=asset["columns"],
-        checks=lambda: journal(lab.sql, streams),
+        streams=streams,
     )
     pins = {k: (sha([]), sha(v)) for k, v in asset["expected"].items()}
     plan = site.learn(pins)
@@ -76,29 +112,70 @@ def study_for(site, profile, plan, obs):
     )
 
 
-def observe(folder, lab, browser, case, *, live=None, profile=None):
-    asset, grant = load(case)
+def intake_score(asset, profile, proposal, live):
+    """Count new settings separately from values already provided as permissions."""
+    owner = dict(asset["permissions"])
+    owner["login"] = dict(path=owner.pop("login_path"), option=owner.pop("option", None))
+    owner["submit"] = owner.pop("rehearsal_label")
+    settings = leaves(profile.model_dump(mode="json"))
+    total = len(settings) + len(leaves(proposal))
+    acquired = sorted(settings.keys() - leaves(owner).keys())
+    model = len(leaves(proposal)) if live else 0
+    return dict(
+        supplied_permission_values=len(leaves(asset["permissions"])),
+        baseline_values=len(asset["before"]),
+        profile_and_selection_values=total,
+        derived_paths=acquired,
+        model_choices=model,
+        new_value_percent=round(100 * (len(acquired) + model) / total, 2),
+    )
+
+
+def observe(
+    folder,
+    lab,
+    browser,
+    asset,
+    *,
+    scope=None,
+    live=None,
+    profile=None,
+    grant=None,
+    observed_only=False,
+):
     ev = events()
     dry = events()
     try:
         lab.start()
         if lab.revision() != LABS[asset["environment"]][2]:
             raise ValueError("Unexpected clean build")
-        site, plan = site_for(lab, asset, grant, profile or grant)
-        obs = inspect_site(browser, site, plan, ev)
         if profile is None:
-            assert live is not None
-            shape = login_shape(browser, site, asset["sign_in"])
-            storage = observed_relations(site, plan)
-            print("Sign-in shape", sorted(shape), "related", storage["tables"], flush=True)
-            mapping = site.learned["columns"]
-            fallback = dict(
-                fields={k: obs["proof"][k] for k in grant.changes},
-                columns={k: mapping[k] for k in grant.changes},
-                table=site.learned["table"],
-                submit=next(k for k, v in obs["offer"]["buttons"].items() if v == grant.submit),
+            assert live is not None and scope is not None
+            obs, binding, acquired = collect(
+                browser,
+                lab,
+                scope,
+                asset["identity"],
+                asset["auth"] == "basic",
+                asset["columns"],
+                ev,
             )
-            proposal = suggest(folder, "setup", offer(obs, site.learned), live, fallback)
+            write(folder / "intake.json", acquired)
+            action = asset["permissions"]["rehearsal_label"]
+            fallback = None
+            if not live:
+                fallback = dict(
+                    fields={k: obs["proof"][k] for k in scope.changes},
+                    columns={k: binding["columns"][k] for k in scope.changes},
+                    table=binding["table"],
+                    submit=next(k for k, v in obs["offer"]["buttons"].items() if v == action),
+                )
+            proposal = suggest(folder, "setup", offer(obs, binding), live, fallback)
+            grant = bind(scope, acquired, obs, proposal, action)
+            site, plan = site_for(lab, asset, grant, grant)
+            assert site.learned == binding
+            shape = acquired["login"]
+            storage = observed_relations(site, plan)
             draft = compile_review(study_for(site, grant, plan, obs), proposal)
             wire = rehearsal(
                 browser, site, plan, obs, Selection.model_validate(draft["choice"]), dry
@@ -109,10 +186,22 @@ def observe(folder, lab, browser, case, *, live=None, profile=None):
                     set(dry["repeat_offer"]["buttons"].values())
                     - set(obs["offer"]["buttons"].values())
                 )
-            profile, score = generate(grant, obs, proposal, facts, live)
-            write(folder / "generation.json", dict(observed=facts, score=score))
+            profile, score = generate(
+                grant, obs, proposal, facts, live, observed_only=observed_only
+            )
+            write(
+                folder / "generation.json",
+                dict(
+                    observed=facts,
+                    score=score,
+                    intake=intake_score(asset, profile, proposal, live),
+                ),
+            )
             print(json.dumps(score), flush=True)
             site, plan = site_for(lab, asset, grant, profile)
+        else:
+            site, plan = site_for(lab, asset, grant, profile)
+            obs = inspect_site(browser, site, plan, ev)
         return site, plan, study_for(site, profile, plan, obs)
     finally:
         try:
@@ -123,14 +212,16 @@ def observe(folder, lab, browser, case, *, live=None, profile=None):
             print("Discovery", ev["denied"], dry["denied"], ev.get("recovery"), flush=True)
 
 
-def prepare(folder, case, live):
+def prepare(folder, case, live, observed_only):
     start = monotonic()
     folder.mkdir(parents=True)
-    asset, _ = load(case)
-    write(folder / "intent.json", dict(case=case, live=live))
-    with LABS[asset["environment"]][0]().deployed() as lab, sync_playwright() as pw:
+    asset, scope = permissions(case)
+    write(folder / "intent.json", dict(case=case, live=live, intake=1, observed_only=observed_only))
+    with laboratory(asset).deployed() as lab, sync_playwright() as pw:
         browser = pw.chromium.launch()
-        _, _, study = observe(folder, lab, browser, case, live=live)
+        _, _, study = observe(
+            folder, lab, browser, asset, scope=scope, live=live, observed_only=observed_only
+        )
         browser.close()
         write(folder / "study.json", study)
     draft = compile_review(study, read(folder / "setup/proposal.json"))
@@ -149,17 +240,43 @@ def check_probe(folder, plan):
             assert dict(method="GET", route=sha(plan["endpoint"])) in ev["requests"]
 
 
+def resolve_grant(folder, intent):
+    if "intake" not in intent:
+        return load(intent["case"])
+    assert intent["intake"] == 1
+    asset, scope = permissions(intent["case"])
+    acquired = read(folder / "intake.json")
+    facts = read(folder / "generation.json")["observed"]
+    assert acquired == dict(login=facts["login"], sample=facts["storage"]["sample"])
+    assert scope.sign_in == facts["screen"]
+    grant = bind(
+        scope,
+        acquired,
+        read(folder / "study.json")["observation"],
+        read(folder / "setup/proposal.json"),
+        asset["permissions"]["rehearsal_label"],
+    )
+    return asset, grant
+
+
 def checked(folder):
     intent = read(folder / "intent.json")
-    asset, grant = load(intent["case"])
+    asset, grant = resolve_grant(folder, intent)
     study = read(folder / "study.json")
     path = folder / "setup"
     proposal = read(path / "proposal.json")
     generated = read(folder / "generation.json")
     profile, score = generate(
-        grant, study["observation"], proposal, generated["observed"], intent["live"]
+        grant,
+        study["observation"],
+        proposal,
+        generated["observed"],
+        intent["live"],
+        observed_only=intent.get("observed_only", False),
     )
     assert score == generated["score"]
+    if "intake" in intent:
+        assert generated["intake"] == intake_score(asset, profile, proposal, intent["live"])
     draft = review(folder)
     check_probe(folder, draft["plan"])
     assert profile.model_dump(mode="json") == draft["profile"]
@@ -175,18 +292,29 @@ def checked(folder):
 
 def export_observations(folder, destination):
     intent, _, _, draft = checked(folder)
-    _, grant = load(intent["case"])
+    _, grant = resolve_grant(folder, intent)
     facts = read(folder / "generation.json")["observed"]
     obs = read(folder / "study.json")["observation"]
     proposal = read(folder / "setup/proposal.json")
-    inputs = gaps(infer(obs, proposal, facts), grant)
+    inputs = (
+        intent_inputs(grant)
+        if intent.get("observed_only")
+        else gaps(infer(obs, proposal, facts), grant)
+    )
     destination.mkdir(parents=True)
     write(
         destination / "observations.json",
-        dict(format="edit-observations/1", observation=obs, selection=proposal, facts=facts),
+        observation_bundle(obs, proposal, facts, intent.get("observed_only", False)),
     )
     write(destination / "inputs.json", inputs)
-    print(json.dumps({"expected_profile_digest": sha(draft["profile"])}))
+    print(
+        json.dumps(
+            {
+                "expected_profile_digest": sha(draft["profile"]),
+                "observed_only": intent.get("observed_only", False),
+            }
+        )
+    )
 
 
 def verify(folder):
@@ -242,10 +370,11 @@ def apply(folder, pin):
     run = folder / "run"
     run.mkdir()
     write(run / "approval.json", dict(digest=pin))
-    factory, broken, _, _ = LABS[asset["environment"]]
-    with factory().deployed() as lab, sync_playwright() as pw:
+    _, broken, _, _ = LABS[asset["environment"]]
+    _, grant = resolve_grant(folder, intent)
+    with laboratory(asset).deployed() as lab, sync_playwright() as pw:
         browser = pw.chromium.launch()
-        site, plan, study = observe(run, lab, browser, intent["case"], profile=profile)
+        site, plan, study = observe(run, lab, browser, asset, profile=profile, grant=grant)
         if compile_review(study, read(folder / "setup/proposal.json")) != draft:
             raise ValueError("Preflight mismatch")
         scope = preview(site, plan, study["observation"], Selection.model_validate(draft["choice"]))
@@ -275,8 +404,15 @@ if __name__ == "__main__":
     group.add_argument("--apply")
     group.add_argument("--recheck", action="store_true")
     group.add_argument("--export", type=Path)
+    parser.add_argument(
+        "--observed-only",
+        action="store_true",
+        help="Draft from the observed edit and operator goal only",
+    )
     parser.add_argument("folder", type=Path)
     args = parser.parse_args()
+    if args.observed_only and not (args.approved_codex or args.offline):
+        parser.error("--observed-only applies to new drafts only")
     folder = args.folder.resolve()
     if args.export:
         export_observations(folder, args.export)
@@ -288,4 +424,9 @@ if __name__ == "__main__":
     elif args.apply is not None:
         apply(folder, args.apply)
     else:
-        prepare(folder, args.approved_codex or args.offline, bool(args.approved_codex))
+        prepare(
+            folder,
+            args.approved_codex or args.offline,
+            bool(args.approved_codex),
+            args.observed_only,
+        )

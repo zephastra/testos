@@ -35,6 +35,10 @@ class Stream(PublicSpec):
 def journal(sql: Query, streams: dict[str, Stream]) -> Row:
     if not streams:
         return {}
+    return read_streams(query(sql, "SELECT " + journal_expression(streams) + ";"), streams)
+
+
+def journal_expression(streams: dict[str, Stream]) -> str:
     if len(streams) > 6 or not all(valid(k) and k != "preserved" for k in streams):
         raise ValueError("Invalid journal")
     parts = []
@@ -47,7 +51,10 @@ def journal(sql: Query, streams: dict[str, Stream]) -> Row:
         parts.append(f"""'{name}', (SELECT COALESCE(json_agg(row_to_json(s)),'[]')
           FROM (SELECT {fields} FROM ONLY public."{spec.table}" j
           WHERE j."{column}"='{value}' ORDER BY j."{spec.order}" LIMIT 33) s)""")
-    rows = query(sql, "SELECT json_build_object(" + ",".join(parts) + ");")
+    return "json_build_object(" + ",".join(parts) + ")"
+
+
+def read_streams(rows: Row, streams: dict[str, Stream]) -> Row:
     if rows.keys() != streams.keys():
         raise ValueError("Missing journal")
     result: Row = {}

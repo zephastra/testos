@@ -15,16 +15,19 @@ from testos_contracts.spa import Selection, SpaEdit
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from check_spa import client, launch, suggest  # noqa: E402
-from grafana_lab import BEFORE, IMAGE, PG, SETUP, Grafana  # noqa: E402
+from grafana_lab import (  # noqa: E402
+    BEFORE,
+    FAULT,
+    IMAGE,
+    PG,
+    SEED,
+    SIDE_EFFECT,
+    SOURCE,
+    FaultLab,
+    legacy_setup,
+)
 
-SOURCE = "5c42a1c2e40bdbf0d7c55cbef9f51ba8a8c928678ac16421e321f4ca246e2ac3"
-SEED = """INSERT INTO team(org_id,name,created,updated,uid)
-VALUES (1,'Primary team',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'sampleteam');"""
-SIDE_EFFECT = """BEGIN
-UPDATE team SET name='Unexpected change' WHERE org_id=NEW.id;
-RETURN NEW;
-END;"""
-FAULT = SOURCE + SIDE_EFFECT
+SETUP = legacy_setup()
 # Explicit read-only projections. Do not imitate or rewrite the original database schema.
 COLUMNS = {
     "org": ["id", "name"],
@@ -49,30 +52,7 @@ COMMIT;
 BINDING = sha([IMAGE, PG, SEED, SIDE_EFFECT, COLUMNS, EXPECTED, READBACK, SETUP.model_dump()])
 
 
-class Trial(Grafana):
-    original = SOURCE
-    seed_sql = SEED
-
-    def start(self, source=None):
-        if source is not None:
-            if source != FAULT:
-                raise ValueError("Unknown control")
-            self.sql(f"""
-            CREATE FUNCTION trial_effect() RETURNS trigger LANGUAGE plpgsql
-              AS $body$ {SIDE_EFFECT} $body$;
-            CREATE TRIGGER trial_change AFTER UPDATE OF name ON org
-              FOR EACH ROW EXECUTE FUNCTION trial_effect();
-            """)
-        super().start()
-
-    def revision(self):
-        image = super().revision()
-        extra = self.sql("""BEGIN READ ONLY;
-          SELECT p.prosrc FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
-          WHERE t.tgname='trial_change' AND t.tgrelid='org'::regclass AND t.tgenabled='O';
-          COMMIT;""")
-        return sha(image + extra)
-
+class Trial(FaultLab):
     def sample(self):
         raw = json.loads(
             self.sql("""BEGIN READ ONLY;

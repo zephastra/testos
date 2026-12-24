@@ -2,12 +2,15 @@
 
 import re
 from collections.abc import Callable
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from testos_contracts.form import PUBLIC
-from testos_contracts.spa import SpaSetup
+from testos_contracts.spa import SpaIntake, SpaSetup
 
 from .local_api import decode
+
+if TYPE_CHECKING:
+    from .spa_journal import Stream
 
 Row = dict[str, Any]
 Query = Callable[[str], str]
@@ -47,14 +50,16 @@ def valid(name: str) -> bool:
     return bool(re.fullmatch("[A-Za-z][A-Za-z_0-9]{0,47}", name)) and not PUBLIC.search(name)
 
 
-def catalog(sql: Query, setup: SpaSetup, projection: dict[str, list[str]] | None = None) -> Row:
-    names = setup.tables
-    if projection is not None and set(projection) != set(names):
-        raise ValueError("Every approved table needs an explicit projection")
+def catalog_sql(names: list[str]) -> str:
     if not all(valid(name) for name in names):
         raise ValueError("Review table names")
     quoted = ",".join(f"'{name}'" for name in names)
-    schema = query(sql, CATALOG.format(names=quoted))
+    return CATALOG.format(names=quoted).strip().removesuffix(";")
+
+
+def checked_catalog(schema: Row, names: list[str], projection: dict[str, list[str]] | None) -> Row:
+    if projection is not None and set(projection) != set(names):
+        raise ValueError("Every approved table needs an explicit projection")
     if set(schema) != set(names):
         raise ValueError("Missing public table")
     result: Row = {}
@@ -106,9 +111,23 @@ def expression(column: str, kind: str) -> str:
 
 
 def snapshot(
-    sql: Query, setup: SpaSetup, projection: dict[str, list[str]] | None = None
+    sql: Query, setup: SpaSetup | SpaIntake, projection: dict[str, list[str]] | None = None
 ) -> tuple[Row, Row]:
-    schema = catalog(sql, setup, projection)
+    schema, rows, _ = capture(sql, setup, projection, {})
+    return schema, rows
+
+
+def capture(
+    sql: Query,
+    setup: SpaSetup | SpaIntake,
+    projection: dict[str, list[str]] | None,
+    streams: dict[str, "Stream"],
+) -> tuple[Row, Row, Row]:
+    """Plan the projection, then read its schema, records and journal at one MVCC snapshot."""
+    from .spa_journal import journal_expression, read_streams
+
+    meta = catalog_sql(setup.tables)
+    schema = checked_catalog(query(sql, meta + ";"), setup.tables, projection)
     reads = []
     # Identifiers come only from the validated catalog. Never interpolate an observed value.
     for name, table in schema.items():
@@ -118,7 +137,22 @@ def snapshot(
             f"""'{name}', (SELECT COALESCE(json_agg(row_to_json(s)),'[]')
               FROM (SELECT {columns} FROM ONLY public."{name}" ORDER BY "{key}" LIMIT 33) s)"""
         )
-    rows = query(sql, "SELECT json_build_object(" + ",".join(reads) + ");")
+    batch = query(
+        sql,
+        "SELECT json_build_object('catalog', ("
+        + meta
+        + "), 'records', json_build_object("
+        + ",".join(reads)
+        + "), 'journal', "
+        + journal_expression(streams)
+        + ");",
+    )
+    if (
+        set(batch) != {"catalog", "records", "journal"}
+        or checked_catalog(batch["catalog"], setup.tables, projection) != schema
+    ):
+        raise ValueError("Storage schema changed during capture")
+    rows = batch["records"]
     if set(rows) != set(schema):
         raise ValueError("Incomplete snapshot")
     for name, table in schema.items():
@@ -153,4 +187,4 @@ def snapshot(
             for column, other, target in table["references"]:
                 if sum(r[target] == item[column] for r in rows[other]) != 1:
                     raise ValueError("Unconfirmed relationship")
-    return schema, rows
+    return schema, rows, read_streams(batch["journal"], streams)

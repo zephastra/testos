@@ -3,6 +3,7 @@
 import sys
 import time
 from contextlib import contextmanager
+from functools import cache
 from pathlib import Path
 
 import httpx
@@ -21,12 +22,24 @@ IMAGE = (
 )
 ACCOUNT = "operator"
 BEFORE = {"name": "Main Org."}
-PROFILE = read(HERE / "grafana_setup.json")
-SETUP = SpaSetup.model_validate(PROFILE)
+SOURCE = "5c42a1c2e40bdbf0d7c55cbef9f51ba8a8c928678ac16421e321f4ca246e2ac3"
+SEED = """INSERT INTO team(org_id,name,created,updated,uid)
+VALUES (1,'Primary team',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,'sampleteam');"""
+SIDE_EFFECT = """BEGIN
+UPDATE team SET name='Unexpected change' WHERE org_id=NEW.id;
+RETURN NEW;
+END;"""
+FAULT = SOURCE + SIDE_EFFECT
+
+
+@cache
+def legacy_setup():
+    return SpaSetup.model_validate(read(HERE / "grafana_setup.json"))
 
 
 class Grafana(Lab):
     seed_sql = ""
+    authorization = None
 
     def start(self):
         env = dict(
@@ -97,26 +110,60 @@ class Grafana(Lab):
             self.seed = self.snapshot()
             if self.seed != self.snapshot("pristine"):
                 raise ValueError("Initial clone mismatch")
-            self.binding = sha([IMAGE, PG, self.source, PROFILE])
+            self.binding = sha(
+                [
+                    IMAGE,
+                    PG,
+                    self.source,
+                    self.authorization
+                    if self.authorization is not None
+                    else read(HERE / "grafana_setup.json"),
+                ]
+            )
             print("Deployed and snapshot verified", flush=True)
             yield self
         finally:
             pod("pod", "rm", "-f", self.name)
 
     def login(self, ctx):
-        LearnedSite(self, SETUP, ACCOUNT, self.password, "").login(ctx)
+        LearnedSite(self, legacy_setup(), ACCOUNT, self.password, "").login(ctx)
 
     def api_record(self):
         with httpx.Client(
             base_url=self.origin, auth=(ACCOUNT, self.password), trust_env=False, timeout=8
         ) as c:
-            r = c.get(SETUP.endpoint)
-            if r.status_code != 200 or r.json()["id"] != SETUP.sample:
+            r = c.get(legacy_setup().endpoint)
+            if r.status_code != 200 or r.json()["id"] != legacy_setup().sample:
                 raise ValueError("Unconfirmed organization")
             return r.json()
 
     def api(self):
         return dict(name=self.api_record()["name"])
+
+
+class FaultLab(Grafana):
+    original = SOURCE
+    seed_sql = SEED
+
+    def start(self, source=None):
+        if source is not None:
+            if source != FAULT:
+                raise ValueError("Unknown control")
+            self.sql(f"""
+            CREATE FUNCTION trial_effect() RETURNS trigger LANGUAGE plpgsql
+              AS $body$ {SIDE_EFFECT} $body$;
+            CREATE TRIGGER trial_change AFTER UPDATE OF name ON org
+              FOR EACH ROW EXECUTE FUNCTION trial_effect();
+            """)
+        super().start()
+
+    def revision(self):
+        image = super().revision()
+        extra = self.sql("""BEGIN READ ONLY;
+          SELECT p.prosrc FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
+          WHERE t.tgname='trial_change' AND t.tgrelid='org'::regclass AND t.tgenabled='O';
+          COMMIT;""")
+        return sha(image + extra)
 
 
 def survey(folder):
@@ -138,7 +185,7 @@ def survey(folder):
               WHERE table_schema='public' AND table_name IN ('org','org_user')
               ORDER BY table_name,ordinal_position;COMMIT;""").splitlines()
             try:
-                LearnedSite(lab, SETUP, ACCOUNT, lab.password, "").learn({})
+                LearnedSite(lab, legacy_setup(), ACCOUNT, lab.password, "").learn({})
                 report["automatic"] = "supported"
             except ValueError as e:
                 report["automatic"] = str(e)
@@ -171,7 +218,7 @@ def survey(folder):
 
             ctx.route_web_socket("**/*", socket)
             page = ctx.new_page()
-            page.goto(lab.origin + SETUP.page, timeout=45000)
+            page.goto(lab.origin + legacy_setup().page, timeout=45000)
             page.wait_for_timeout(32000)
             report["buttons"] = page.locator(BUTTON).evaluate_all(
                 "ns=>ns.map(n=>n.getAttribute('aria-label')||n.title||n.innerText.trim())"

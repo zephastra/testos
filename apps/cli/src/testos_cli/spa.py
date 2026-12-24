@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import typer
-from testos_contracts.spa import Selection, SpaEdit
+from testos_contracts.spa import Selection, SpaEdit, SpaIntake
 from testos_gui.spa import discover, edit, read_fields
 from testos_kernel.form import evaluate
 
@@ -21,7 +21,7 @@ Row = dict[str, Any]
 
 
 class Boundary:
-    def __init__(self, origin: str, plan: SpaEdit, events: Row):
+    def __init__(self, origin: str, plan: SpaEdit | SpaIntake, events: Row):
         if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{4,5}", origin):
             raise ValueError("Local origin required")
         self.origin = origin
@@ -30,6 +30,8 @@ class Boundary:
         self.armed = False
 
     def arm(self) -> None:
+        if not isinstance(self.plan, SpaEdit):
+            raise ValueError("A discovery scope cannot authorize writes")
         if self.events["denied"] or self.events["writes"] or self.events["gaps"] or self.armed:
             raise ValueError("Review unexpected requests")
         self.armed = True
@@ -69,6 +71,7 @@ class Boundary:
                     return
                 if (
                     self.armed
+                    and isinstance(self.plan, SpaEdit)
                     and req.method == self.plan.method
                     and path == self.plan.endpoint
                     and not dest.query

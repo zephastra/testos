@@ -4,14 +4,14 @@ import re
 from typing import Any
 from urllib.parse import urlsplit
 
-from testos_contracts.spa import Selection, SpaEdit
+from testos_contracts.spa import Selection, SpaEdit, SpaIntake
 
 Row = dict[str, Any]
 TEXT = 'input[type="text"]:visible, input:not([type]):visible, textarea:visible'
 BUTTON = 'button:visible, [role="button"]:visible'
 
 
-def fields(page: Any, plan: SpaEdit) -> tuple[list[Row], dict[str, str]]:
+def fields(page: Any, plan: SpaEdit | SpaIntake) -> tuple[list[Row], dict[str, str]]:
     controls = page.locator(TEXT)
     controls.nth(len(plan.before) - 1).wait_for(timeout=15000)
     rows = controls.evaluate_all("""nodes=>nodes.map(n=>{
@@ -61,7 +61,7 @@ def hover(page: Any, button: Any, allowed: list[str]) -> str:
         return ""
 
 
-def discover(page: Any, plan: SpaEdit) -> Row:
+def discover(page: Any, plan: SpaEdit | SpaIntake) -> Row:
     page.wait_for_load_state("networkidle", timeout=7000)
     labels, values = fields(page, plan)
     by_value = {v: k for k, v in plan.before.items()}
@@ -77,11 +77,13 @@ def discover(page: Any, plan: SpaEdit) -> Row:
             hint = hover(page, button, plan.labels)
             if hint:
                 actions[f"b{i}"] = hint
-        if plan.submit in actions.values():
+        if isinstance(plan, SpaIntake) or plan.submit in actions.values():
             break
         if fields(page, plan) != (labels, values) or buttons.count() > 24:
             raise ValueError("Changed controls during discovery")
-    if list(actions.values()).count(plan.submit) != 1:
+    if not actions or (
+        isinstance(plan, SpaEdit) and list(actions.values()).count(plan.submit) != 1
+    ):
         raise ValueError("Need one independently identifiable submit action")
     return dict(
         offer=dict(fields=labels, buttons=actions, change=sorted(plan.changes)), proof=matched

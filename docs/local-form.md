@@ -8,6 +8,8 @@
 
 使用与 [Grafana 实验](grafana-trial.md) 和 [Directus 实验](../scripts/oss_ui/README.md#spa-setup) 相同的本机工具、Chromium 和固定镜像。只使用一次性副本。[试验资产](../scripts/oss_ui/single_flow.json) 保存获准列、审计规则和独立预期。两种环境共用 [执行脚本](../scripts/oss_ui/single_flow.py)，复用既有的应用部署和故障开关。采集需要已审权限配置。工具不能仅凭网址自动获得这些权限。
 
+首次采集使用[编辑权限清单](../scripts/oss_ui/edit_permissions.json)与上述试验资产。操作者限定登录路径、读写目标、公开标签、允许试演的按钮、表列、测试角色、合成初值及独立预期。不需填写登录字段名、记录编号或控件和数据库列的对应关系。当前仍依赖已部署的受管副本，不能把陌生网站地址直接交给此入口。
+
 下例使用 PowerShell 和新目录。用 `task` 代替 `organization` 可验证另一项操作。默认使用脚本选择作为对照，需获准后才可将 `--offline` 改为 `--approved-codex` 启动一次真实客户端会话。准备阶段拦截提交，保留草案和未解决项。
 
 ```powershell
@@ -15,14 +17,17 @@ $python = ".\.venv\Scripts\python.exe"
 $tool = ".\.venv\Scripts\testos.exe"
 $trial = "scripts/oss_ui/single_flow.py"
 $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path work/browsers).Path
-$folder = "work/w96/new-organization"
-& $python -I -B $trial --offline organization $folder
+$folder = "work/w97/new-organization"
+& $python -I -B $trial --offline --observed-only organization $folder
 & $tool spa-draft $folder
 & $python -I -B $trial --export "$folder/bundle" $folder
-& $tool spa-config "$folder/bundle/observations.json" "$folder/bundle/inputs.json" "$folder/bundle/profile.json"
+& $tool spa-config --observed-only "$folder/bundle/observations.json" "$folder/bundle/inputs.json" "$folder/bundle/profile.json"
 ```
 
-`spa-config` 仅需要两份输入文件，输出路径不能已存在。对比输出的 `profile_digest` 和导出的 `expected_profile_digest`。二者证明重建内容一致，不能替代计划审批。执行时使用 `spa-draft` 的完整草案摘要。观察文件含公开控件与模型选择，补充输入含来自操作者或已有授权的值。仅供本地复查。
+`spa-config` 仅读取两份导出文件，输出路径不能已存在。对比输出的 `profile_digest` 和导出的 `expected_profile_digest`。二者证明重建内容一致，不能替代计划审批。执行时使用 `spa-draft` 的完整草案摘要。观察文件含公开控件与选择，仅供本地复查。
+
+- `--observed-only` 使用 `observed-edit/1`。重建时仅需角色 `role`、页面 `page`、预期状态码 `status`、变更 `changes`。其中变更必须匹配被拦截的请求正文摘要。仅保留表单字段、选中的提交标签和已观测或独立复核过的读路径。缺少受审表、必要拦截项或会话刷新依据时停止生成。首次采集权限和独立验收条件仍需单独准备。
+- 兼容已有 `edit-observations/1` 记录时，在采集与重建命令中都省略 `--observed-only`。旧模式可从已审清单补充漏看的标签和读取项。两种格式不可混用。每次改变范围都需核对新草案。
 
 执行前需逐项确认正常、受控异常、原版复测三次写入和恢复，单次只允许一个指定请求。组织更名的负面对照会误改团队名，任务编辑的对照会破坏变更记录。未获准时停在草案。复测保留原始阻断记录，不能以环境销毁代替恢复证据。
 
@@ -32,7 +37,7 @@ $pin = Read-Host "Paste the reviewed draft digest"
 & $python -I -B $trial --recheck $folder
 ```
 
-只复核已有记录时仅运行最后一行。类型比较可用 `scripts/oss_ui/check_pg_snapshot.py` 在独立本机数据库中复现。[测量结果与局限](implementation-status.md#w4-single-flow)。
+只复核已有记录时仅运行最后一行。类型比较可用 `scripts/oss_ui/check_pg_snapshot.py` 在独立本机数据库中复现。[测量结果与局限](implementation-status.md#w4-intake)。
 
 <a id="spa-edit"></a>
 
