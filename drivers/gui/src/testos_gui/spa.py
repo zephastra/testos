@@ -95,7 +95,15 @@ def read_fields(page: Any, plan: SpaEdit, observation: Row) -> dict[str, str]:
     return {key: values[code] for key, code in observation["proof"].items()}
 
 
-def edit(page: Any, plan: SpaEdit, observation: Row, choice: Selection, arm: Any) -> None:
+def edit(
+    page: Any,
+    plan: SpaEdit,
+    observation: Row,
+    choice: Selection,
+    arm: Any,
+    *,
+    intercepted: bool = False,
+) -> None:
     from playwright.sync_api import expect
 
     choice.validate_against(plan, observation["proof"], observation["offer"]["buttons"])
@@ -121,6 +129,14 @@ def edit(page: Any, plan: SpaEdit, observation: Row, choice: Selection, arm: Any
     ):
         raise ValueError("Changed submit action")
     arm()
+    if intercepted:
+        # The rehearsal boundary never arms a real write. Wait for a request, not success.
+        with page.expect_request(
+            lambda req: req.method in ("PUT", "PATCH") and urlsplit(req.url).path == plan.endpoint,
+            timeout=12000,
+        ):
+            button.click(timeout=3500)
+        return
     with page.expect_response(
         lambda res: res.request.method == plan.method and urlsplit(res.url).path == plan.endpoint,
         timeout=12000,

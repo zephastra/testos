@@ -1,0 +1,59 @@
+{
+  "organization": {
+    "environment": "grafana",
+    "profile": "grafana_setup.json",
+    "sign_in": "/login",
+    "identity": "operator",
+    "auth": "basic",
+    "columns": {
+      "org": ["id", "name"],
+      "org_user": ["id", "org_id", "user_id", "role"],
+      "team": ["id", "org_id", "name"]
+    },
+    "before": {"name": "Main Org."},
+    "preserved": "c0a2620882ad7f51ddc35d458e5d98fea8a609fb83b84731fe3386962f1fa385",
+    "streams": {},
+    "expected": {},
+    "fault": "after.db.preserved",
+    "mutated": {
+      "org": [{"id": 1}],
+      "org_user": [{"id": 1, "org_id": 1, "user_id": 1, "role": "Admin"}],
+      "team": [{"id": 1, "org_id": 1, "name": "Unexpected change"}]
+    }
+  },
+  "task": {
+    "environment": "directus",
+    "profile": "directus_setup.json",
+    "case": "tasks",
+    "sign_in": "/admin/login",
+    "identity": "owner@example.com",
+    "auth": "bearer",
+    "columns": null,
+    "before": {"title": "First task", "stage": "Draft", "memo": "Keep this"},
+    "preserved": "3132f78bec6c241f4b1953a781c2bb2099cc5195ee04d6284b25585cbf0ee619",
+    "streams": {
+      "activity": {
+        "table": "directus_activity",
+        "order": "id",
+        "where": ["collection", "cards"],
+        "columns": ["action", "item"]
+      },
+      "revisions": {
+        "table": "directus_revisions",
+        "order": "id",
+        "where": ["collection", "cards"],
+        "columns": ["item", "data", "delta"],
+        "objects": {"data": ["title", "stage", "memo"], "delta": []},
+        "links": [["activity", "activity", "id"], ["item", "activity", "item"]]
+      }
+    },
+    "expected": {
+      "activity": [["update", "1"]],
+      "revisions": [
+        ["1", {"title": "Review task", "stage": "Ready", "memo": "Keep this"},
+          {"title": "Review task", "stage": "Ready"}]
+      ]
+    },
+    "fault": "after.db.revisions"
+  }
+}

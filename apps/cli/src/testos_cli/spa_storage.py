@@ -34,8 +34,9 @@ def query(sql: Query, statement: str) -> Row:
     raw = sql(
         "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY; "
         "SET LOCAL statement_timeout='3000ms'; SET LOCAL search_path=pg_catalog; "
-        + statement
-        + " COMMIT;"
+        "SET LOCAL TimeZone='UTC'; SET LOCAL DateStyle='ISO, YMD'; "
+        "SET LOCAL IntervalStyle='iso_8601'; SET LOCAL extra_float_digits=3; "
+        "SET LOCAL bytea_output='hex'; " + statement + " COMMIT;"
     ).encode()
     if len(raw) > 262144:
         raise ValueError("Fixture snapshot too large")
@@ -46,8 +47,10 @@ def valid(name: str) -> bool:
     return bool(re.fullmatch("[A-Za-z][A-Za-z_0-9]{0,47}", name)) and not PUBLIC.search(name)
 
 
-def catalog(sql: Query, setup: SpaSetup) -> Row:
+def catalog(sql: Query, setup: SpaSetup, projection: dict[str, list[str]] | None = None) -> Row:
     names = setup.tables
+    if projection is not None and set(projection) != set(names):
+        raise ValueError("Every approved table needs an explicit projection")
     if not all(valid(name) for name in names):
         raise ValueError("Review table names")
     quoted = ",".join(f"'{name}'" for name in names)
@@ -58,20 +61,25 @@ def catalog(sql: Query, setup: SpaSetup) -> Row:
     for name in names:
         columns = schema[name]["columns"]
         keys = schema[name]["keys"] or []
+        if projection is not None:
+            selected = projection[name]
+            if len(set(selected)) != len(selected) or not set(selected) <= columns.keys():
+                raise ValueError("Duplicate or missing approved column")
+            columns = {col: columns[col] for col in selected}
         if (
             not 1 <= len(columns) <= 16
             or not all(valid(col) for col in columns)
-            or set(columns.values()) - {"integer", "bigint", "character varying", "text"}
+            or any(type(t) is not str or not t for t in columns.values())
             or any(size != 1 for _, size, *_ in keys)
         ):
             raise ValueError("Review unsupported or sensitive columns")
         ids = [key[2] for key in keys if key[0] == "p"]
-        if len(ids) != 1 or columns[ids[0]] not in ("integer", "bigint"):
-            raise ValueError("Need one integer primary key")
+        if len(ids) != 1 or ids[0] not in columns:
+            raise ValueError("Need a selected scalar primary key")
         refs = []
         for kind, _, column, ns, other, target in keys:
             if kind == "f":
-                if ns != "public" or other not in names:
+                if ns != "public" or other not in names or column not in columns:
                     raise ValueError("Relationship outside the reviewed fixture")
                 refs.append([column, other, target])
         result[name] = dict(primary=ids[0], columns=columns, references=refs)
@@ -82,27 +90,66 @@ def catalog(sql: Query, setup: SpaSetup) -> Row:
     return result
 
 
-def snapshot(sql: Query, setup: SpaSetup) -> tuple[Row, Row]:
-    schema = catalog(sql, setup)
+def expression(column: str, kind: str) -> str:
+    """Keep editable text and record IDs native. Everything else is opaque evidence.
+
+    Text output preserves SQL NULL vs JSON null, numeric precision, array bounds and
+    ordering. Tag it so a serialized value cannot match a public text field.
+    Type names from the catalog are never interpolated into SQL.
+    """
+    if not valid(column):
+        raise ValueError("Invalid projection")
+    key = f'"{column}"'
+    if kind in {"integer", "bigint", "character varying", "text"}:
+        return key
+    return f"""json_build_object('pg', {key}::text) AS {key}"""
+
+
+def snapshot(
+    sql: Query, setup: SpaSetup, projection: dict[str, list[str]] | None = None
+) -> tuple[Row, Row]:
+    schema = catalog(sql, setup, projection)
     reads = []
     # Identifiers come only from the validated catalog. Never interpolate an observed value.
     for name, table in schema.items():
-        columns = ",".join(f'"{c}"' for c in sorted(table["columns"]))
+        columns = ",".join(expression(c, table["columns"][c]) for c in sorted(table["columns"]))
         key = table["primary"]
         reads.append(
             f"""'{name}', (SELECT COALESCE(json_agg(row_to_json(s)),'[]')
               FROM (SELECT {columns} FROM ONLY public."{name}" ORDER BY "{key}" LIMIT 33) s)"""
         )
     rows = query(sql, "SELECT json_build_object(" + ",".join(reads) + ");")
+    if set(rows) != set(schema):
+        raise ValueError("Incomplete snapshot")
     for name, table in schema.items():
         items = rows[name]
-        if len(items) > 32:
+        if not isinstance(items, list) or len(items) > 32:
             raise ValueError("Review fixture size")
+        seen = []
         for item in items:
-            if any(
-                type(v) is not int and (type(v) is not str or len(v) > 256) for v in item.values()
-            ):
-                raise ValueError("Review unsupported sample value")
+            if not isinstance(item, dict) or item.keys() != table["columns"].keys():
+                raise ValueError("Incomplete row")
+            pk = item[table["primary"]]
+            if pk is None or pk == {"pg": None} or pk in seen:
+                raise ValueError("Missing or repeated key")
+            seen.append(pk)
+            for col, kind in table["columns"].items():
+                value = item[col]
+                if kind in {"integer", "bigint"}:
+                    ok = value is None or type(value) is int
+                elif kind in {"character varying", "text"}:
+                    ok = value is None or (isinstance(value, str) and len(value) <= 256)
+                else:
+                    ok = (
+                        isinstance(value, dict)
+                        and set(value) == {"pg"}
+                        and (
+                            value["pg"] is None
+                            or (isinstance(value["pg"], str) and len(value["pg"]) <= 4096)
+                        )
+                    )
+                if not ok:
+                    raise ValueError("Review unsupported sample value")
             for column, other, target in table["references"]:
                 if sum(r[target] == item[column] for r in rows[other]) != 1:
                     raise ValueError("Unconfirmed relationship")

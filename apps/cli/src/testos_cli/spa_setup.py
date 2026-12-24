@@ -2,7 +2,7 @@
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -97,13 +97,27 @@ def unpack(setup: SpaSetup, binding: Row, obj: Row) -> Row:
 class LearnedSite:
     """The environment owns the copy, recovery, transient secrets and any extra oracles."""
 
-    def __init__(self, lab: Any, setup: SpaSetup, identity: str, password: str, bearer: str):
+    def __init__(
+        self,
+        lab: Any,
+        setup: SpaSetup,
+        identity: str,
+        password: str,
+        bearer: str,
+        *,
+        projection: dict[str, list[str]] | None = None,
+        checks: Callable[[], Row] | None = None,
+        basic: bool = False,
+    ):
         if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{4,5}", lab.origin):
             raise ValueError("Use an isolated local fixture")
         self.lab = lab
         self.setup = setup
         self.seed, self.origin = lab.seed, lab.origin
         self._identity, self._password, self._bearer = identity, password, bearer
+        self.projection = projection
+        self.checks = checks
+        self.basic = basic
         self.learned: Row = {}
 
     def login(self, ctx: Any) -> None:
@@ -120,10 +134,15 @@ class LearnedSite:
             res.dispose()
 
     def fetch(self) -> Row:
-        with httpx.Client(base_url=self.origin, trust_env=False, timeout=6) as client:
-            with client.stream(
-                "GET", self.setup.endpoint, headers={"Authorization": "Bearer " + self._bearer}
-            ) as res:
+        return self.read_json(self.setup.endpoint)
+
+    def read_json(self, route: str) -> Row:
+        if route not in self.setup.reads:
+            raise ValueError("Outside reviewed JSON reads")
+        auth = (self._identity, self._password) if self.basic else None
+        headers = {} if self.basic else {"Authorization": "Bearer " + self._bearer}
+        with httpx.Client(base_url=self.origin, trust_env=False, auth=auth, timeout=6) as client:
+            with client.stream("GET", route, headers=headers) as res:
                 if (
                     res.status_code != 200
                     or res.headers.get("content-type", "").split(";")[0] != "application/json"
@@ -137,7 +156,7 @@ class LearnedSite:
         return decode(bytes(raw))
 
     def learn(self, extra: dict[str, tuple[str, str]]) -> SpaEdit:
-        schema, rows = snapshot(self.lab.sql, self.setup)
+        schema, rows = snapshot(self.lab.sql, self.setup, self.projection)
         binding, before = locate(self.setup, self.fetch(), schema, rows)
         values, stable = project(self.setup, binding, schema, rows)
         if before != values or "preserved" in extra:
@@ -155,8 +174,10 @@ class LearnedSite:
         return unpack(self.setup, self.learned, self.fetch())
 
     def database(self) -> tuple[Row, Row]:
-        values, stable = project(self.setup, self.learned, *snapshot(self.lab.sql, self.setup))
-        extra = self.lab.extra_checks()
+        values, stable = project(
+            self.setup, self.learned, *snapshot(self.lab.sql, self.setup, self.projection)
+        )
+        extra = self.checks() if self.checks is not None else self.lab.extra_checks()
         if "preserved" in extra:
             raise ValueError("Reserved check")
         return values, dict(preserved=stable, **extra)
