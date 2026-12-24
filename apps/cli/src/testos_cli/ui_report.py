@@ -8,9 +8,52 @@ from html import escape
 from pathlib import Path
 from typing import Any
 
+from testos_contracts.ui_state import AccessibilityObservation
 from testos_kernel.ui_review import RULES
 
 Record = dict[str, Any]
+
+
+def accessibility_summary(data: Record) -> Record:
+    """Rebuild anonymous clues from the original observations, including partial views."""
+    issues: list[Record] = []
+    checked = incomplete = omitted = 0
+    failures = {"axe_unavailable": 0, "axe_failed": 0, "axe_incomplete": 0}
+    for run in data["runs"]:
+        for node in run["nodes"]:
+            for reason in failures:
+                failures[reason] += int(reason in node["gaps"])
+            raw = node["state"].get("axe")
+            if raw is None:
+                if not node["gaps"]:
+                    raise ValueError("Missing accessibility evidence")
+                continue
+            result = AccessibilityObservation.model_validate(raw)
+            if result.incomplete and "axe_incomplete" not in node["gaps"]:
+                raise ValueError("Missing accessibility gap")
+            checked += 1
+            incomplete += int(bool(result.incomplete))
+            if not result.violations:
+                continue
+            if len(issues) >= 32:
+                omitted += 1
+                continue
+            issues.append(
+                {
+                    "view": node["key"],
+                    "partial": bool(node["gaps"]) or node["navigation"] != "loaded",
+                    "violations": dict(result.violations),
+                    "targets": [t.model_dump() for t in result.targets],
+                }
+            )
+    return dict(
+        checked_views=checked,
+        missing_views=data["coverage"]["registered"] - checked,
+        incomplete_views=incomplete,
+        gaps={reason: n for reason, n in failures.items() if n},
+        issues=issues,
+        omitted_issue_views=omitted,
+    )
 
 
 def fingerprint(data: bytes) -> str:
@@ -224,6 +267,26 @@ def render(data: Record) -> str:
             )
         state = node["state"]
         steps = ""
+        if "axe" in state:
+            observation = AccessibilityObservation.model_validate(state["axe"])
+            descriptions = {
+                "label": "表单字段缺少可识别的标签",
+                "button-name": "按钮缺少可识别的名称",
+                "image-alt": "图片缺少替代文本",
+                "color-contrast": "文字与背景的对比度不足",
+            }
+            for rule, count in observation.violations:
+                locations = [
+                    f"{t.tag} 第 {t.ordinal + 1} 个" for t in observation.targets if t.rule == rule
+                ]
+                hint = " · 位置提示 " + "、".join(locations) if locations else ""
+                steps += f"<li>{descriptions[rule]} × {count}{hint}</li>"
+            if observation.targets:
+                steps += "<li>位置按页面中同类元素的文档顺序计数，排除隐藏类型的输入框。</li>"
+        if "axe_unavailable" in node["gaps"]:
+            steps += "<li>无障碍检查未运行。请核对本地 axe-core 4.10.3 的文件路径与版本。</li>"
+        if "axe_failed" in node["gaps"] or "axe_incomplete" in node["gaps"]:
+            steps += "<li>无障碍检查未完成，需复核。</li>"
         mismatch = state.get("recovery_mismatch", [])
         if mismatch:
             labels_by_key = {
@@ -356,8 +419,9 @@ def render(data: Record) -> str:
                     "<details><summary>操作前 → 观察时 → 操作后 · 状态摘要</summary>"
                     "<ol>" + "".join(transitions) + "</ol></details>"
                 )
+        empty = "采集不完整，需复核" if node["gaps"] else "未见规则告警"
         return (
-            f"<article id='{key}'><b>{key}</b><p>{issues or '未见规则告警'}</p>{trace}"
+            f"<article id='{key}'><b>{key}</b><p>{issues or empty}</p>{trace}"
             f"<ol>{steps}</ol><div>{pics}</div></article>"
         )
 

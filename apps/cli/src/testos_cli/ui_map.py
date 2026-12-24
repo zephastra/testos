@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 import typer
+from testos_contracts.ui_state import AccessibilityObservation
 from testos_gui.affordance import KINDS, confirmed_effect
 from testos_gui.dependencies import complete_cases, verify_path
 from testos_gui.exercises import CommandExercise, Exercise
@@ -15,7 +16,7 @@ from testos_kernel.ui_explore import view_changes
 from testos_kernel.ui_map import check_observations, compare_maps
 from testos_kernel.ui_review import review
 
-from .ui_report import validate_replay
+from .ui_report import accessibility_summary, validate_replay
 from .ui_tour import signature
 
 Record = dict[str, Any]
@@ -79,6 +80,25 @@ def load_map(folder: Path, sha: str) -> tuple[Tour, Record]:
             ops = [op for op in plan.toggles if op.path == plan.pages[page]]
             commands = [op for op in ops if isinstance(op, CommandExercise)]
             checks = n["state"].get("checks", [])
+            # A stopped gesture leaves a placeholder in the archive, never an action receipt.
+            attempted = any(
+                c.get("executed") is not False or c.get("result") != "UNTESTED" for c in checks
+            )
+            if plan.axe and ("axe" in n["state"] or not n["gaps"] or attempted):
+                observed = AccessibilityObservation.model_validate(n["state"].get("axe"))
+                if observed.incomplete and "axe_incomplete" not in n["gaps"]:
+                    raise ValueError("Missing accessibility gap")
+                if any(i >= len(n["state"]["items"]) for i in observed.label_controls or []):
+                    raise ValueError("Label outside control inventory")
+                if (
+                    plan.label_guard is not None
+                    and (
+                        observed.label_controls is None
+                        or (ops[0].ordinal in observed.label_controls) != plan.label_guard
+                    )
+                    and (attempted or "label_observation_changed" not in n["gaps"])
+                ):
+                    raise ValueError("Label observation changed before the action")
             if "view_context" in n["state"]:
                 view = ViewContext.model_validate(n["state"]["view_context"])
                 if not plan.view_context or (
@@ -226,8 +246,8 @@ def inventory(data: Record) -> Record:
     return counts
 
 
-def summary(data: Record) -> Record:
-    """Only fixed field names and integer counts go to the coding agent."""
+def summary(data: Record, *, accessibility: bool = False) -> Record:
+    """Expose counts and bounded, anonymous observations from a checked archive."""
     result = review(data["runs"], data["coverage"]["registered"] // len(data["runs"]))
     if result["coverage"] != data["coverage"] or result["findings"] != data["findings"]:
         raise ValueError("Coverage inconsistent")
@@ -237,6 +257,7 @@ def summary(data: Record) -> Record:
         coverage=result["coverage"],
         map=counts,
         inventory=inventory(data),
+        **({"accessibility": accessibility_summary(data)} if accessibility else {}),
         gaps=max(len(data["gaps"]), len(result["gaps"])),
         findings=len(result["findings"]),
         scope="registered views only",
@@ -462,7 +483,7 @@ def ui_map(
         if include_page and (not draft or mode != "pages"):
             raise ValueError("Use --include-page with --mode pages and --draft")
         plan, data = load_map(folder, sha)
-        result = summary(data)
+        result = summary(data, accessibility=plan.axe)
         if bool(previous) != bool(previous_sha):
             raise ValueError("Provide both previous options")
         if mode == "viewport":

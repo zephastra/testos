@@ -186,6 +186,14 @@ def test_page_hints_and_rank_are_derived_from_observations():
     assert window([action(11)], [action(i + 1) for i in range(10)]) == []
 
 
+def test_issue_can_reach_agent_without_bypassing_budget_or_history():
+    flagged = dict(action(12), label_guard=True)
+    controls = [action(i) for i in range(1, 12)] + [flagged]
+    assert window(controls, []) == [*controls[:9], flagged]
+    assert flagged not in window(controls, [flagged])
+    assert not window(controls, controls[:10])
+
+
 def test_repeats_do_not_inflate_coverage_or_erase_a_failure():
     from testos_kernel.ui_explore import coverage
 

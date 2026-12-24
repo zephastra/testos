@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Thread
 
 import pytest
@@ -1362,6 +1363,71 @@ def test_resume_agent_requires_reapproval_and_skips_completed_fields(tmp_path, s
     with pytest.raises(ValueError):
         verify_report(folder, sha, second["id"], second["report_sha"])
     assert set(hits) == {"/"} and len(calls) == 3
+
+
+@pytest.mark.parametrize("case", ["issue_first", "issue_last", "drift", "broken"])
+def test_agent_rechecks_label_on_exact_anon_field(tmp_path, site, case):
+    from testos_cli import ui_agent
+    from testos_gui.tour import DEFAULT_AXE
+
+    if not Path(os.getenv("TESTOS_AXE_PATH", DEFAULT_AXE)).is_file():
+        pytest.skip("requires pinned axe-core")
+    origin, pages, hits = site
+    ok = b"<label>PRIVATE<input></label>"
+    issue = b'<input id="sample">'
+    if case == "broken":
+        issue = b"""<input id="sample" oninput="if(this.value)this.value='0'">"""
+    pages["/"] = (
+        b'<form method="post"><input type=hidden><button>PRIVATE</button>'
+        + (issue + ok if case == "issue_first" else ok + issue)
+        + b'<input id="secret"></form>'
+    )
+    folder, sha = discover(origin, tmp_path, axe=True)
+    args = (folder, sha, "forms", 1, "anonymous")
+    with pytest.raises(ValueError):
+        ui_agent.preview(folder, sha, "mixed", 1)
+    with pytest.raises(ValueError):
+        preview(folder, sha, 1, "forms", None)
+    draft = ui_agent.preview(*args)
+    assert hits == ["/"]
+    agent = ui_agent.Session(*args, draft["approval"])
+    offer = agent.call()
+    assert "PRIVATE" not in str(offer) and "secret" not in str(offer)
+    assert len(offer["available"]) == 2
+    (target,) = [a for a in offer["available"] if a.get("finding") == "label"]
+    action = next(a for a in draft["actions"] if a["id"] == target["id"])
+    assert action["ordinal"] == (1 if case == "issue_first" else 2)
+    if case == "drift":
+        pages["/"] = pages["/"].replace(issue, b'<input id="sample" aria-label="fixed">')
+    done = agent.call(dict(turn=offer["turn"], action=target["id"]))
+    assert done["submission"] == "NOT_RUN" and done["business_result"] == "INCONCLUSIVE"
+    report = verify_report(folder, sha, done["run"], done["report_sha"])
+    (observed,) = report["history"]
+    (evidence,) = done["evidence"]
+    if case == "drift":
+        assert observed["result"] == "UNTESTED" and not observed["operated"]
+        assert "label_observation_changed" in observed["gaps"]
+        assert evidence["observations"]["label_finding"] == "CHANGED"
+        assert done["checked"][0]["label_finding"] == "CHANGED"
+        from testos_cli.ui_map import load_map
+
+        run = folder.parent / done["run"] / observed["run"]
+        raw = (run / "tour.json").read_bytes()
+        altered = json.loads(raw)
+        altered["runs"][0]["nodes"][0]["state"]["checks"][0]["executed"] = True
+        payload = json.dumps(altered).encode()
+        (run / "tour.json").write_bytes(payload)
+        try:
+            with pytest.raises(ValueError, match="Label observation changed"):
+                load_map(run, hashlib.sha256(payload).hexdigest())
+        finally:
+            (run / "tour.json").write_bytes(raw)
+    else:
+        assert observed["result"] == ("FAIL" if case == "broken" else "PASS")
+        assert observed["operated"] and observed["recovered"]
+        assert evidence["observations"]["label_finding"] == "REVIEW"
+        assert evidence["observations"]["retained_trial_value"] == (case != "broken")
+    assert set(hits) == {"/"}
 
 
 def test_agent_adjusts_declared_text_sample_without_sharing_it(tmp_path, site):

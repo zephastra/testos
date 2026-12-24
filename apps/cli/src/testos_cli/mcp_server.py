@@ -49,6 +49,14 @@ def create_server(
             from .ui_map import load_map
             from .ui_map import summary as ui_summary
 
+            setup = re.fullmatch(r"setup:([a-f0-9]{32}:[a-f0-9]{64})", measurement)
+            if setup:
+                from .browser_setup import opened as open_setup
+                from .browser_setup import register_tools
+
+                setup_ref = setup[1]
+                register_tools(server, readonly, lambda: open_setup(root, setup_ref)["observed"])
+                return server
             browser = re.fullmatch(r"browser:([a-f0-9]{32}:[a-f0-9]{64})", measurement)
             if browser:
                 from .browser_case import read_case
@@ -174,11 +182,12 @@ def create_server(
 
                 @server.tool(annotations=readonly)
                 def get_ui_map() -> dict[str, Any]:
-                    """Recheck one local UI coverage summary. No paths, text or screenshots."""
+                    """Recheck coverage and anonymous accessibility findings offline."""
                     try:
                         if folder.resolve() != folder:
                             raise ValueError("Unexpected evidence root")
-                        return ui_summary(load_map(folder, ui[2])[1])
+                        plan, data = load_map(folder, ui[2])
+                        return ui_summary(data, accessibility=plan.axe)
                     except (
                         ValueError,
                         OSError,

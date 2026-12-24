@@ -19,6 +19,7 @@ from .browser_case import (
     browser_run,
     browser_survey,
 )
+from .browser_setup import browser_bind, browser_setup
 from .form_check import form_check, form_result
 from .form_planner import form_discover, form_plan
 from .load_history import performance_result
@@ -67,6 +68,8 @@ app.command("retest-status")(retest_status)
 app.command("form-discover")(form_discover)
 app.command("form-plan")(form_plan)
 app.command("browser-survey")(browser_survey)
+app.command("browser-setup")(browser_setup)
+app.command("browser-bind")(browser_bind)
 app.command("browser-plan")(browser_plan)
 app.command("browser-run")(browser_run)
 app.command("browser-result")(browser_result)
@@ -447,7 +450,7 @@ def mcp_stdio(
     ),
     measurement: str = typer.Option(
         "",
-        help="Use --local-only with source:SHA, load/series/ui/browser/form:ID:SHA "
+        help="Use --local-only with source:SHA, load/series/ui/browser/setup/form:ID:SHA "
         "or session:TOUR:SHA:RUN:REPORT_SHA.",
     ),
     retest_grant: str = typer.Option("", help="Only expose one local result and its fixed retest."),

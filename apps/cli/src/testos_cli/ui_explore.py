@@ -45,6 +45,7 @@ def scope(
     review: str = "",
     verifying: bool = False,
     path_depth: int = 0,
+    anonymous_agent_forms: bool = False,
 ) -> tuple[Tour, Row]:
     if (fields or review) and (goal != "forms" or model is not None):
         raise ValueError("Field notes only accompany deterministic form trials")
@@ -66,7 +67,7 @@ def scope(
         or plan.session
         or plan.toggles
         or plan.pixels
-        or plan.axe
+        or (plan.axe and not (anonymous_agent_forms and goal == "forms" and model is None))
         or len(data["runs"]) != 1
         or data["gaps"]
         or data["runs"][0]["unreached"]
@@ -85,13 +86,15 @@ def scope(
         if node["gaps"] or node["navigation"] != "loaded" or len(state.get("candidates", [])) > 30:
             raise ValueError("Incomplete discovery")
         options = [decode(raw.encode()) for raw in state.get("candidates", [])]
+        if plan.axe and state["axe"].get("label_controls") is None:
+            raise ValueError("Repeat accessibility discovery to bind labels to controls")
         if any(op.get("kind") in KINDS for op in options):
             raise ValueError("Expected a classified gesture")
         for index, hint in enumerate(state.get("affordances", [])):
             kind = hint.get("kind")
             if kind == "nav_toggle" and (not paths or not plan.navigation_pairs):
                 continue
-            if kind not in KINDS or kind not in GOALS[goal]:
+            if plan.axe or kind not in KINDS or kind not in GOALS[goal]:
                 continue
             if kind == "link" and state["items"][index][2] < 0:
                 continue
@@ -132,6 +135,8 @@ def scope(
                     op=op.model_dump(),
                 )
             )
+            if plan.axe:
+                actions[-1]["label_guard"] = op.ordinal in state["axe"]["label_controls"]
             if op.kind == "link":
                 target = state["items"][op.ordinal][2]
                 destination = next((p for p in pages if p["page"] == target), None)
@@ -418,6 +423,7 @@ def child(plan: Tour, a: Row, review: Row | None = None) -> Tour:
             max_pages=1,
             depth=0,
             guard=a["guard"],
+            label_guard=a.get("label_guard"),
             view_guard=a.get("view_guard"),
             landing=a.get("landing"),
             chain=a.get("chain"),

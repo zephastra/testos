@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Thread
 
 import httpx
@@ -180,6 +181,112 @@ def test_local_map_roundtrip(tmp_path):
         server.shutdown()
         thread.join()
         server.server_close()
+
+
+def test_anonymous_accessibility_details_are_bounded_and_support_old_evidence():
+    from testos_cli.ui_report import accessibility_summary
+
+    raw = dict(violations=[["label", 1]], incomplete=0)
+    node = dict(key="chromium-desktop-light-p0", state=dict(axe=raw), gaps=[], navigation="loaded")
+    data = dict(runs=[dict(nodes=[node])], coverage={"registered": 1})
+    assert accessibility_summary(data)["issues"][0]["targets"] == []
+    many = [dict(node, key=f"chromium-desktop-light-p{i}") for i in range(35)]
+    details = accessibility_summary(dict(runs=[dict(nodes=many)], coverage={"registered": 35}))
+    assert len(details["issues"]) == 32 and details["omitted_issue_views"] == 3
+    good = dict(rule="label", tag="input", ordinal=0)
+    for target in (
+        dict(good, tag="private"),
+        dict(good, ordinal=True),
+        dict(good, ordinal=-1),
+        dict(good, rule="image-alt"),
+        dict(good, selector="private"),
+    ):
+        raw["targets"] = [target]
+        with pytest.raises(ValueError):
+            accessibility_summary(data)
+    raw["targets"] = [good, good]
+    with pytest.raises(ValueError):
+        accessibility_summary(data)
+    node["state"].clear()
+    with pytest.raises(ValueError):
+        accessibility_summary(data)
+    node["gaps"] = ["axe_unavailable"]
+    assert accessibility_summary(data)["missing_views"] == 1
+    assert accessibility_summary(data)["gaps"] == {"axe_unavailable": 1}
+
+
+@pytest.mark.skipif(os.getenv("TESTOS_RUN_GUI_INTEGRATION") != "1", reason="requires Chromium")
+def test_black_box_accessibility_replay_and_local_handoff(tmp_path, monkeypatch):
+    from testos_gui.tour import DEFAULT_AXE
+
+    if not Path(os.getenv("TESTOS_AXE_PATH", DEFAULT_AXE)).is_file():
+        pytest.skip("requires pinned axe-core")
+    pytest.importorskip("mcp")
+    hits = []
+    body = '<input type=hidden><input id="PRIVATE" value="PRIVATE"><button></button>'
+
+    class Page(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(f'<form method="post">{body}</form>'.encode())
+
+        def do_POST(self):
+            hits.append("write")
+            self.send_error(405)
+
+    root = tmp_path / "artifacts"
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    site = ThreadingHTTPServer(("127.0.0.1", 0), Page)
+    thread = Thread(target=site.serve_forever, daemon=True)
+    thread.start()
+    try:
+        cli = CliRunner()
+        base = ["ui-tour", "--explore", f"http://127.0.0.1:{site.server_port}/"]
+        args = [*base, "--accessibility", "--evidence-dir", str(root)]
+        preview = cli.invoke(app, args)
+        assert preview.exit_code == 0 and '"axe": true' in preview.output
+        approval = preview.output.split("--approve ")[-1].strip()
+        assert cli.invoke(app, [*base, "--approve", approval]).exit_code == 2
+        assert hits == []
+        args.extend(["--approve", approval])
+        before = cli.invoke(app, args)
+        assert before.exit_code == 1, before.output
+        (folder,) = root.glob("tour-*")
+        sha = before.output.split("SHA256 ")[1].split()[0]
+        result = cli.invoke(app, ["ui-map", str(folder), "--sha", sha])
+        assert result.exit_code == 0, result.output
+        summary = json.loads(result.output)
+        details = summary["accessibility"]
+        (issue,) = details["issues"]
+        assert issue["violations"] == {"label": 1, "button-name": 1}
+        assert dict(rule="label", tag="input", ordinal=0) in issue["targets"]
+        assert dict(rule="button-name", tag="button", ordinal=0) in issue["targets"]
+        report = (folder / "report.html").read_text(encoding="utf8")
+        assert "input 第 1 个" in report and "button 第 1 个" in report and "PRIVATE" not in report
+        assert json.loads((folder / "agent.json").read_bytes())["accessibility"] == details
+        server = create_server(
+            project=tmp_path, local_only=True, measurement=f"ui:{folder.name}:{sha}"
+        )
+        _, handoff = asyncio.run(server.call_tool("get_ui_map", {}))
+        assert (
+            handoff == summary and "PRIVATE" not in str(handoff) and "127.0.0.1" not in str(handoff)
+        )
+        body = '<label for="PRIVATE">Field</label>' + body.replace("<button>", "<button>Save")
+        replay = [*args, "--replay", str(folder), "--replay-sha", sha]
+        fixed = cli.invoke(app, replay)
+        assert fixed.exit_code == 0 and "NOT_REPRODUCED_IN_SCOPE" in fixed.output, fixed.output
+        monkeypatch.setenv("TESTOS_AXE_PATH", str(tmp_path / "missing.js"))
+        missing = cli.invoke(app, replay)
+        assert missing.exit_code == 2 and "NOT_COMPARABLE" in missing.output, missing.output
+        assert "axe_unavailable" in missing.output
+        assert hits == ["/"] * 3
+    finally:
+        site.shutdown()
+        thread.join()
+        site.server_close()
 
 
 def test_operator_effect_is_a_new_unapproved_plan():

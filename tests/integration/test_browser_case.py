@@ -9,12 +9,12 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
-from testos_cli import browser_choice, browser_directed, professional
+from testos_cli import browser_choice, browser_directed, browser_setup, professional
 from testos_cli.browser_case import history, read_case, repair, replay, store, survey
 from testos_cli.local_fixture import Fixture, create
 from testos_cli.main import app
 from testos_cli.mcp_server import create_server
-from testos_contracts.browser_case import BrowserRule
+from testos_contracts.browser_case import BrowserRule, BrowserSetup
 from testos_kernel.browser_case import evaluate
 from typer.testing import CliRunner
 
@@ -58,6 +58,140 @@ def install(case, fault="none"):
     draft = survey(*case)
     assert draft["writes"] == []
     return survey(*case, draft["approve"])
+
+
+def public_scope(**changes):
+    base = dict(
+        source="brief",
+        role="writer",
+        entry="/notes",
+        pages=["/change/5", "/add"],
+        sample=5,
+        table="notes",
+        key="ref",
+        columns=["content"],
+    )
+    return BrowserSetup(**(base | changes))
+
+
+def test_cli_setup_to_run(case):
+    root, key, name, rule = case
+    subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+    (root / name).write_text(PROGRAM, encoding="utf8")
+    scope = root / "public.json"
+    cli = CliRunner()
+
+    def invoke(*args):
+        res = cli.invoke(app, [*args, "--project", str(root)])
+        assert res.exit_code == 0, res.output
+        return json.loads(res.stdout)
+
+    args = ["browser-setup", str(scope), key, name]
+    scope.write_text(json.dumps({"entry": "/notes", "role": "writer"}))
+    grant = invoke(*args)["approve"]
+    links = invoke(*args, "--approve", grant)
+    assert links["reads"] == ["/notes"] and links["observed"]["links"] == ["/add", "/change/5"]
+    scope.write_text(public_scope().model_dump_json())
+    preview = invoke(*args)
+    assert preview["writes"] == []
+    draft = invoke(*args, "--approve", preview["approve"])
+    assert draft["status"] == "DRAFT" and draft["recovery"] == "UNCHANGED"
+    assert set(draft["observed"]) == {"rule"} and "browser-bind" in draft["next"]
+    assert "Reference" not in str(draft)
+    ref = draft["ref"]
+    expected = rule.model_copy(update={"delete": None})
+    assert draft["observed"]["rule"] == expected.model_dump()
+    with pytest.raises(FileExistsError):
+        browser_setup.setup(root, key, name, public_scope(), preview["approve"])
+    server = create_server(project=root, local_only=True, measurement="setup:" + ref)
+    assert {tool.name for tool in asyncio.run(server.list_tools())} == {
+        "draft_browser_setup",
+        "get_browser_forms",
+    }
+
+    def call(tool, **args):
+        return asyncio.run(server.call_tool(tool, args))[1]
+
+    offer = call("get_browser_forms")
+    assert offer == browser_setup.opened(root, ref)["observed"]["offer"]
+    for private in ["Reference", "memo", "/notes", "change", "writer", "selection", "assignments"]:
+        assert private not in str(offer)
+    pages = offer["pages"]
+    by_state = {v["state"]: k for k, v in pages.items()}
+    proposal = dict(
+        create=by_state["blank"],
+        update=by_state["populated"],
+        assignments={c["id"]: "content" for v in pages.values() for c in v["controls"]},
+    )
+    assert call("draft_browser_setup", **proposal)["status"] == "DRAFT"
+    wrong = proposal | {"update": proposal["create"]}
+    assert call("draft_browser_setup", **wrong)["status"] == "INCOMPLETE"
+    with pytest.raises(ValueError):
+        browser_setup.bind(root, ref, wrong)
+    choice = root / "choice.json"
+    choice.write_text(json.dumps(proposal))
+    review = ["browser-bind", ref, "--choice", str(choice)]
+    grant = invoke(*review)
+    assert grant["writes"] == [] and grant["scope"]["setup_ref"] == ref
+    ready = invoke(*review, "--approve", grant["approve"])
+    assert ready["status"] == "READY" and ready["evidence"]["steps"] == []
+    assert run(case, ready["ref"])["status"] == "PASS"
+    (root / name).write_text(PROGRAM + "\n# changed adapter\n")
+    with pytest.raises(ValueError):
+        browser_setup.bind(root, ref)
+    file = store(root, ref.split(":")[0]) / "setup.json"
+    file.write_text("{}")
+    assert call("get_browser_forms")["status"] == "INCOMPLETE"
+    with pytest.raises((KeyError, ValueError)):
+        replay(root, ready["ref"])
+
+
+@pytest.mark.parametrize(
+    ("fault", "gap"),
+    [
+        ("indirect", "review_missing_or_ambiguous_links"),
+        ("read", "read_changed_database"),
+        ("hidden", "review_native_text_form"),
+        ("mismatch", "sample_does_not_prove_mapping"),
+    ],
+)
+def test_no_setup_from_bad_evidence(case, fault, gap):
+    root, key, name, _ = case
+    code = PROGRAM.replace('FAULT = "none"', f'FAULT = "{fault}"')
+    if fault == "mismatch":
+        code = code.replace('records.get(key, "")', '"wrong" if key else ""')
+    (root / name).write_text(code, encoding="utf8")
+    args = (root, key, name, public_scope())
+    pin = browser_setup.setup(*args)["approve"]
+    with pytest.raises(ValueError):
+        browser_setup.setup(root, key, name, public_scope(pages=[]), pin)
+    row = browser_setup.setup(*args, pin)
+    assert row["status"] == "INCOMPLETE" and row["gap"] == gap
+    assert row["writes"] == [] and Fixture(root, key).matches()
+    assert row["recovery"] == ("RESTORED" if fault == "read" else "UNCHANGED")
+    with pytest.raises(ValueError):
+        browser_setup.bind(root, row["ref"])
+
+
+def test_setup_rechecks_current_form_before_run(case):
+    root, key, name, _ = case
+    # The trusted adapter stays fixed while its form template changes.
+    code = PROGRAM.replace(
+        'FAULT = "none"',
+        "from pathlib import Path\n"
+        'FAULT = "moved" if Path(__file__).with_suffix(".flag").exists() else "none"',
+    )
+    (root / name).write_text(code, encoding="utf8")
+    args = (root, key, name, public_scope())
+    draft = browser_setup.setup(*args, browser_setup.setup(*args)["approve"])
+    preview = browser_setup.bind(root, draft["ref"])
+    (root / name).with_suffix(".flag").touch()
+    source = browser_setup.bind(root, draft["ref"], approve=preview["approve"])
+    assert source["status"] == "INCOMPLETE"
+    assert source["evidence"]["gaps"] == ["repeat_setup_after_form_change"]
+    with pytest.raises(ValueError):
+        replay(root, source["ref"])
+    assert Fixture(root, key).matches()
 
 
 def run(case, ref, parent=""):

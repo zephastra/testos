@@ -16,7 +16,14 @@ from testos_gui.tour import Tour, fixtures, run_tour
 from testos_kernel.ui_review import RULESET, review
 
 from .agent_hook import digest, read
-from .ui_report import compare, fingerprint, render, validate_previous, validate_replay
+from .ui_report import (
+    accessibility_summary,
+    compare,
+    fingerprint,
+    render,
+    validate_previous,
+    validate_replay,
+)
 
 Record = dict[str, Any]
 
@@ -221,6 +228,8 @@ def execute(
         "scope": "Only repair the application. Keep approved tests and baseline fixed.",
         "signal": "Write this report_sha256 to retest.request after the fix.",
     }
+    if plan.axe:
+        feedback["accessibility"] = accessibility_summary(data)
     add("agent.json", json.dumps(feedback, indent=2).encode())
     store.write_text(run_id, "manifest.json", json.dumps(artifacts, indent=2), kind="report")
     return folder, data, sha
@@ -240,6 +249,9 @@ def wait_for_signal(folder: Path, sha: str, seconds: int) -> bool:
 def ui_tour(
     plan_file: Path | None = typer.Option(None, "--plan"),
     explore: str = typer.Option("", "--explore", help="Preview a local state map from one URL"),
+    accessibility: bool = typer.Option(
+        False, "--accessibility", help="Include local axe checks in a new --explore plan"
+    ),
     approve: str = typer.Option("", "--approve"),
     sample: str = typer.Option("", "--sample"),
     matrix: bool = typer.Option(False, "--matrix"),
@@ -255,6 +267,8 @@ def ui_tour(
     ),
 ) -> None:
     """Preview a local UI plan, approve its hash, or use --sample clean|broken|fixed."""
+    if accessibility and not explore:
+        raise typer.BadParameter("Use --accessibility with --explore. Saved plans specify axe.")
     if (
         sum(map(bool, (plan_file, sample, explore))) != 1
         or sample not in ("", "broken", "clean", "fixed")
@@ -271,7 +285,7 @@ def ui_tour(
             from .ui_client import prepare
 
             initial, _ = prepare(dict(url=explore, explore="state-v1", action="discover"))
-            plan, _ = pin_map(initial)
+            plan, _ = pin_map(initial.model_copy(update={"axe": accessibility}))
         elif plan_file:
             plan, _ = pin_map(Tour.model_validate(read(plan_file)))
         else:
@@ -319,6 +333,8 @@ def ui_tour(
             typer.echo(f"SHA256 {report_sha}")
             if "state_map" in data:
                 typer.echo(json.dumps(data["state_map"]["counts"]))
+            if plan.axe and explore:
+                typer.echo(json.dumps({"accessibility": accessibility_summary(data)}))
             if attempt or not watch or data["status"] != "REVIEW":
                 break
             typer.echo("等待外部 Agent 写入 retest.request，最多自动复测一次")

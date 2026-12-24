@@ -69,7 +69,17 @@ def prepare(
         or (context != "anonymous" and goal != "forms")
     ):
         raise ValueError("Choose up to six local checks. Reviewed captions require forms.")
-    plan, draft = scope(folder, sha, limit, goal, None, follow, verifying=offline, path_depth=depth)
+    plan, draft = scope(
+        folder,
+        sha,
+        limit,
+        goal,
+        None,
+        follow,
+        verifying=offline,
+        path_depth=depth,
+        anonymous_agent_forms=goal == "forms" and context == "anonymous",
+    )
     cards, _ = checked_context(folder, dict(draft, limit=1), context, False)
     if after:
         if depth >= 2:
@@ -110,6 +120,8 @@ def prepare(
         key = a["id"]
         page = pages[a["page"]]
         card = dict(public(a), page=a["page"], roles=page["hints"])
+        if a.get("label_guard"):
+            card["finding"] = "label"
         if a.get("context_counts"):
             card["context_counts"] = a["context_counts"]
         if a["kind"] == "icon_menu":
@@ -181,6 +193,11 @@ def prepare(
         seconds=int(TTL.total_seconds()),
         effect=effect,
     )
+    if plan.axe:
+        draft["effect"] += (
+            " Recheck the selected control's label observation before the trial. "
+            "A successful input check cannot clear an accessibility finding."
+        )
     if len(json.dumps(draft).encode()) > 950_000:
         raise ValueError("Review a smaller map")
     return plan, draft
@@ -272,6 +289,16 @@ def path_observations(draft: Row, history: list[Row], total: int) -> Row:
     )
 
 
+def label_observation(action: Row, item: Row) -> Row:
+    if "label_guard" not in action:
+        return {}
+    if "label_observation_changed" in item["gaps"]:
+        return {"label_finding": "CHANGED"}
+    if action["label_guard"]:
+        return {"label_finding": "REVIEW" if item["operated"] else "NOT_RECHECKED"}
+    return {}
+
+
 def observation(draft: Row, approval: str, history: list[Row], reason: str = "") -> Row:
     end, offered = status_for(draft, history)
     reason = reason or end
@@ -280,6 +307,7 @@ def observation(draft: Row, approval: str, history: list[Row], reason: str = "")
     for item in history:
         row = {k: item[k] for k in ("id", "kind", "page", "result", "operated", "recovered")}
         row["operated"] = target_operated(actions[item["id"]], item)
+        row.update(label_observation(actions[item["id"]], item))
         if "trial" in item:
             note = item["trial"]
             row.update(
@@ -434,7 +462,7 @@ def result_summary(folder: Path, sha: str, run: str, digest: str) -> Row:
             trail = item["trail"]
             reached = target_operated(actions[item["id"]], item)
             actual = trail[-1].get("actual", {}) if reached else {}
-        facts: Row = {}
+        facts = label_observation(actions[item["id"]], item)
         if item["kind"] == "icon_menu" and item["result"] == "PASS":
             facts.update(visible_links=len(actual["visible_links"]), dismissed=actual["dismissed"])
         for key in ("changed", "valid", "restored", "required_empty", "collapsed", "visible_again"):
@@ -602,6 +630,11 @@ def create_ui_server(session: Session) -> FastMCP:
         if session.draft["goal"] == "paths"
         else "Use an optional purpose code for a field and omit it on other controls. "
     )
+    if session.plan.axe:
+        mode += (
+            "A label finding is a separate accessibility concern on that field. "
+            "Input trial results cannot resolve it. "
+        )
     server = FastMCP(
         "TestOS",
         instructions=(

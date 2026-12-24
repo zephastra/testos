@@ -12,12 +12,14 @@ from typing import Any
 from uuid import uuid4
 
 import typer
-from testos_contracts.browser_case import MAX_ID, BrowserRule, TextForm
+from testos_contracts.browser_case import MAX_ID, BrowserRule, BrowserSite, TextForm
 from testos_gui.browser_case import OfflinePage, interactive, perform, render
+from testos_gui.site_forms import detail_matches, label_findings, linked_row
 from testos_kernel.browser_case import evaluate
 
 from . import browser_directed as directed
 from .browser_choice import TOOLS, choose, settings
+from .browser_site import Connection, connect, effect, profile
 from .form_check import digest, emit, exchange, image
 from .guided import Reads
 from .local_fixture import Fixture
@@ -77,7 +79,8 @@ class Visit:
             events,
         )
         self.rule = BrowserRule.model_validate(scope["rule"])
-        self.tab = OfflinePage(browser)
+        self.connection: Connection | None = None
+        self.tab = OfflinePage(browser, csrf=scope.get("site", {}).get("csrf"))
         self.rows = projection(copy, self.rule)
         events["before"] = baseline(self.rows)
         if events["before"] != scope["baseline"]:
@@ -86,13 +89,20 @@ class Visit:
 
     def request(self, path: str, body: bytes | None = None) -> Row:
         trail = self.events["requests"]
-        if len(trail) >= (4 if self.scope["mode"] == "survey" else 10) + len(self.rule.via):
+        limit = 12 if self.scope.get("site", {}).get("detail") else 10
+        if len(trail) >= (4 if self.scope["mode"] == "survey" else limit) + len(self.rule.via):
             raise ValueError("Request budget exhausted")
         event = dict(method="GET" if body is None else "POST", route=sha(path))
         trail.append(event)
         before = image(self.copy)
-        reply = exchange(
-            self.adapter, self.scope["adapter_sha"], self.copy.work, self.rule.role, path, body
+        if self.connection and digest(self.adapter) != self.scope["adapter_sha"]:
+            raise ValueError("Connection changed")
+        reply = (
+            self.connection.send(path, body)
+            if self.connection
+            else exchange(
+                self.adapter, self.scope["adapter_sha"], self.copy.work, self.rule.role, path, body
+            )
         )
         event["status"] = reply["status"]
         if body is None and before != image(self.copy):
@@ -108,6 +118,46 @@ class Visit:
         if reply["status"] != 200 or reply["media"] != "text/html" or not reply["body"]:
             raise ValueError("Expected a page")
         self.tab.load(path, reply["body"], follow=follow)
+
+    def verify_row(self, key: int, values: dict[str, str], removed: list[str]) -> bool:
+        edit = self.rule.path("update", key)
+        if not self.connection or not self.connection.spec.detail:
+            return self.tab.verify(edit, values, removed)
+        detail = self.connection.spec.detail.format(id=key)
+        if any(old in self.tab.page.locator("body").inner_text() for old in removed):
+            return False
+        columns = {self.rule.fields[k]: v for k, v in values.items()}
+        if not linked_row(
+            self.tab, edit, detail, [columns[c] for c in self.connection.spec.listing]
+        ):
+            return False
+        reply = self.request(detail)
+        if reply["status"] != 200 or reply["media"] != "text/html" or not reply["body"]:
+            raise ValueError("Missing approved detail page")
+        view = OfflinePage(self.tab.context.browser)
+        try:
+            view.load(detail, reply["body"])
+            return detail_matches(view, columns, removed)
+        finally:
+            view.context.close()
+
+    def check_labels(self, op: str, shape: TextForm) -> None:
+        if self.connection:
+            actual = sorted(label_findings(self.tab, shape, self.connection.axe))
+            self.events.setdefault("labels", {})[op] = actual
+            if actual != self.scope["fill"]["findings"][op]:
+                raise ValueError("Changed label evidence")
+            if self.connection.spec.require_labels:
+                captions = self.scope["fill"]["captions"][op]
+                page = self.tab.page
+                form = page.locator("form").nth(shape.index)
+                self.events.setdefault("names", {})[op] = all(
+                    form.locator(f'{c.tag}[name="{c.name}"]')
+                    .and_(page.get_by_role("textbox", name=captions[c.name], exact=True))
+                    .count()
+                    == 1
+                    for c in shape.controls
+                )
 
     def survey(self, model: Row | None) -> None:
         rule = self.rule
@@ -132,6 +182,7 @@ class Visit:
             self.load(paths[key])
             current = {} if key == "A" else self.rows[rule.sample]
             shape = self.tab.inspect(paths[key], paths[key], current)
+            self.check_labels(op, shape)
             shape.values(rule, op)
             forms[op] = shape
             if key == "B" and rule.delete:
@@ -167,7 +218,7 @@ class Visit:
         ):
             raise ValueError("Samples collide")
         self.events["forms"] = {k: v.model_dump() for k, v in forms.items()}
-        source = render(rule, forms)
+        source = render(rule, forms, self.scope.get("fill", {}).get("order"))
         with (self.folder / "steps.py").open("x", encoding="utf8", newline="\n") as output:
             output.write(source)
         self.events["script"] = digest(self.folder / "steps.py")
@@ -182,8 +233,7 @@ class Visit:
         key = 0
         current: dict[str, str] = {}
         self.load(rule.entry)
-        sample_path = rule.path("update", rule.sample)
-        if not self.tab.verify(sample_path, self.rows[rule.sample], []):
+        if not self.verify_row(rule.sample, self.rows[rule.sample], []):
             raise ValueError("Cannot confirm the original listing")
         for op in list(proposed) if proposed else rule.operations():
             page = rule.path("create" if op == "create" else "update", key)
@@ -207,7 +257,12 @@ class Visit:
                 )
                 raise ValueError("Control drift")
             values = proposed[op] if proposed else expected.values(rule, op)
-            if proposed:
+            self.check_labels(op, shape)
+            if self.connection:
+                body, filled = self.tab.ordered(
+                    action, shape, values, self.scope["fill"]["order"][op]
+                )
+            elif proposed:
                 if not model:
                     raise directed.DecisionError("missing_model")
                 from functools import partial
@@ -219,6 +274,8 @@ class Visit:
             else:
                 body = self.tab.capture(action, shape, values, perform)
             step: Row = dict(operation=op, form=sha(shape.model_dump()), body=sha(values))
+            if self.connection:
+                step["filled"] = filled
             self.events["steps"].append(step)
             reply = self.request(action, body)
             step["status"] = reply["status"]
@@ -237,10 +294,10 @@ class Visit:
             )
             # Never follow a response Location. Re-open the agreed listing independently.
             self.load(rule.entry)
-            if not self.tab.verify(sample_path, self.rows[rule.sample], []):
+            if not self.verify_row(rule.sample, self.rows[rule.sample], []):
                 self.events["gaps"].append("missing_reference_row")
                 return
-            step["ui"] = self.tab.verify(rule.path("update", key), values, list(current.values()))
+            step["ui"] = self.verify_row(key, values, list(current.values()))
             checks = evaluate(self.scope, self.events)["checks"]
             if checks["request_trace"] != "PASS" or any(
                 v != "PASS" for k, v in checks.items() if k.startswith(op + ".")
@@ -257,6 +314,27 @@ def store(root: Path, rid: str) -> Path:
     if folder.resolve() != folder:
         raise ValueError("Invalid storage path")
     return folder
+
+
+def setup_forms(root: Path, scope: Row) -> Row:
+    from .browser_setup import fill_plan, opened
+
+    draft = opened(root, scope["setup_ref"])
+    req, obs = draft["request"], draft["observed"]
+    if (
+        any(scope[k] != req[k] for k in ("fixture", "browser", "adapter", "adapter_sha", "python"))
+        or scope["baseline"] != obs["baseline"]
+        or scope["rule"] != obs["rule"]
+        or scope.get("site") != req.get("site")
+        or scope.get("label_engine") != req.get("label_engine")
+        or "site" in req
+        and scope["fill"]
+        != fill_plan(
+            obs, scope["selection"], require_labels=req["site"].get("require_labels", False)
+        )
+    ):
+        raise ValueError("Repeat discovery after changing the reviewed environment or rule")
+    return dict(obs["forms"])
 
 
 def read_case(root: Path, ref: str) -> Row:
@@ -285,9 +363,16 @@ def read_case(root: Path, ref: str) -> Row:
             or evidence["before"] != scope["baseline"]
             or set(forms) != set(rule.operations())
             or digest(folder / "steps.py") != evidence["script"]
-            or (folder / "steps.py").read_bytes() != render(rule, forms).encode()
+            or (folder / "steps.py").read_bytes()
+            != render(rule, forms, scope.get("fill", {}).get("order")).encode()
             or audit_hash(folder, evidence) != evidence["audit"]
             or not survey_trail(rule, evidence)
+            or ("setup_ref" in scope and setup_forms(root, scope) != evidence["forms"])
+            or "site" in scope
+            and (
+                not BrowserSite.model_validate(scope["site"]).session_ok(evidence)
+                or evidence.get("labels") != scope["fill"]["findings"]
+            )
         ):
             raise ValueError("Incomplete observation or changed code")
     elif scope["mode"] == "run":
@@ -386,7 +471,7 @@ def execute(root: Path, scope: Row, approval: str, model: Row | None = None) -> 
         raise ValueError("Review the model or changed decision instructions")
     if (
         adapter.parent != root
-        or adapter.suffix != ".py"
+        or adapter.suffix not in (".py", ".json")
         or adapter.stat().st_size > 256000
         or digest(adapter) != scope["adapter_sha"]
         or fixture.binding != scope["fixture"]
@@ -394,6 +479,13 @@ def execute(root: Path, scope: Row, approval: str, model: Row | None = None) -> 
         or scope["python"] != sys.version
     ):
         raise ValueError("Review adapter, copy and runtime again")
+    checked_profile = profile(adapter, scope["adapter_sha"], scope["fixture"]["id"], rule.role)
+    if checked_profile != {k: scope[k] for k in ("site", "label_engine") if k in scope}:
+        raise ValueError("Changed local site")
+    if checked_profile:
+        if assisted or "setup_ref" not in scope:
+            raise ValueError("Local sites require a fixed, independently checked setup")
+        BrowserSite.model_validate(scope["site"]).validate_rule(rule)
     with fixture.exclusive():
         if not fixture.matches() or fixture.pending.exists():
             raise ValueError("Finish fixture recovery")
@@ -402,6 +494,7 @@ def execute(root: Path, scope: Row, approval: str, model: Row | None = None) -> 
             raise ValueError("Missing synthetic sample for inspection")
         if survey:
             scope["baseline"] = baseline(rows)
+        bound = setup_forms(root, scope) if survey and "setup_ref" in scope else None
         engine, exe = browser_pin()
         if engine != scope["browser"] or scope["baseline"] != baseline(rows):
             raise ValueError("Review a new baseline")
@@ -429,14 +522,20 @@ def execute(root: Path, scope: Row, approval: str, model: Row | None = None) -> 
                     else {}
                 ),
                 execution="NOT_RUN",
-                effect="Adapter runs as your OS user. Only the SQLite copy is restored. "
-                "Use a disposable application with no external effects. JavaScript is off. "
+                effect=(
+                    effect(scope["site"])
+                    if checked_profile
+                    else "Adapter runs as your OS user. Only the SQLite copy is restored. "
+                    "Use a disposable application with no external effects. JavaScript is off. "
+                )
                 + (
-                    f"Up to {4 + len(rule.via)} GETs. No submissions."
+                    f"Up to {4 + len(rule.via)} page GETs. No business submissions."
                     if survey
                     else "Only synthetic data on the new row. Send anonymous field constraints and "
                     "verification states for live fill and submit decisions. No deletion."
                     if assisted
+                    else "Create once, then edit only that row. Recheck approved result pages."
+                    if checked_profile
                     else "One POST per operation. Edit and delete apply only to the new row."
                 ),
             )
@@ -453,11 +552,14 @@ def execute(root: Path, scope: Row, approval: str, model: Row | None = None) -> 
 
             with sync_playwright() as pw:
                 browser = pw.chromium.launch(executable_path=exe)
-                try:
+                with closing(browser), connect(scope, fixture, browser, events) as connection:
                     agent = Visit(scope, folder, fixture, adapter, events, browser)
+                    agent.connection = connection
                     if survey:
                         agent.survey(model)
                         events["audit"] = audit_hash(folder, events)
+                        if bound is not None and bound != events["forms"]:
+                            events["gaps"].append("repeat_setup_after_form_change")
                         if scope.get("repair_for"):
                             original = read_case(root, scope["repair_for"])["scope"]
                             delta = []
@@ -477,8 +579,6 @@ def execute(root: Path, scope: Row, approval: str, model: Row | None = None) -> 
                             events["proposed_positions"] = delta
                     else:
                         agent.run(model)
-                finally:
-                    browser.close()
         except directed.DecisionError as exc:
             events["gaps"].append(str(exc))
         except (Exception, KeyboardInterrupt):
@@ -521,11 +621,14 @@ def survey(
     rule: BrowserRule,
     approve: str = "",
     model: Row | None = None,
+    *,
+    setup_ref: str = "",
+    selection: Row | None = None,
 ) -> Row:
     root = root.resolve(strict=True)
-    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}\.py", adapter):
-        raise ValueError("Use a project-root adapter filename")
-    scope = dict(
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,80}\.(py|json)", adapter):
+        raise ValueError("Use a project-root adapter or JSON connection profile")
+    scope: Row = dict(
         format=VERSION,
         mode="survey",
         project=sha(str(root)),
@@ -537,6 +640,20 @@ def survey(
         browser=browser_pin()[0],
         model=settings(model),
     )
+    if setup_ref:
+        scope["setup_ref"] = setup_ref
+    if adapter.endswith(".json"):
+        from .browser_setup import fill_plan, opened
+
+        if not setup_ref or not selection:
+            raise ValueError("Use browser-setup to review a local site")
+        obs = opened(root, setup_ref)["observed"]
+        site_profile = profile(root / adapter, scope["adapter_sha"], fixture, rule.role)
+        scope.update(
+            **site_profile,
+            selection=selection,
+            fill=fill_plan(obs, selection, require_labels=site_profile["site"]["require_labels"]),
+        )
     return execute(root, scope, approve, model)
 
 
@@ -553,6 +670,7 @@ def replay(root: Path, source: str, approve: str = "", parent: str = "") -> Row:
         if (
             before["scope"]["mode"] != "run"
             or "assisted" in before["scope"]
+            or any(before["scope"].get(k) != scope.get(k) for k in ("site", "label_engine", "fill"))
             or before["scope"].get("via", []) != scope.get("via", [])
             or any(before["scope"][k] != scope[k] for k in keys)
         ):
@@ -679,7 +797,13 @@ def browser_result(
             seen = read_case_source(project, src)
             forms = {k: TextForm.model_validate(v) for k, v in seen["evidence"]["forms"].items()}
             with export.open("x", encoding="utf8", newline="\n") as output:
-                output.write(render(BrowserRule.model_validate(seen["scope"]["rule"]), forms))
+                output.write(
+                    render(
+                        BrowserRule.model_validate(seen["scope"]["rule"]),
+                        forms,
+                        seen["scope"].get("fill", {}).get("order"),
+                    )
+                )
         parent = item["scope"].get("parent")
         if parent:
             old = read_case(project, parent)
@@ -751,6 +875,8 @@ def repair(root: Path, ref: str, approve: str = "") -> Row:
         adapter_sha=digest(root.resolve() / old["adapter"]),
     )
     scope.pop("baseline")
+    # A separately approved repair compares the new layout with the original case.
+    scope.pop("setup_ref", None)
     return execute(root, scope, approve)
 
 
