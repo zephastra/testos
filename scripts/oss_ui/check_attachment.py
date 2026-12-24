@@ -64,7 +64,115 @@ def command(env, *args):
     return json.loads(result.stdout)
 
 
-def check(folder, case, replay):
+def bootstrap(env, path, lab, policy, asset, mode):
+    """Owner records one existing approved view. The candidate builder sees no legacy policy."""
+    from urllib.parse import urlsplit
+
+    from testos_cli.spa import events
+    from testos_cli.spa_attach import chromium
+    from testos_cli.spa_connection import Policy
+    from testos_cli.spa_intake import inspect_controls
+
+    owner = Policy.model_validate_json(json.dumps(policy))
+    scope = owner.scope
+    recording = []
+
+    def record(request):
+        if request.url.startswith(lab.origin + "/"):
+            # Deliberately omit payload, headers, query and cookies even for a disposable fixture.
+            recording.append(
+                dict(
+                    request=dict(
+                        method=request.method, url=lab.origin + urlsplit(request.url).path
+                    ),
+                    _resourceType=request.resource_type,
+                )
+            )
+
+    class Recorder:
+        def new_context(self, **kwargs):
+            context = browser.new_context(**kwargs)
+            context.on("request", record)
+            return context
+
+    ev = events()
+    with chromium() as browser:
+        inspect_controls(Recorder(), lab, scope, asset["identity"], ev)
+    assert not ev["writes"] and not ev["denied"] and not ev["gaps"]
+    write(path / "recording.har", dict(log=dict(entries=recording)))
+    checks = dict(streams=policy["streams"], expected=policy["expected"])
+    if mode == "reuse":
+        write(path / "checks.json", checks)
+    where = path / "intake"
+    args = ["spa-policy", path / "connection.json", where]
+    before = monotonic()
+    result = command(
+        env,
+        *args,
+        "--har",
+        path / "recording.har",
+        "--page",
+        scope.page,
+        "--assets",
+        scope.assets,
+        "--grants",
+        *(("--checks", path / "checks.json") if mode == "reuse" else ()),
+        *(arg for name in scope.tables for arg in ("--table", name)),
+    )
+    assert result["status"] == "DRAFT" and not (path / "policy.json").exists()
+    sheet = read(where / "review.json")
+    suggestion = sheet["policy"]
+    assert set(suggestion["scope"]["reads"]) <= set(scope.reads)
+    assert {k: set(v) for k, v in suggestion["columns"].items()} == {
+        k: set(v) for k, v in owner.columns.items()
+    }
+    # This comparison fills the remaining declarations from the original independent trial.
+    # Keep the generated values, including column order, and check semantic equivalence.
+    if mode == "blank":
+        assert suggestion["expected"] is None and suggestion["streams"] is None
+        suggestion.update(checks)
+    assert all(sha(suggestion[k]) == sha(v) for k, v in checks.items())
+    remaining = sorted(set(scope.reads) - set(suggestion["scope"]["reads"]))
+    for name, value in policy["scope"].items():
+        if name == "reads":
+            suggestion["scope"]["reads"] += remaining
+        elif suggestion["scope"].get(name) is None:
+            suggestion["scope"][name] = value
+        else:
+            assert suggestion["scope"][name] == value
+    for key in ("action", "auth", "revision", "preserved"):
+        suggestion[key] = policy[key]
+    (where / "review.json").write_text(json.dumps(sheet, indent=2), encoding="utf8")
+    reviewed = command(env, *args, "--review")
+    assert reviewed["status"] == "REVIEW" and not (path / "policy.json").exists()
+    exported = command(env, *args, "--accept", reviewed["digest"])
+    assert exported["status"] == "EXPORTED"
+    actual = read(path / "policy.json")
+    normalized = Policy.model_validate_json(json.dumps(actual))
+    assert (
+        normalized.model_copy(
+            update=dict(
+                columns=owner.columns,
+                scope=normalized.scope.model_copy(update=dict(reads=scope.reads)),
+            )
+        )
+        == owner
+    )
+    assert set(normalized.scope.reads) == set(scope.reads)
+    report = dict(
+        journal_input=mode,
+        counts=exported["counts"],
+        extra_reads=len(remaining),
+        draft_and_review_s=round(monotonic() - before, 2),
+        recorded=len(recording),
+        preparation_writes=len(ev["writes"]),
+    )
+    write(path / "intake-summary.json", report)
+    print("Policy", report, flush=True)
+    return actual
+
+
+def check(folder, case, replay, policy_trial):
     asset, scope = permissions(case)
     _, broken, clean_pin, fault_pin = LABS[asset["environment"]]
     lab = laboratory(asset)
@@ -90,6 +198,7 @@ def check(folder, case, replay):
             recovery="external",
         )
         prior = None
+        generated = None
         for stage in ["original", "fault", "retest"]:
             path = folder / stage
             path.mkdir()
@@ -106,7 +215,11 @@ def check(folder, case, replay):
                 streams=asset["streams"],
                 expected=asset["expected"],
             )
-            write(path / "policy.json", policy)
+            draft_policy = policy_trial and prior is None
+            if not draft_policy:
+                if generated is not None:
+                    policy = dict(generated, revision=policy["revision"])
+                write(path / "policy.json", policy)
             write(path / "connection.json", settings)
             access(lab, policy)
             lab.start(source=broken(lab) if fault else None)
@@ -127,6 +240,9 @@ def check(folder, case, replay):
             try:
                 assert lab.revision() == policy["revision"]
                 if prior is None:
+                    if draft_policy:
+                        generated = bootstrap(env, path, lab, policy, asset, policy_trial)
+                        policy = generated
                     write(
                         path / "unconfirmed.json",
                         {k: v for k, v in policy.items() if k != "preserved"},
@@ -217,8 +333,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("case", choices=("task", "organization"))
     parser.add_argument("folder", type=Path)
+    parser.add_argument("--policy-trial", choices=("reuse", "blank"))
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--approved-codex", action="store_true")
     mode.add_argument("--replay", type=Path)
     args = parser.parse_args()
-    check(args.folder.resolve(), args.case, args.replay)
+    check(args.folder.resolve(), args.case, args.replay, args.policy_trial)

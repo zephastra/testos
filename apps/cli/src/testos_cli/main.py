@@ -37,6 +37,7 @@ from .runtime_commands import register_runtime
 from .spa import spa_result
 from .spa_attach import spa_attach
 from .spa_flow import spa_config
+from .spa_policy import spa_policy
 from .spa_setup import spa_draft
 from .start import register_start
 from .ui_agent import ui_agent
@@ -79,6 +80,7 @@ app.command("browser-run")(browser_run)
 app.command("browser-result")(browser_result)
 app.command("spa-result")(spa_result)
 app.command("spa-attach")(spa_attach)
+app.command("spa-policy")(spa_policy)
 app.command("spa-config")(spa_config)
 app.command("spa-draft")(spa_draft)
 app.command("browser-repair")(browser_repair)

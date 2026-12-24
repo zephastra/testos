@@ -47,6 +47,27 @@
 
 支持一个目标记录、整数主键、短文本字段、一次 PUT 或 PATCH。关联表和必要外键需一起授权。日志要求用 `streams` 和 `expected` 成对声明，只支持初始匹配日志为空的范围。参考[试验中的独立预期](../scripts/oss_ui/single_flow.json)及[权限](../scripts/oss_ui/edit_permissions.json)。表列、样本初值、预期变更和业务判据由项目方确认。参考数据不能由正在测试的故障版本自行批准。
 
+<a id="spa-policy"></a>
+
+### 从一次浏览器记录准备策略
+
+`testos spa-policy` 帮助整理候选读取路径、表列和单次编辑目标。已有受审策略可直接跳到执行阶段。新项目先准备上面的 `connection.json`，给策略指定尚不存在的文件名。
+
+1. 在获准的本机隔离副本上，从浏览器开发者工具导出一个页面的 HAR。请从指定页面的完整加载开始，尽量只记录一次操作。仅有页面加载记录也可以，无需为录制额外提交。使用合成数据并先在本机脱敏。原始 HAR 可能包含身份信息，勿上传、提交仓库或发给模型。
+2. 在本机运行下列命令。每张获准表重复一次 `--table`。指定 `--grants` 才会连接受限的本机 PostgreSQL 角色，查询指定表的列权限元数据。它不读取业务行。若未配置列级授权，可去掉该参数，手工填列清单。
+
+```powershell
+testos spa-policy connection.json intake --har page.har --page /editor --assets /static --table items --grants
+```
+
+3. 编辑 `intake/review.json` 的 `policy` 部分。删掉无关读取，按上方示例核对角色、登录、控件、声明版本、写入目标和独立的业务预期。生成器只从指定页面之后的同源请求提取路径。遇到可识别的下一个文档时停止。查询参数、请求正文、请求头、响应内容均不写入草案。检查 `query_paths`，原执行器按路径允许 GET，未限制同路径下的查询条件。路径本身仍可能敏感。核对过滤掉的长标识和需要额外批准的读取。POST 仅列入 `post_hints`，不会自动授权。只有一条明确的 PUT 或 PATCH 且目标也在读取记录中时才建议写目标。
+4. `streams` 和 `expected` 必须成对填写。两者分别为日志检查规则和预期结果。确定本次不验证日志才可明确将两项写为 `{}`。也可在第 2 步附加 `--checks checks.json`，从只含这两项的已审文件复用规则。修改这些规则、输入的页面、静态资源根目录或表范围，需要重新生成并审阅。授权列候选只可缩减。没有独立基线时先不填 `preserved`，由下一节单独核对。
+5. 运行 `testos spa-policy connection.json intake --review`。检查本地文件和变更统计，确认后运行 `testos spa-policy connection.json intake --accept <本次审阅摘要>`。它会新建配置中指定的策略文件，保留 `source.json`、`review.json` 和 `receipt.json`。配置和摘要不匹配、文件已存在都会停止。生成和导出阶段均不重放 HAR，也不批准任何业务写入。
+
+`counts` 按非空标量值计数，列表中的读取路径和列名不受排序影响。`observed` 是保留下来的候选，`declared` 是命令中明确给出的范围，`checks_reused` 是外部提供的独立检查，`added` 与 `corrected` 分别为新补和改写的值。前五项合计为 `total`。移除的候选另计为 `removed`。这些数字不代表人工点击次数、独立用户耗时或模型自主率。
+
+### 审阅计划、执行和恢复
+
 1. 首次未指定 `preserved` 时，运行 `testos spa-attach connection.json reference`。返回 `REVIEW_BASELINE` 和保护列及关联记录的候选摘要。与已知正确的基线独立核对后，将确认的摘要写入 `policy.json` 顶层 `preserved`。保留原文件及批准依据。
 2. 运行 `testos spa-attach connection.json first`。收到 `CHOOSE` 后仅提供已审阅的 `first/offer.json` 给选控件的人或 Agent。返回的 `choice.json` 只需选择候选。示例为 `{"fields":{"color":"f0"},"submit":"b1","table":"items","columns":{"color":"color"}}`。编号和列以现场观测为准。
 3. 运行 `testos spa-attach connection.json first --selection choice.json`。试演拦截保存请求。运行 `testos spa-draft first` 检查角色、操作、目标、样本、变化和保护范围。不要自动把草案摘要传给下一步。

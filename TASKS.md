@@ -6,6 +6,7 @@
 
 ## W4 专业测试
 
+- [x] W4.P4 / P9 [生成和复核单次编辑的策略草案](docs/implementation-status.md#w4-policy)。Grafana、Directus 在复用与不预填日志规则的对照中分别保留 12/34、25/88 个观测值。同一应用的策略摘要一致，12 次提交和恢复已核对。新应用计时仍单列。
 - [x] W4.P4 / P9 [单次编辑的通用比对与配置重建](docs/implementation-status.md#w4-single-flow)。Grafana 22/27、Directus 47/54 项可通过已授权的实测观测和模型选择重建。原版、注入、复测均通过预定对照，六次恢复已核实。
 - [x] W4.P4 / P9 [从独立的权限清单采集单次编辑](docs/implementation-status.md#w4-intake)。两套本机副本不再预载完整执行配置。兼容和精简草案对照均为 PASS / BLOCK / PASS，12 次恢复已核验。分别记录授权、独立预期、观测重建和新增配置量。
 - [x] W4.P4 / P9 [接入已运行服务并复用控件选择](docs/implementation-status.md#w4-attach)。两个已有样本各用真实客户端和离线回放验证一次正常、故障和复测对照，12 次写入及恢复可复核。首次准备、策略规模与后续复用分开计量。部署与复位由环境方负责。
