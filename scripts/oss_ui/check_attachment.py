@@ -64,7 +64,7 @@ def command(env, *args):
     return json.loads(result.stdout)
 
 
-def bootstrap(env, path, lab, policy, asset, mode, case, replay):
+def record_page(path, lab, policy, asset):
     """Owner records one existing approved view. The candidate builder sees no legacy policy."""
     from urllib.parse import urlsplit
 
@@ -100,6 +100,14 @@ def bootstrap(env, path, lab, policy, asset, mode, case, replay):
         observed, _ = inspect_controls(Recorder(), lab, scope, asset["identity"], ev)
     assert not ev["writes"] and not ev["denied"] and not ev["gaps"]
     write(path / "recording.har", dict(log=dict(entries=recording)))
+    return scope, observed, recording, ev
+
+
+def bootstrap(env, path, lab, policy, asset, mode, case, replay):
+    from testos_cli.spa_connection import Policy
+
+    owner = Policy.model_validate_json(json.dumps(policy))
+    scope, observed, recording, ev = record_page(path, lab, policy, asset)
     checks = dict(streams=policy["streams"], expected=policy["expected"])
     options = []
     if mode == "reuse":
@@ -236,7 +244,7 @@ def bootstrap(env, path, lab, policy, asset, mode, case, replay):
     return actual
 
 
-def from_goal(env, path, case, policy, settings, replay):
+def from_goal(env, path, case, policy, settings, replay, recording=None):
     """Provide a ceiling and independent baseline, never labels, control IDs or assertions."""
     goal = read(HERE / "edit_goals.json")[case]
     ceiling = {k: v for k, v in policy["scope"].items() if k not in ("labels", "before", "changes")}
@@ -247,7 +255,31 @@ def from_goal(env, path, case, policy, settings, replay):
         revision=policy["revision"],
         journals={k: v["table"] for k, v in policy["streams"].items()},
     )
-    write(path / "grant.json", ceiling)
+    if recording:
+        owner = {
+            k: v
+            for k, v in ceiling.items()
+            if k not in {"page", "reads", "suppress", "login_path", "sign_in", "connection"}
+        }
+        write(recording / "owner.json", owner)
+        args = [
+            "spa-scope",
+            recording / "owner.json",
+            recording / "recording.har",
+            settings["target"] + ceiling["page"],
+            path / "grant.json",
+        ]
+        preview = command(env, *args)
+        assert preview["status"] == "REVIEW" and not (path / "grant.json").exists()
+        candidate = preview["grant"]
+        assert set(candidate["reads"]) <= set(ceiling["reads"])
+        assert dict(candidate, reads=ceiling["reads"]) == ceiling
+        write(recording / "preview.json", preview)
+        assert command(env, *args, "--approve", preview["digest"])["status"] == "EXPORTED"
+        assert read(path / "grant.json") == candidate
+        print("Owner scope", preview["counts"], flush=True)
+    else:
+        write(path / "grant.json", ceiling)
     args = ["spa-start", path, "--grant", path / "grant.json"]
     result = command(env, *args, "--target", settings["target"] + ceiling["page"], "--goal", goal)
     assert result["status"] == "CHOOSE" and result["writes"] == 0
@@ -289,6 +321,9 @@ def from_goal(env, path, case, policy, settings, replay):
     expected = Policy.model_validate_json(json.dumps(policy)).model_dump(mode="json")
     assert set(actual["scope"]["labels"]) <= set(expected["scope"]["labels"])
     assert actual["action"] == expected["action"]
+    if recording:
+        assert actual["scope"]["reads"] == candidate["reads"]
+        expected["scope"]["reads"] = candidate["reads"]
     # Compare every rule and boundary to the separately approved original before rehearsal.
     assert {k: set(v) for k, v in actual["columns"].items()} == {
         k: set(v) for k, v in expected["columns"].items()
@@ -352,7 +387,7 @@ def check(folder, case, replay, policy_trial):
                 if generated is not None:
                     policy = dict(generated, revision=policy["revision"])
                 write(path / "policy.json", policy)
-            if not (policy_trial == "start" and prior is None):
+            if not (policy_trial in ("start", "scope") and prior is None):
                 write(path / "connection.json", settings)
             access(lab, policy)
             lab.start(source=broken(lab) if fault else None)
@@ -372,8 +407,15 @@ def check(folder, case, replay, policy_trial):
 
             try:
                 assert lab.revision() == policy["revision"]
-                if prior is None and policy_trial == "start":
-                    generated, draft = from_goal(env, path, case, policy, settings, replay)
+                if prior is None and policy_trial in ("start", "scope"):
+                    recording = None
+                    if policy_trial == "scope":
+                        recording = folder / "scope"
+                        recording.mkdir()
+                        record_page(recording, lab, policy, asset)
+                    generated, draft = from_goal(
+                        env, path, case, policy, settings, replay, recording
+                    )
                     policy = generated
                 elif prior is None:
                     if draft_policy:
@@ -478,7 +520,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("case", choices=("task", "organization"))
     parser.add_argument("folder", type=Path)
-    parser.add_argument("--policy-trial", choices=("reuse", "blank", "assist", "start"))
+    parser.add_argument("--policy-trial", choices=("reuse", "blank", "assist", "start", "scope"))
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--approved-codex", action="store_true")
     mode.add_argument("--replay", type=Path)

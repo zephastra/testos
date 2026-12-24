@@ -183,7 +183,12 @@ def mismatches(step: Get, obj: Record, previous: Record) -> list[str]:
     return bad
 
 
-def check(plan: ApiPlan, *, observe: Callable[[int, Record], None] | None = None) -> Record:
+def check(
+    plan: ApiPlan,
+    *,
+    observe: Callable[[int, Record], None] | None = None,
+    observe_body: Callable[[int, bytes], None] | None = None,
+) -> Record:
     rows: list[Record] = []
     previous: Record = {}
     gate = "PASS"
@@ -230,6 +235,8 @@ def check(plan: ApiPlan, *, observe: Callable[[int, Record], None] | None = None
                     row.update(status=gate, failures=errors)
                     if observe and not errors:
                         observe(index, obj)
+                    if observe_body and not errors:
+                        observe_body(index, bytes(buf))
                     previous = obj
             except (httpx.HTTPError, ValueError, OSError) as exc:
                 gate = "INCONCLUSIVE"

@@ -1,0 +1,14 @@
+{
+  "data": {
+    "rows": [
+      {
+        "region": "A",
+        "total": 15
+      },
+      {
+        "region": "B",
+        "total": 30
+      }
+    ]
+  }
+}

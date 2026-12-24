@@ -1,0 +1,28 @@
+{
+  "reference": "expected.json",
+  "api": {
+    "origin": "http://127.0.0.1:8765",
+    "steps": [
+      {
+        "path": "/summary",
+        "fields": {
+          "data": "object"
+        }
+      }
+    ]
+  },
+  "rules": {
+    "kind": "json-records",
+    "path": [
+      "data",
+      "rows"
+    ],
+    "columns": {
+      "region": "string",
+      "total": "integer"
+    },
+    "unique": [
+      "region"
+    ]
+  }
+}

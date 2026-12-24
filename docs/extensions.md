@@ -2,6 +2,37 @@
 
 [产品决策](adr/0041-local-extensions.md) · [实现与验证](implementation-status.md#w4-ext) · [SDK](../packages/platform/extension-sdk.ts) · [示例清单](../examples/extensions/responsive.json)
 
+<a id="data-check"></a>
+
+## 核对接口、导出文件和命令行任务的真实结果
+
+以[按分组统计金额](../examples/data-checks)为例。A 应为 15，B 应为 30。两个值互换后总额仍是 45，返回码也可能正常。先独立准备预期文件，再按唯一键核对每条记录。不能把被测程序刚生成的文件当预期。命令行入口复用下方的 JSON 和 CSV 插件，不需要工作流界面。
+
+```text
+testos data-check examples/data-checks/export.json trial-1
+testos data-check examples/data-checks/export.json trial-1 --approve PREVIEW_DIGEST
+testos data-result trial-1 RECEIPT_DIGEST
+```
+
+第一行只预览，第二行代入预览的 digest 执行并独占新目录。示例故意交换结果，期望 BLOCK。保存执行返回的 digest 到独立位置，第三行据此核对审批、观测凭据和判定，不再调用被测程序。复核成功仅表示凭据一致，原 BLOCK 保留。执行退出码为 0、1、2，依次表示通过、阻断和未决或参数错误。均不自动放行。
+
+每份计划只选一个来源。文件置于计划同一目录，名称互异。输入和预期文件各不超过 1 MiB，结果最多 10,000 条，接口另受自身预算限制。只比较声明的列，要求每个键唯一，行序可变。差异含缺失、新增、变化数及各列变化数，每类最多列出 8 个行号，从 1 开始，不计表头。缺失行定位预期文件，其他行定位实际结果。凭据保留摘要及计数，不保存原始数据行。计划中的公开列名、路径和配置会保存在审批记录中。
+
+| 来源 | 使用条件 |
+| --- | --- |
+| [文件](../examples/data-checks/export.json) | 独立的 CSV 或 JSON 样本与预期使用同一规则 |
+| [接口](../examples/data-checks/api.json) | 已运行的本机公开合成接口，1–8 个获准的只读 GET。先检查每步响应，再核对最后一次 JSON 响应的记录，无需重复请求 |
+| [命令行任务](../examples/data-checks/job.json) | 已审查的本地脚本和镜像，rootless Podman。Windows 示例用 WSL Ubuntu，Linux 删除 wsl 字段。image 填已安装、含示例所需 BusyBox 工具的镜像完整 ID。不会拉取或构建镜像 |
+
+命令行任务只支持可信脚本。先审查脚本、镜像与输入，再批准摘要。脚本在一次性容器的 /job 下运行，由 /bin/sh 调用，参数为 input 和 output。网络关闭、系统只读、无项目目录挂载，使用普通用户和 4 MiB 临时工作目录。限制为 8 秒脚本运行时间、64 MiB 内存和 24 个进程。结束时检查脚本和输入未变、输出存在、只剩这三个文件，并核实容器清理。超时、缺观测或未核实清理均不能通过。仅检查结束时的工作目录，不能检测已撤销的中间改动，也不能保证对抗恶意程序。不会跟踪宿主机进程、端口或注册表。
+
+修复后在原项目使用新目录，将 `--previous trial-1 --previous-sha RECEIPT_DIGEST` 加到预览和执行两条命令中，使用新预览的摘要。允许更换候选导出或脚本。改变独立预期、判据、接口范围、任务输入或镜像需另建测试。复现合成对照可执行下列命令，选择一个新的输出目录。第二行仅适用于已核对本机镜像及示例脚本的环境。
+
+```text
+python scripts/check-data-jobs.py trial-api-export
+python scripts/check-data-jobs.py trial-with-jobs --approved-job
+```
+
 ## 新增的本地测试插件
 
 **可导入扩展中心的模板包**。 [Release Smoke](../examples/extensions/release-smoke.json) 组合代码样本、已授权本地 HTTP 检查、浏览器与失败计数。[Interaction Audit](../examples/extensions/interaction-audit.json) 提供移动端数据交互核验与暗色问题数提取。各有两个模板。按下方离线打包方法生成包后导入。沿用 SDK 1，安装后需选择测试输入和授权范围，测量值本身不能放行。尚未发布到官方目录。

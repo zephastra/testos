@@ -2,6 +2,41 @@
 
 纯文本和系统自动分配编号的场景见[隔离浏览器操作](#browser-case)。
 
+<a id="spa-scope"></a>
+
+## 从一次登录与目标页的请求记录准备权限
+
+可在下面的 `spa-start` 之前使用，也可继续人工提供授权文件。仅限明确授权、可恢复的本机合成副本。环境负责人在已有权限内记录一次登录和一次目标页打开，不能提交业务数据。命令只离线读取整理过的请求元数据，不能替用户获取首次访问许可。
+
+准备 `owner.json`。将两个摘要换成由环境方独立核实的版本与受保护快照。默认账号及只读数据库引用分别为 `env:TESTOS_TRIAL_SESSION`、`env:TESTOS_TRIAL_DB`，可用 `session` 和 `database` 指定其他 TESTOS 环境变量名。刷新路径、登录选项以及按顺序的关联表按需明确提供。
+
+```json
+{
+  "role": "editor", "assets": "/static", "auth": "basic",
+  "endpoint": "/api/entries/1", "method": "PUT", "status": 200,
+  "tables": ["entries"],
+  "revision": "<approved revision>", "preserved": "<approved snapshot>"
+}
+```
+
+记录格式如下。仅保留同源请求的方法、无查询的公开路径和资源类型，去掉头、正文、凭据、响应等其他字段。勿输入完整浏览器导出、真实业务数据或含私密标识的路径。上限 1 MiB、2,000 条。两个文档必须依次为登录页和目标页，中间仅有一次登录 POST，另可有声明的刷新。写入目标必须在 GET 中出现。遇到跨源、未预期的导航、目标写入或不清晰的读写关系即停止。
+
+```json
+{"log":{"entries":[
+  {"_resourceType":"document","request":{"method":"GET","url":"http://127.0.0.1:8080/login"}},
+  {"_resourceType":"xhr","request":{"method":"POST","url":"http://127.0.0.1:8080/login"}},
+  {"_resourceType":"document","request":{"method":"GET","url":"http://127.0.0.1:8080/editor/1"}},
+  {"_resourceType":"xhr","request":{"method":"GET","url":"http://127.0.0.1:8080/api/entries/1"}}
+]}}
+```
+
+```text
+testos spa-scope owner.json routes.har http://127.0.0.1:8080/editor/1 grant.json
+testos spa-scope owner.json routes.har http://127.0.0.1:8080/editor/1 grant.json --approve SCOPE_DIGEST
+```
+
+第一次只显示草案。核对所有路径，特别是 GET 路径允许携带查询参数、静态资源前缀、后台阻止列表和事件顺序。获准后将第一次的 digest 代入第二行，只导出到新文件。导出并未授权业务提交。权限变动后重新审阅，继续使用下方的独立业务检查和恢复手续。没有既有记录时仍需环境负责人提供或核对完整边界。
+
 <a id="spa-start"></a>
 
 ## 从一句话生成一次编辑的审核清单
