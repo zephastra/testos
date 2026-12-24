@@ -727,3 +727,41 @@ anonymous controls, reviewed captions and column names. The second receives
 redacted check outcomes and five public source files. Its proposal must match
 an independently reviewed safe result before execution. Rechecking requires
 the original checkout, archive and evidence directory. It uses no client or server.
+
+## Directus 9.26.0 and PostgreSQL 15 on a disposable local pod
+
+Use the Windows project Python environment, Chromium, and rootless Podman in
+WSL Ubuntu with localhost forwarding. The [upstream release](https://github.com/directus/directus/tree/v9.26.0)
+serves both the JavaScript client and JSON API. No hosted service is involved.
+Preload the pinned images once. Each run needs a new private output directory.
+
+```powershell
+wsl.exe -d Ubuntu -- podman pull docker.io/directus/directus@sha256:91fa79bc7f801299b9a35831d83ebdc11bdaf381669156057d113c511f81f0ff
+wsl.exe -d Ubuntu -- podman pull docker.io/library/postgres@sha256:5431b29c59f807043386076eca4cada025b77cf0a4210578a98ec39f833ad9d9
+$python = ".\.venv\Scripts\python.exe"
+$env:PYTHONUTF8 = "1"
+if (Test-Path work/browsers) { $env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path work/browsers).Path }
+& $python -I -B scripts/oss_ui/check_spa.py --offline work/w93/reproduction
+& $python -I -B scripts/oss_ui/check_spa.py --recheck work/w93/reproduction
+```
+
+`--offline` uses scripted choices and a known fix with the live local app.
+For **two paid Codex sessions** with explicit consent and a configured CLI, set
+`$env:TESTOS_CODEX_TRANSPORT = "http"` and use `--approved-codex` instead of
+`--offline` in a fresh directory. The first session sees anonymous controls,
+reviewed labels and requested column names. The second receives check categories
+and a selected public service excerpt with the injected error. The runner only
+installs a patch that exactly restores the pinned module in a disposable copy.
+Keep the four tool receipts and the offline recheck separate from strict client acceptance.
+
+Review `directus_lab.py` for the fixture owner, login, synthetic SQL, permitted
+paths and independent before/after projections. The lab grants one exact edit
+per attempt. It blocks the SPA's page-tracking update and separately caps
+session refresh. The history check must be the sole failure for the injected
+copy. The retest must quote the original failed record. Each attempt stops the
+app, rebuilds its own database from the pristine template and compares normalized
+logical dumps. Pod removal runs on exit. After an abrupt host interruption,
+identify the exact pod by creation time, both image digests and the unique
+`testos-<16 hex digits>` name before removing only that lab. Preserve partial
+records as incomplete. Never reuse a previous pod or infer recovery from deletion.
+See [offline verification](../../docs/local-form.md#spa-edit) for checking a pinned record.

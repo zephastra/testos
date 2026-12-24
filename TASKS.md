@@ -6,6 +6,8 @@
 
 ## W4 专业测试
 
+- [x] W4.P4 / P9 [单页应用与 PostgreSQL 关联记录核验](docs/implementation-status.md#w4-spa)。本机 Directus 两轮真实客户端选控件、单次保存、检查变更历史、提出修复与复测均可复查。限定为受控漏记故障，仍需人工接入与独立预期。
+
 - [x] W4.P4 / P9 [第三套开源副本的配置与修复复测](docs/implementation-status.md#w4-notes)。样本生成列表与详情读回配置，Codex 选择字段并定位受控截断故障。原版、注入、原计划复测分别为 PASS、BLOCK、PASS。独立项目验收仍按下一项条件等待。
 
 - [x] W4.P4 / P9 [本机 HTTP 表单提交与独立回读](docs/implementation-status.md#w4-local-site)。两套开源副本共用 JSON 配置入口，无需为测试编写登录、提交或详情回读函数。真实客户端两次提出字段与顺序。四次业务提交与恢复核验通过，原版 Django 的标签缺陷仍阻断整体结论。

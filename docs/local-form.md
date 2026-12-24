@@ -2,6 +2,23 @@
 
 纯文本和系统自动分配编号的场景见[隔离浏览器操作](#browser-case)。
 
+<a id="spa-edit"></a>
+
+## 单页应用编辑结果复核
+
+[本机隔离试验](../scripts/oss_ui/README.md#directus-9260-and-postgresql-15-on-a-disposable-local-pod)使用独立的 `spa-edit/1` 格式。只读命令 `testos spa-result` 不启动应用、浏览器或模型。保留原始目录内的计划、审批、故障和复测记录，并在首次运行后将摘要引用另存到可信位置。以下示例假定已核对原始摘要。
+
+```powershell
+$root = "work/w93/reproduction"
+$pins = (Get-Content "$root/summary.json" -Raw | ConvertFrom-Json).steps
+testos spa-result "$root/fault.json" $pins.fault.ref
+testos spa-result "$root/retest.json" $pins.retest.ref --original "$root/fault.json"
+```
+
+命令重新计算判定并验证记录指纹、计划、操作审批和失败父记录。命令成功表示记录可复核，仍须读取 `result.gate`。缺证、恢复不明和未提交都不能通过。若同一目录内的摘要也被替换，仅凭本地文件无法证明来源。完整的试验还需执行 `check_spa.py --recheck` 核对原版对照、故障、修复和客户端收据。
+
+## 本地表单
+
 适用于专门准备的本地 WSGI / ASGI 应用和隔离 SQLite 数据。从源码 CLI 创建和审核计划。连续验证也可登记后由桌面工作流执行。它不向公网或已有服务地址提交表单。常规 UI 节点仍执行原来的只读巡检。
 
 ## 先看一个反例
