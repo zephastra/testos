@@ -1,4 +1,23 @@
 {
+  "notes": {
+    "scope": {
+      "entry": "/",
+      "role": "editor",
+      "pages": ["/create/", "/1/update/"],
+      "source": "reviewed",
+      "sample": 1,
+      "table": "notes_note",
+      "key": "id",
+      "columns": ["title", "content"],
+      "captions": ["عنوان یادداشت", "متن یادداشت"]
+    },
+    "site": {
+      "require_labels": true,
+      "csrf": "csrfmiddlewaretoken",
+      "detail": "/{id}/",
+      "learn_detail": true
+    }
+  },
   "blog": {
     "scope": {
       "entry": "/",

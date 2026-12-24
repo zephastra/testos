@@ -1,4 +1,4 @@
-"""Real local HTTP submissions on two disposable public apps. No site-specific test adapter."""
+"""Real local HTTP submissions on disposable public apps. No site-specific test adapter."""
 
 import json
 import os
@@ -23,7 +23,7 @@ from testos_contracts.browser_case import BrowserSetup
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 from check_flaskr_blind import verify_client  # noqa: E402
-from site_fixtures import deploy_blog, deploy_directory  # noqa: E402
+from site_fixtures import deploy_blog, deploy_directory, deploy_notes  # noqa: E402
 
 TOOLS = ["get_browser_forms", "draft_browser_setup"]
 PROMPT = """Use only TestOS. Call get_browser_forms once. Identify the blank create page
@@ -142,11 +142,17 @@ def check(root):
     )
 
 
-def trial(root, kind, live):
+def trial(root, kind, live, *, repair=False):
+    if repair and (kind != "notes" or not sys.dont_write_bytecode):
+        raise ValueError("Repair requires a fresh notes fixture and -B")
     started = monotonic()
     config = read(HERE / "local_sites.json")[kind]
     scope = BrowserSetup.model_validate(config["scope"])
-    app, copy, env, revision = {"blog": deploy_blog, "directory": deploy_directory}[kind](root)
+    app, copy, env, revision = {
+        "blog": deploy_blog,
+        "directory": deploy_directory,
+        "notes": deploy_notes,
+    }[kind](root)
     key = copy.binding["id"]
     trace = []
     with service(app, trace) as port:
@@ -189,16 +195,21 @@ def trial(root, kind, live):
             approval = replay(root, seen["ref"])
             assert approval["writes"] == ["create", "update"]
             result = replay(root, seen["ref"], approval["approve"])
-    write(
-        root / "records.json",
-        dict(
-            revision=revision,
-            live=live,
-            requests=trace,
-            run=result["ref"],
-            seconds=round(monotonic() - started, 2),
-        ),
-    )
+        write(
+            root / "records.json",
+            dict(
+                revision=revision,
+                live=live,
+                requests=trace,
+                run=result["ref"],
+                seconds=round(monotonic() - started, 2),
+                repair=repair,
+            ),
+        )
+        if repair:
+            from notes_repair import repair_trial
+
+            return repair_trial(root, check(root), copy, trace)
     print(result["status"], result["evidence"]["gaps"], result["evidence"]["recovery"], flush=True)
     proof = check(root)
     write(root / "summary.json", proof)
@@ -215,8 +226,16 @@ if __name__ == "__main__":
         serve(folder, sys.argv[3])
     elif mode == "--recheck":
         proof = check(folder)
+        if read(folder / "records.json").get("repair"):
+            from notes_repair import verify_repair
+
+            proof = verify_repair(folder, proof)
         assert proof == read(folder / "summary.json")
         print(json.dumps(proof))
+    elif mode in ("--offline-repair", "--approved-codex-repair"):
+        print(
+            json.dumps(trial(folder, sys.argv[3], mode == "--approved-codex-repair", repair=True))
+        )
     elif mode in ("--offline", "--approved-codex"):
         print(json.dumps(trial(folder, sys.argv[3], mode == "--approved-codex")))
     else:

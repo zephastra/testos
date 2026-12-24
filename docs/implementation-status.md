@@ -1,5 +1,23 @@
 # TestOS 实现状态
 
+<a id="w4-notes"></a>
+
+### 2026-12-24 · W4.P4 / P9 · 第三套开源副本的配置生成、故障定位与复测
+
+Windows 本机，Chromium、Django 5.1.15、Codex CLI 0.180.0-alpha.5.1。[Notes 1156292](https://github.com/ahmad-mirzaei/notes-app/tree/11562925d2bc33d82b36f24ebc87ae3f1518ca2a) 使用固定的上游模块和模板、本机精简配置及两个合成样本。[准备与复查](../scripts/oss_ui/README.md#notes) · [操作说明](local-form.md#local-site) · [兼容与回退](adr/0063-browser-case.md)。
+
+首次 `work/w92/first/records.json` 有 9 次 GET、零提交。原有标签值解析不能确认标题和段落，停在 INCONCLUSIVE，数据库未变。改用明确获批的样本详情读取，从同一行的链接和完整可见样本文本生成列表列名与详情位置。`work/w92/learned/summary.json` 在原版上完成新增、修改和恢复。从本机归档落盘到首次离线成功约 12 分钟，包含开发和等待，按本机文件时间估计。仍需准备服务、数据库、测试角色、路由、获准公开的标题、结果列、样本及独立预期。未手填控件映射、页面位置或编写专用读回函数。
+
+| 本机证据 `work/w92/live/` | 实际提交 | 结果 | 恢复 |
+| --- | --- | --- | --- |
+| `control.json` 原版 | 新增及修改同一条记录 | PASS | RESTORED |
+| `diagnosis/failure.json` 指向保留的受控故障 | 新增一次，停止修改 | HTTP 302，存储与页面结果均 BLOCK | RESTORED |
+| `repair.json` 指向原计划复测 | 新增及修改同一条记录 | PASS | RESTORED |
+
+两次真实会话分别完成 4/4 处字段选择和诊断。第二次只读脱敏检查结果及五份公开应用模块或模板。Codex 在 `diagnosis/proposal.json` 提议移除正文截断。复测前仅接受预审的原版或保留正文的等价改动，结束后应用文件恢复。故障由试验注入，没有发现新的上游存储错误。摘要 `summary.json` 核对 39 次本机请求、4 组 TestOS 工具请求和回复。两次各有 4 条未归因的附加事件，严格客户端状态仍为 REVIEW。全流程约 95 秒，按副本创建到摘要落盘估计，发布决策仍为 UNDECIDED。
+
+最终代码用 `work/w92/final` 离线重复相同三阶段结果。两次真实会话记录只离线复核。W91 的 Flaskr 仍通过，Django 的原标签失败仍阻断。未推广到任意页面、登录授权、前端脚本、删除或外部客户系统。独立验收等待项目方授权可恢复副本、测试角色和独立业务预期。
+
 <a id="w4-local-site"></a>
 
 ### 2026-12-24 · W4.P4 / P9 · 本机真实表单的统一提交与回读

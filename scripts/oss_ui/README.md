@@ -671,12 +671,12 @@ the answer key or an execution grant. See the [operator guide](../../docs/local-
 
 <a id="local-site"></a>
 
-### Compare both applications over local HTTP
+### Compare applications over local HTTP
 
 Use the same pinned archives and environments as above, plus the approved local
 axe-core file. [Fixture preparation](site_fixtures.py) starts from the public
 application modules with a fresh SQLite copy and synthetic records. Read the
-[two scopes](local_sites.json) before running. These commands submit one new
+[scopes](local_sites.json) before running. These commands submit one new
 record and update it once in each copy, without contacting a model.
 
 ```powershell
@@ -697,3 +697,33 @@ should block on the known label issue. Both should save and restore.
 `--recheck` reads the archived evidence without starting a server or client.
 The previous adapter-based experiments remain available for historical runs.
 See [operator setup](../../docs/local-form.md#local-site).
+
+<a id="notes"></a>
+
+### Verify a storage repair on a disposable Notes copy
+
+Use the same local browser and axe-core setup. From the repository root, place
+the [pinned Notes archive](https://codeload.github.com/ahmad-mirzaei/notes-app/tar.gz/11562925d2bc33d82b36f24ebc87ae3f1518ca2a)
+at `work/w92/notes.tar.gz`. The fixture verifies the archive digest before reading
+only application modules and templates. The local service uses synthetic SQLite
+records and fresh settings. Review the notes scope in `local_sites.json`.
+
+```powershell
+uv pip install --target work/w92/deps --only-binary :all: django==5.1.15 jdatetime==5.3.0 jalali_core==1.0.0 asgiref==3.11.1 sqlparse==0.5.5 tzdata==2026.2
+$python = ".\.venv\Scripts\python.exe"
+$trial = "scripts/oss_ui/check_local_site.py"
+& $python -I -B $trial --offline-repair work/w92/reproduction notes
+& $python -I -B $trial --recheck work/w92/reproduction
+```
+
+Use a fresh directory for each trial. The runner verifies two writes on the
+original, injects truncation in the disposable copy and checks that the first
+write blocks further edits. It then verifies two writes under the same plan
+after the repair. The SQLite copy is restored after each run. The original
+application files are restored at the end. The offline control uses a scripted
+repair. Only with explicit approval for **two paid Codex sessions**, replace
+`--offline-repair` with `--approved-codex-repair`. The first session receives
+anonymous controls, reviewed captions and column names. The second receives
+redacted check outcomes and five public source files. Its proposal must match
+an independently reviewed safe result before execution. Rechecking requires
+the original checkout, archive and evidence directory. It uses no client or server.
