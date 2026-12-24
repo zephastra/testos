@@ -6,6 +6,10 @@
 
 ## 单页应用编辑结果复核
 
+需要先生成配置时，按[本机样本步骤](../scripts/oss_ui/README.md#spa-setup)准备草案。运行 `testos spa-draft <目录>` 核对目标记录、预期变更、保留字段、对应控件、读回路径、主外键与摘要。它只读取文件。发现阶段不提交业务写入，重新部署时还要再次匹配样本。试验会依次运行原版、受控故障和原版复测，每次最多一次业务写入并恢复。生成草案本身不授权执行。
+
+该试验的单条记录在 `<目录>/run/` 下，引用位于 `run/summary.json` 的 `refs`。复核整组记录使用 `setup_spa.py --recheck`。下文的 `steps` 适用于之前的 `check_spa.py` 目录。
+
 [本机隔离试验](../scripts/oss_ui/README.md#directus-9260-and-postgresql-15-on-a-disposable-local-pod)使用独立的 `spa-edit/1` 格式。只读命令 `testos spa-result` 不启动应用、浏览器或模型。保留原始目录内的计划、审批、故障和复测记录，并在首次运行后将摘要引用另存到可信位置。以下示例假定已核对原始摘要。
 
 ```powershell

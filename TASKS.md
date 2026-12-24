@@ -6,6 +6,8 @@
 
 ## W4 专业测试
 
+- [x] W4.P4 / P9 [从合成样本生成单页应用配置草案](docs/implementation-status.md#w4-spa-setup)。同一 Directus 的两套表、三个操作用真实客户端生成候选，测试执行前核对摘要。第三个操作仅加配置，从开始配置到报告生成 524.99 秒。独立新应用十分钟接入尚未验证。
+
 - [x] W4.P4 / P9 [单页应用与 PostgreSQL 关联记录核验](docs/implementation-status.md#w4-spa)。本机 Directus 两轮真实客户端选控件、单次保存、检查变更历史、提出修复与复测均可复查。限定为受控漏记故障，仍需人工接入与独立预期。
 
 - [x] W4.P4 / P9 [第三套开源副本的配置与修复复测](docs/implementation-status.md#w4-notes)。样本生成列表与详情读回配置，Codex 选择字段并定位受控截断故障。原版、注入、原计划复测分别为 PASS、BLOCK、PASS。独立项目验收仍按下一项条件等待。

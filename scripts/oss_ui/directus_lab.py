@@ -120,6 +120,7 @@ def pod(*args, data="", timeout=100, env_input=False):
 
 
 class Lab:
+    seed_sql = SEED
     binding = sha([APP, PG, SEED])
     clean_sha = "ff5efe695d0277d99dcab8d558e5349c010efa7a2a8d1524b253f43ef3a1b9bd"
     fault_sha = "406441a38d32f8d4c18ef50933df14fab979709515027fd65f27a72f14b9e8dd"
@@ -350,7 +351,7 @@ class Lab:
             self.original = pod("exec", self.app, "cat", MODULE) + "\n"
             assert sha(self.original) == self.clean_sha
             self.stop()
-            self.sql(SEED)
+            self.sql(self.seed_sql)
             assert (
                 self.sql("SELECT count(*) FROM directus_users WHERE email='owner@example.com'")
                 == "1"

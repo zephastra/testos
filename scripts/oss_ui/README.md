@@ -765,3 +765,52 @@ identify the exact pod by creation time, both image digests and the unique
 `testos-<16 hex digits>` name before removing only that lab. Preserve partial
 records as incomplete. Never reuse a previous pod or infer recovery from deletion.
 See [offline verification](../../docs/local-form.md#spa-edit) for checking a pinned record.
+
+<a id="spa-setup"></a>
+
+### Generate a draft and check it on a fresh copy
+
+Use the same prerequisites and pinned images as above. The shared contract accepts
+only operator-approved synthetic tables and a local application. The Directus
+fixture owns deployment, credentials, the event-log assertion and restoration.
+No changes to the application or model prompts are needed to switch cases.
+
+```powershell
+$folder = "work/w94/my-first-draft"
+& $python -I -B scripts/oss_ui/setup_spa.py --offline --case library $folder
+& .\.venv\Scripts\testos.exe spa-draft $folder
+```
+
+For **one paid Codex session**, only with permission, replace `--offline` with
+`--approved-codex` and use a fresh folder. The offline option scripts the proposal.
+Both inspect a real browser, a separate authenticated API response and PostgreSQL.
+The agent receives reviewed labels, anonymous control IDs, public field and table
+names and primary keys. It cannot submit, request SQL, change values or approve.
+Only the fixture owner supplies the role, request boundaries and expected effects.
+
+Inspect `draft.json`, including form identity, field order, changed and preserved
+values, login path, reads, refresh, suppressed writes, relationship and checks.
+The preview submits zero business writes. The command below permits three attempts
+on separate restored copies, each with one exact PATCH. The middle attempt uses
+the known missing-history injection. The last restores the pinned upstream code.
+Do not approve a draft if any of these effects is outside your scope.
+
+```powershell
+$pin = Read-Host "Paste the reviewed draft digest"
+& $python -I -B scripts/oss_ui/setup_spa.py --apply $pin $folder
+& $python -I -B scripts/oss_ui/setup_spa.py --recheck $folder
+```
+
+Each folder can be executed once. New deployments get new fixture pins. The
+operator-approved plan and selected controls must still match after observation.
+The same execution scope is used for all three runs. On drift, preserve the
+directory, check the reason and prepare a fresh draft. The offline recheck needs
+the profile, the pinned fixture definitions and the evidence. No model, containers
+or network are needed. Keep the original references separately for trust.
+
+See [directus_setup.json](directus_setup.json) for the common login and approved
+read paths. `tasks` edits two task fields. `library` edits a book and keeps its
+note. `return_note` changes just the note on another book. All samples are
+synthetic. The caller supplies the fixture, page, endpoint, sample ID, table and
+route allowlists, public labels, starting values and exact changes. Do not put
+credentials in profiles. Do not supply customer databases or URLs.

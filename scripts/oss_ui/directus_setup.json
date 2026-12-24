@@ -1,0 +1,120 @@
+{
+  "login": {
+    "path": "/auth/login",
+    "identity": "email",
+    "password_key": "password",
+    "option": [
+      "mode",
+      "cookie"
+    ]
+  },
+  "role": "fixture_owner",
+  "assets": "/admin/assets",
+  "refresh": "/auth/refresh",
+  "suppress": [
+    "/users/me/track/page"
+  ],
+  "method": "PATCH",
+  "status": 200,
+  "submit": "Save",
+  "reads": [
+    "/extensions/sources/index.js",
+    "/server/info",
+    "/auth",
+    "/users/me",
+    "/permissions",
+    "/fields",
+    "/collections",
+    "/presets",
+    "/settings",
+    "/relations",
+    "/dashboards",
+    "/panels",
+    "/flows",
+    "/notifications",
+    "/revisions",
+    "/activity",
+    "/shares"
+  ],
+  "cases": {
+    "tasks": {
+      "fixture": "default",
+      "page": "/admin/content/cards/1",
+      "endpoint": "/items/cards/1",
+      "sample": 1,
+      "tables": [
+        "cards",
+        "projects"
+      ],
+      "reads": [
+        "/items/cards/1",
+        "/items/cards",
+        "/items/projects",
+        "/items/projects/1",
+        "/items/projects/2"
+      ],
+      "labels": [
+        "Title",
+        "Stage",
+        "Memo",
+        "Save",
+        "Delete",
+        "Back"
+      ],
+      "changes": {
+        "title": "Review task",
+        "stage": "Ready"
+      },
+      "initial": {
+        "title": "First task",
+        "stage": "Draft",
+        "memo": "Keep this"
+      }
+    },
+    "library": {
+      "fixture": "library",
+      "page": "/admin/content/books/7",
+      "endpoint": "/items/books/7",
+      "sample": 7,
+      "tables": [
+        "shelves",
+        "books"
+      ],
+      "reads": [
+        "/items/books/7",
+        "/items/books",
+        "/items/shelves",
+        "/items/shelves/3",
+        "/items/shelves/4"
+      ],
+      "labels": [
+        "Note",
+        "Genre",
+        "Caption",
+        "Save",
+        "Delete",
+        "Back"
+      ],
+      "changes": {
+        "caption": "The New Shelf",
+        "genre": "Science"
+      },
+      "initial": {
+        "note": "Keep me",
+        "genre": "History",
+        "caption": "Ancient Cities"
+      }
+    },
+    "return_note": {
+      "fixture": "library",
+      "page": "/admin/content/books/8",
+      "endpoint": "/items/books/8",
+      "sample": 8,
+      "tables": ["books", "shelves"],
+      "reads": ["/items/books/8", "/items/books", "/items/shelves", "/items/shelves/3", "/items/shelves/4"],
+      "labels": ["Note", "Genre", "Caption", "Save", "Delete", "Back"],
+      "changes": {"note": "Returned"},
+      "initial": {"caption": "Spring", "genre": "Novel", "note": "On loan"}
+    }
+  }
+}
