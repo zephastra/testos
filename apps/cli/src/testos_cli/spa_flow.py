@@ -23,6 +23,8 @@ from .spa_storage import Row, snapshot
 class Rehearsal(Boundary):
     """Keep the existing GET/refresh limits. Abort every proposed business write."""
 
+    plan: SpaEdit
+
     def __init__(self, origin: str, plan: SpaEdit, ev: Row):
         super().__init__(origin, plan, ev)
         self.paths: set[str] = set()

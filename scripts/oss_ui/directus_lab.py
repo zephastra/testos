@@ -120,6 +120,15 @@ def pod(*args, data="", timeout=100, env_input=False):
 
 
 class Lab:
+    # Only used by the external owner in the local attachment check.
+    expose_pg = False
+
+    def publish(self, web_port):
+        ports = ["-p", f"127.0.0.1::{web_port}"]
+        if self.expose_pg:
+            ports.extend(["-p", "127.0.0.1::5432"])
+        pod("pod", "create", "--name", self.name, "--network=slirp4netns", *ports)
+
     seed_sql = SEED
     binding = sha([APP, PG, SEED])
     clean_sha = "ff5efe695d0277d99dcab8d558e5349c010efa7a2a8d1524b253f43ef3a1b9bd"
@@ -329,8 +338,8 @@ class Lab:
 
     @contextmanager
     def deployed(self):
-        # Only the web port is published. The database stays inside this new pod.
-        pod("pod", "create", "--name", self.name, "--network=slirp4netns", "-p", "127.0.0.1::8055")
+        # Database access stays internal unless the owner opts into local CLI verification.
+        self.publish(8055)
         try:
             infra = pod("pod", "inspect", "--format", "{{.InfraContainerID}}", self.name)
             self.start_container(

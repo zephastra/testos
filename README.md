@@ -66,6 +66,7 @@ Use **Agent** to draft a plan locally or request model planning. Check the text 
 Most detailed guides and the interactive `uv run testos start` menu are in Chinese.
 
 - [Set up the workspace](docs/local-runtime.md) · [Windows setup script](scripts/testos-start.ps1) · [Deployment](deploy/compose.production.yaml)
+- [Connect to a running local app](docs/local-form.md#spa-attach) · Inspect one page or review one reversible edit with PostgreSQL checks.
 - [Requirements and tests](docs/test-traceability.md) · [Change impact and release checks](docs/change-impact.md) · [Drivers](docs/test-drivers.md)
 - [Repository layout](docs/testos-repository-structure.md) · [System design](docs/testos-system-design.md) · [Roadmap](https://github.com/zephastra/testos/blob/dev/next/ROADMAP.md)
 

@@ -9,7 +9,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import typer
-from testos_contracts.spa import Selection, SpaEdit, SpaIntake
+from testos_contracts.spa import PageRead, Selection, SpaEdit, SpaIntake
 from testos_gui.spa import discover, edit, read_fields
 from testos_kernel.form import evaluate
 
@@ -21,7 +21,7 @@ Row = dict[str, Any]
 
 
 class Boundary:
-    def __init__(self, origin: str, plan: SpaEdit | SpaIntake, events: Row):
+    def __init__(self, origin: str, plan: SpaEdit | SpaIntake | PageRead, events: Row):
         if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{4,5}", origin):
             raise ValueError("Local origin required")
         self.origin = origin
@@ -49,12 +49,23 @@ class Boundary:
                 and not req.redirected_from
                 and not re.search(r"[%\\]|\.\.", path)
             ):
-                if req.method == "GET" and (
-                    path == self.plan.page
-                    or path in self.plan.reads
-                    or path.startswith(self.plan.assets + "/")
+                if (
+                    req.method == "GET"
+                    and not (isinstance(self.plan, PageRead) and dest.query)
+                    and (
+                        path == self.plan.page
+                        or path in self.plan.reads
+                        or (self.plan.assets and path.startswith(self.plan.assets + "/"))
+                    )
                 ):
-                    route.fulfill(response=route.fetch(max_redirects=0, timeout=12000))
+                    response = route.fetch(max_redirects=0, timeout=12000)
+                    if isinstance(self.plan, PageRead) and not response.ok:
+                        self.events["gaps"].append("http_" + str(response.status))
+                    route.fulfill(response=response)
+                    return
+                if isinstance(self.plan, PageRead):
+                    self.events["denied"].append(event)
+                    route.abort()
                     return
                 if (
                     req.method == "POST"
@@ -223,6 +234,16 @@ def verified_record(path: Path, pin: str, original: Path | None = None) -> Row:
         return record
 
     item = checked(path, pin)
+    if "pending" in item:
+        pending = checked(path.with_name("pending.json"), item["pending"])
+        if (
+            pending["ticket"] != item["ticket"]
+            or "recovery" in pending["evidence"]
+            or "restored" in pending["evidence"]
+            or item["evidence"]
+            != dict(pending["evidence"], recovery="RESTORED", restored=scope["seed"])
+        ):
+            raise ValueError("Recovery cannot replace the original edit evidence")
     parent = item["ticket"]["parent"]
     if parent:
         if original is None:

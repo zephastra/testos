@@ -11,6 +11,20 @@ Text = Annotated[str, Field(min_length=1, max_length=96)]
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
+class PageRead(PublicSpec):
+    """Anonymous observation with no session, model or mutation permission."""
+
+    page: Route = "/"
+    assets: Route | None = None
+    reads: list[Route] = Field(default_factory=list, max_length=64)
+
+    @model_validator(mode="after")
+    def restricted(self) -> Self:
+        if self.assets and self.assets.endswith("/"):
+            raise ValueError("Use a specific asset directory")
+        return self
+
+
 class SpaPermissions(PublicSpec):
     """Operator-owned routes and intended change, shared by setup and replay."""
 

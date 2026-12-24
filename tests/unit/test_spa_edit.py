@@ -1,5 +1,6 @@
 """One edit, multiple results and one read-only retest path. No network or credentials."""
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -47,6 +48,29 @@ def case():
         recovery="RESTORED",
     )
     return lab, plan, scope, ev
+
+
+def test_recovery_record_must_match_unmodified_pending_evidence(case, tmp_path):
+    _, _, scope, ev = case
+    write(tmp_path / "scope.json", scope)
+    ticket = attempt(scope, sha("local"))
+    grant = dict(ticket=ticket, approval=sha(ticket))
+    for name in ("edit", "pending"):
+        write(tmp_path / f"{name}-approved.json", grant)
+    prior = {k: v for k, v in ev.items() if k not in ("recovery", "restored")}
+    pending = dict(ticket=ticket, evidence=prior, result=evaluate(scope, prior), draft=sha("draft"))
+    record = dict(ticket=ticket, evidence=ev, result=evaluate(scope, ev), pending=sha(pending))
+    path = tmp_path / "edit.json"
+    write(path, record)
+    with pytest.raises(FileNotFoundError):
+        verified_record(path, sha(record))
+    write(tmp_path / "pending.json", pending)
+    assert verified_record(path, sha(record))["result"]["gate"] == "PASS"
+    record["evidence"]["gaps"].append("changed")
+    record["result"] = evaluate(scope, record["evidence"])
+    path.write_text(json.dumps(record), encoding="utf8")
+    with pytest.raises(ValueError, match="original edit"):
+        verified_record(path, sha(record))
 
 
 def test_wrong_mapping_and_button_cannot_authorize_writes(case):

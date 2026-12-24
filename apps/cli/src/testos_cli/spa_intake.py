@@ -9,7 +9,7 @@ from testos_gui.spa import discover
 from .project_scan import fingerprint as sha
 from .spa import Boundary
 from .spa_flow import probe_login
-from .spa_setup import fetch_json, login_cookie, match_record
+from .spa_setup import fetch_json, login_cookie, match_record, project_sample
 from .spa_storage import Row, snapshot
 
 
@@ -20,15 +20,13 @@ def confirmed_login(scope: SpaIntake, shape: Row) -> CookieLogin:
     return login
 
 
-def collect(
+def inspect_controls(
     browser: Any,
     lab: Any,
     scope: SpaIntake,
     identity: str,
-    basic: bool,
-    projection: dict[str, list[str]] | None,
     ev: Row,
-) -> tuple[Row, Row, Row]:
+) -> tuple[Row, Row]:
     boundary = Boundary(lab.origin, scope, ev)
     shape = probe_login(
         browser,
@@ -56,12 +54,31 @@ def collect(
         or dict(method="GET", route=sha(scope.endpoint)) not in ev["requests"]
     ):
         raise ValueError("Unconfirmed discovery or missing application read")
+    return obs, shape
+
+
+def collect(
+    browser: Any,
+    lab: Any,
+    scope: SpaIntake,
+    identity: str,
+    basic: bool,
+    projection: dict[str, list[str]] | None,
+    ev: Row,
+    *,
+    reference: bool = False,
+) -> tuple[Row, Row, Row]:
+    obs, shape = inspect_controls(browser, lab, scope, identity, ev)
     api = fetch_json(
         lab.origin, scope.endpoint, scope.reads, identity, lab.password, lab.token, basic
     )
     schema, rows = snapshot(lab.sql, scope, projection)
     binding, _, sample = match_record(scope, api, schema, rows)
-    return obs, binding, dict(login=shape, sample=sample)
+    acquired = dict(login=shape, sample=sample)
+    if reference:
+        _, stable = project_sample(sample, binding, schema, rows)
+        acquired["preserved"] = sha(stable)
+    return obs, binding, acquired
 
 
 def bind(scope: SpaIntake, facts: Row, obs: Row, proposal: Row, allowed_action: str) -> SpaSetup:

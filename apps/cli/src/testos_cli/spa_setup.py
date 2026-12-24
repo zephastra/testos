@@ -83,11 +83,15 @@ def match_record(
 
 
 def project(setup: SpaSetup, binding: Row, schema: Row, rows: Row) -> tuple[Row, Row]:
+    return project_sample(setup.sample, binding, schema, rows)
+
+
+def project_sample(sample: int, binding: Row, schema: Row, rows: Row) -> tuple[Row, Row]:
     if schema != binding["schema"]:
         raise ValueError("Changed storage schema")
     table = binding["table"]
     key = schema[table]["primary"]
-    (target,) = [item for item in rows[table] if item[key] == setup.sample]
+    (target,) = [item for item in rows[table] if item[key] == sample]
     fields = binding["columns"]
     values = {name: target[column] for name, column in fields.items()}
     # Preserve every other cell, including the FK, siblings, parent rows and extra columns.

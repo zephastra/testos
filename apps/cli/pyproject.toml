@@ -21,6 +21,7 @@ dependencies = [
 testos = "testos_cli.main:app"
 
 [project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2"]
 mcp = [
     "mcp>=1.28,<2",
 ]

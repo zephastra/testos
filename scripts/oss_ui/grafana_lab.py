@@ -86,7 +86,7 @@ class Grafana(Lab):
 
     @contextmanager
     def deployed(self):
-        pod("pod", "create", "--name", self.name, "--network=slirp4netns", "-p", "127.0.0.1::3000")
+        self.publish(3000)
         try:
             infra = pod("pod", "inspect", "--format", "{{.InfraContainerID}}", self.name)
             self.start_container(

@@ -2,6 +2,60 @@
 
 纯文本和系统自动分配编号的场景见[隔离浏览器操作](#browser-case)。
 
+<a id="spa-attach"></a>
+
+## 连接已经运行的本机应用
+
+`testos spa-attach` 只处理一个指定页面或一次指定编辑。应用由开发者启动、隔离、备份和恢复。命令不管理容器，不连接生产环境，也不主动调用外部模型。只在获准的可抛弃副本上使用，账号、字段、样本与日志均使用合成数据。安装工作区的 `web` 和 `postgres` 依赖以及 Chromium。仅观察页面可以省略 `postgres`。
+
+### 先看一个页面
+
+在 `page.json` 写入 `{"target":"http://127.0.0.1:8080/form"}`，运行 `testos spa-attach page.json first-look`。目录必须是新的。默认仅允许该页无查询参数的 GET。可显式添加 `"assets":"/static"` 和 `"reads":["/items"]`。只用已知 GET 不会改变业务状态的本机服务。仅支持 HTTP 回环地址和四至五位端口，不跟随重定向。返回控件数量、受阻请求数、可供人工核对的简单同源路径 `review_get`。不收集输入值。缺少依赖或请求失败可能给出 `PARTIAL`。即使是 `OBSERVED`，业务验证仍为 `NOT_RUN`。
+
+### 验证一次真实编辑
+
+把连接信息和可复用的项目授权分开。下面是 `connection.json` 的五项设置。
+
+```json
+{
+  "target": "http://127.0.0.1:8080",
+  "policy": "policy.json",
+  "session": "env:TESTOS_SESSION",
+  "database": "env:TESTOS_READER",
+  "recovery": "external"
+}
+```
+
+- `target` 只填本机源。会话变量由本机密钥管理方式注入，内容为含 `identity`、`password` 的 JSON 对象。独立接口使用 Bearer 认证时还需 `bearer`。只支持从页面观察到的 JSON 登录和 Cookie 会话。登录与刷新可能建立会话。
+- 数据库变量为带用户名、口令、显式端口和数据库名的本机 PostgreSQL URL，仅允许 `127.0.0.1`，不允许额外参数。使用仅可查询获准列的独立角色。TestOS 使用只读事务。不要把连接串、会话变量或真实数据放入文件、命令参数、聊天或报告。
+- 不提供 `database` 时也去掉 `recovery`，仅做获准的登录和控件观察。未提供 `recovery` 时禁止实际编辑。只有环境负责人已安排外部复位才声明 `external`。
+- 同目录的 `policy.json` 是单独审阅的项目资产。五项连接设置不能取代授权。下面为虚构的授权结构，`revision` 必须替换成负责人实际核实的部署摘要。TestOS 绑定这项声明，无法仅通过网址独立证明正在运行哪个构建。
+
+```json
+{
+  "scope": {
+    "role": "editor", "sign_in": "/login", "login_path": "/session",
+    "page": "/editor", "endpoint": "/items/2", "method": "PATCH",
+    "reads": ["/items/2"], "assets": "/static", "tables": ["items"],
+    "labels": ["Color", "Apply"], "before": {"color": "Blue"},
+    "changes": {"color": "Green"}, "status": 200
+  },
+  "action": "Apply", "auth": "basic", "revision": "<64位小写十六进制摘要>",
+  "columns": {"items": ["id", "color", "position"]}
+}
+```
+
+支持一个目标记录、整数主键、短文本字段、一次 PUT 或 PATCH。关联表和必要外键需一起授权。日志要求用 `streams` 和 `expected` 成对声明，只支持初始匹配日志为空的范围。参考[试验中的独立预期](../scripts/oss_ui/single_flow.json)及[权限](../scripts/oss_ui/edit_permissions.json)。表列、样本初值、预期变更和业务判据由项目方确认。参考数据不能由正在测试的故障版本自行批准。
+
+1. 首次未指定 `preserved` 时，运行 `testos spa-attach connection.json reference`。返回 `REVIEW_BASELINE` 和保护列及关联记录的候选摘要。与已知正确的基线独立核对后，将确认的摘要写入 `policy.json` 顶层 `preserved`。保留原文件及批准依据。
+2. 运行 `testos spa-attach connection.json first`。收到 `CHOOSE` 后仅提供已审阅的 `first/offer.json` 给选控件的人或 Agent。返回的 `choice.json` 只需选择候选。示例为 `{"fields":{"color":"f0"},"submit":"b1","table":"items","columns":{"color":"color"}}`。编号和列以现场观测为准。
+3. 运行 `testos spa-attach connection.json first --selection choice.json`。试演拦截保存请求。运行 `testos spa-draft first` 检查角色、操作、目标、样本、变化和保护范围。不要自动把草案摘要传给下一步。
+4. 人工批准后运行 `testos spa-attach connection.json first --approve <批准的草案摘要>`。每个运行目录至多尝试一次业务写入。保存 `VERIFY_RESTORE` 返回的待核验摘要。进程中断或返回错误时先排查是否发生写入并恢复副本，禁止直接重试。
+5. 负责人将副本还原到已确认的基线，并重新提供同一只读连接。运行 `testos spa-attach connection.json first --verify <待核验摘要>`。该步骤只查询数据库，不执行恢复。未还原时返回 `RESTORE_MISMATCH`。成功时检查 `result.gate`，`VERIFIED` 仅代表完成复核。保护范围以获准投影和日志为限，负责人还应核对完整快照与外部副作用。
+6. 保留整个目录和独立保存的最终摘要。可用 `testos spa-result first/run/edit.json <最终摘要>` 离线复查。复测可运行 `testos spa-attach connection.json second --reuse first`，从第 3 步的审阅开始继续。复用控件选择仍会重新采集和试演。原计划、控件或映射发生变化时需要重新选择。新目录使用独立摘要，旧授权无效。
+
+试验复现使用 `scripts/oss_ui/check_attachment.py`，只供内部一次性环境使用。参数为 `organization` 或 `task`、全新证据目录及 `--replay <同应用旧试验根目录>`。经单独授权后可用 `--approved-codex` 替换回放选项。实验脚本负责独立比较已批准范围、注入受控故障和核对完整快照。普通接入不需要安装 Podman 或编写该脚本。
+
 <a id="single-flow"></a>
 
 ## 重建一条已观察的编辑配置

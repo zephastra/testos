@@ -2183,11 +2183,15 @@ dependencies = [
 mcp = [
     { name = "mcp" },
 ]
+postgres = [
+    { name = "psycopg", extra = ["binary"] },
+]
 
 [package.metadata]
 requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.28,<2" },
+    { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.2" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "testos-evidence", editable = "packages/evidence" },
     { name = "testos-gui", editable = "drivers/gui" },
@@ -2195,7 +2199,7 @@ requires-dist = [
     { name = "testos-policy", editable = "packages/policy" },
     { name = "typer", specifier = ">=0.12" },
 ]
-provides-extras = ["mcp"]
+provides-extras = ["postgres", "mcp"]
 
 [[package]]
 name = "testos-contracts"
