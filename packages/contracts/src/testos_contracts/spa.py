@@ -11,16 +11,14 @@ Text = Annotated[str, Field(min_length=1, max_length=96)]
 Digest = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 
 
-class SpaEdit(PublicSpec):
-    """Reviewed synthetic boundary. The agent cannot supply routes, values or predicates."""
+class SpaAccess(PublicSpec):
+    """Operator-owned routes and intended change, shared by setup and replay."""
 
-    version: Literal["spa-edit/1"] = "spa-edit/1"
     role: Name
     page: Route
     endpoint: Route
     method: Literal["PATCH", "PUT"] = "PATCH"
     status: int = Field(ge=200, le=299)
-    before: dict[Name, Text] = Field(min_length=1, max_length=8)
     changes: dict[Name, Text] = Field(min_length=1, max_length=6)
     labels: list[Text] = Field(min_length=1, max_length=24)
     submit: Text
@@ -33,6 +31,29 @@ class SpaEdit(PublicSpec):
     assets: Route
     refresh: Route | None = None
     suppress: list[Route] = Field(default_factory=list, max_length=8)
+
+    @model_validator(mode="after")
+    def boundary(self) -> Self:
+        if (
+            self.endpoint in [self.page, self.refresh, *self.suppress]
+            or self.page in self.suppress
+            or self.refresh in self.suppress
+            or len(set(self.labels)) != len(self.labels)
+            or self.assets == "/"
+            or self.assets.endswith("/")
+            or self.endpoint not in self.reads
+            or self.submit not in self.labels
+            or any(PUBLIC.search(k) for k in [*self.labels, *self.changes])
+        ):
+            raise ValueError("Review the edit scope, sample and visible labels")
+        return self
+
+
+class SpaEdit(SpaAccess):
+    """Reviewed synthetic boundary. The agent cannot supply routes, values or predicates."""
+
+    version: Literal["spa-edit/1"] = "spa-edit/1"
+    before: dict[Name, Text] = Field(min_length=1, max_length=8)
     projections: dict[Name, tuple[Digest, Digest]] = Field(min_length=1, max_length=12)
 
     @model_validator(mode="after")
@@ -41,17 +62,48 @@ class SpaEdit(PublicSpec):
             set(self.changes) - set(self.before)
             or any(v == self.before[k] for k, v in self.changes.items())
             or len(set(self.before.values())) != len(self.before)
-            or self.endpoint in [self.page, self.refresh, *self.suppress]
-            or self.page in self.suppress
-            or self.refresh in self.suppress
-            or len(set(self.labels)) != len(self.labels)
-            or self.assets == "/"
-            or self.assets.endswith("/")
-            or self.endpoint not in self.reads
-            or self.submit not in self.labels
-            or any(PUBLIC.search(k) for k in [*self.before, *self.labels, *self.projections])
+            or any(PUBLIC.search(k) for k in [*self.before, *self.projections])
         ):
             raise ValueError("Review the edit scope, sample and visible labels")
+        return self
+
+
+class CookieLogin(PublicSpec):
+    """Names only. The fixture owner supplies credentials in memory."""
+
+    path: Route
+    identity: Name
+    password_key: Name
+    option: tuple[Name, Name] | None = None
+
+    @model_validator(mode="after")
+    def distinct(self) -> Self:
+        if self.identity == self.password_key or (
+            self.option and self.option[0] in (self.identity, self.password_key)
+        ):
+            raise ValueError("Ambiguous login fields")
+        return self
+
+
+class SpaSetup(SpaAccess):
+    """Only explicitly approved, fully public synthetic fixture tables may be sampled."""
+
+    login: CookieLogin
+    tables: list[Name] = Field(min_length=1, max_length=5)
+    sample: int = Field(ge=1, le=10**9)
+    unchanged: list[Name] = Field(default_factory=list, max_length=7)
+
+    @model_validator(mode="after")
+    def public_sample(self) -> Self:
+        keys = [*self.changes, *self.unchanged]
+        if (
+            self.login.path in [self.endpoint, self.page, self.refresh, *self.suppress]
+            or len(set(self.tables)) != len(self.tables)
+            or len(keys) > 8
+            or len(keys) != len(set(keys))
+            or any(PUBLIC.search(k) for k in [*self.tables, *self.unchanged])
+        ):
+            raise ValueError("Review the approved sample")
         return self
 
 
