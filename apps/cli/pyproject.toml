@@ -8,6 +8,7 @@ version = "0.1.0"
 description = "TestOS command line interface"
 requires-python = ">=3.12"
 dependencies = [
+    "testos-driver-sdk",
     "testos-gui",
     "testos-evidence",
     "testos-kernel",

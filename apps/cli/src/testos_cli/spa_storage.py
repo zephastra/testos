@@ -123,11 +123,20 @@ def capture(
     projection: dict[str, list[str]] | None,
     streams: dict[str, "Stream"],
 ) -> tuple[Row, Row, Row]:
+    return capture_tables(sql, setup.tables, projection, streams)
+
+
+def capture_tables(
+    sql: Query,
+    tables: list[str],
+    projection: dict[str, list[str]] | None,
+    streams: dict[str, "Stream"],
+) -> tuple[Row, Row, Row]:
     """Plan the projection, then read its schema, records and journal at one MVCC snapshot."""
     from .spa_journal import journal_expression, read_streams
 
-    meta = catalog_sql(setup.tables)
-    schema = checked_catalog(query(sql, meta + ";"), setup.tables, projection)
+    meta = catalog_sql(tables)
+    schema = checked_catalog(query(sql, meta + ";"), tables, projection)
     reads = []
     # Identifiers come only from the validated catalog. Never interpolate an observed value.
     for name, table in schema.items():
@@ -149,7 +158,7 @@ def capture(
     )
     if (
         set(batch) != {"catalog", "records", "journal"}
-        or checked_catalog(batch["catalog"], setup.tables, projection) != schema
+        or checked_catalog(batch["catalog"], tables, projection) != schema
     ):
         raise ValueError("Storage schema changed during capture")
     rows = batch["records"]

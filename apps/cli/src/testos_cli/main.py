@@ -20,6 +20,7 @@ from .browser_case import (
     browser_survey,
 )
 from .browser_setup import browser_bind, browser_setup
+from .file_checks import file_check, file_plugins
 from .form_check import form_check, form_result
 from .form_planner import form_discover, form_plan
 from .load_history import performance_result
@@ -39,6 +40,7 @@ from .spa_attach import spa_attach
 from .spa_flow import spa_config
 from .spa_policy import spa_policy
 from .spa_setup import spa_draft
+from .spa_start import spa_agent, spa_start
 from .start import register_start
 from .ui_agent import ui_agent
 from .ui_connect import connect as connect_ui
@@ -81,6 +83,10 @@ app.command("browser-result")(browser_result)
 app.command("spa-result")(spa_result)
 app.command("spa-attach")(spa_attach)
 app.command("spa-policy")(spa_policy)
+app.command("spa-start")(spa_start)
+app.command("spa-agent")(spa_agent)
+app.command("file-plugins")(file_plugins)
+app.command("file-check")(file_check)
 app.command("spa-config")(spa_config)
 app.command("spa-draft")(spa_draft)
 app.command("browser-repair")(browser_repair)

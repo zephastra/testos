@@ -2172,6 +2172,7 @@ source = { editable = "apps/cli" }
 dependencies = [
     { name = "httpx" },
     { name = "pyyaml" },
+    { name = "testos-driver-sdk" },
     { name = "testos-evidence" },
     { name = "testos-gui" },
     { name = "testos-kernel" },
@@ -2193,6 +2194,7 @@ requires-dist = [
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.28,<2" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.2" },
     { name = "pyyaml", specifier = ">=6.0" },
+    { name = "testos-driver-sdk", editable = "packages/driver_sdk" },
     { name = "testos-evidence", editable = "packages/evidence" },
     { name = "testos-gui", editable = "drivers/gui" },
     { name = "testos-kernel", editable = "packages/kernel" },

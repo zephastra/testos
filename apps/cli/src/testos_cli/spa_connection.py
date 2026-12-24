@@ -91,11 +91,11 @@ def database_options(raw: str) -> Row:
     )
 
 
-class Running:
-    """No deployment or reset methods. Source revision is an operator-supplied assertion."""
+class Reader:
+    """Session and read-only database access, with no execution plan."""
 
-    def __init__(self, config: Connection, policy: Policy):
-        self.config, self.policy, self.origin = config, policy, config.target
+    def __init__(self, config: Connection, auth: str):
+        self.config, self.origin = config, config.target
         credentials = decode(os.environ[config.session[4:]].encode())
         self.identity, self.password = credentials["identity"], credentials["password"]
         self.token = credentials.get("bearer", "")
@@ -104,26 +104,12 @@ class Running:
             for s in (
                 self.identity,
                 self.password,
-                self.token if config.database and policy.auth == "bearer" else self.identity,
+                self.token if config.database and auth == "bearer" else self.identity,
             )
         ):
             raise ValueError("Missing test session")
         self._db = database_options(os.environ[config.database[4:]]) if config.database else {}
-        descriptor = {k: v for k, v in self._db.items() if k != "password"}
-        self.binding = sha(
-            [
-                config.model_dump(mode="json"),
-                policy.model_dump(mode="json"),
-                descriptor,
-                self.identity,
-            ]
-        )
-        self.seed = sha(
-            [policy.scope.before, policy.preserved, {k: sha([]) for k in policy.streams}]
-        )
-
-    def revision(self) -> str:
-        return self.policy.revision
+        self.descriptor = {k: v for k, v in self._db.items() if k != "password"}
 
     def sql(self, statement: str) -> str:
         """Only accepts fixed internal read templates. The caller cannot supply SQL."""
@@ -164,6 +150,28 @@ class Running:
                 if len(outputs) != 1 or len(outputs[0]) != 1 or not isinstance(outputs[0][0], str):
                     raise ValueError("Incomplete snapshot")
                 return outputs[0][0]
+
+
+class Running(Reader):
+    """No deployment or reset methods. Source revision is an operator-supplied assertion."""
+
+    def __init__(self, config: Connection, policy: Policy):
+        super().__init__(config, policy.auth)
+        self.policy = policy
+        self.binding = sha(
+            [
+                config.model_dump(mode="json"),
+                policy.model_dump(mode="json"),
+                self.descriptor,
+                self.identity,
+            ]
+        )
+        self.seed = sha(
+            [policy.scope.before, policy.preserved, {k: sha([]) for k in policy.streams}]
+        )
+
+    def revision(self) -> str:
+        return self.policy.revision
 
     def site(self, profile: SpaSetup) -> LearnedSite:
         if not self.policy.preserved or not self.config.database:

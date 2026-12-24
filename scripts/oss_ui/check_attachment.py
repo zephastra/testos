@@ -236,6 +236,74 @@ def bootstrap(env, path, lab, policy, asset, mode, case, replay):
     return actual
 
 
+def from_goal(env, path, case, policy, settings, replay):
+    """Provide a ceiling and independent baseline, never labels, control IDs or assertions."""
+    goal = read(HERE / "edit_goals.json")[case]
+    ceiling = {k: v for k, v in policy["scope"].items() if k not in ("labels", "before", "changes")}
+    ceiling.update(
+        connection=settings,
+        auth=policy["auth"],
+        preserved=policy["preserved"],
+        revision=policy["revision"],
+        journals={k: v["table"] for k, v in policy["streams"].items()},
+    )
+    write(path / "grant.json", ceiling)
+    args = ["spa-start", path, "--grant", path / "grant.json"]
+    result = command(env, *args, "--target", settings["target"] + ceiling["page"], "--goal", goal)
+    assert result["status"] == "CHOOSE" and result["writes"] == 0
+    packet = read(path / "offer.json")
+    assert set(packet) == {
+        "goal",
+        "offer",
+        "fields",
+        "buttons",
+        "tables",
+        "journals",
+        "fields_available",
+        "event_order",
+    }
+    assert all(k["label"] in policy["scope"]["labels"] for k in packet["fields"])
+    assert all(
+        v not in json.dumps(packet)
+        for v in [
+            settings["target"],
+            *policy["scope"]["before"].values(),
+            *policy["scope"]["changes"].values(),
+        ]
+    )
+    assert {k: set(v) for k, v in packet["tables"].items()} == {
+        k: set(v) for k, v in policy["columns"].items()
+    }
+    if replay:
+        previous = replay.resolve() / "original/start"
+        assert read(previous / "packet.json") == packet
+        suggest(path, "start", packet, False, read(previous / "proposal.json"))
+    else:
+        suggest(path, "start", packet, True, None)
+    result = command(env, *args, "--review")
+    assert 3 <= len(result["rules"]) <= 5 and all(isinstance(x, str) for x in result["rules"])
+    assert result["status"] == "REVIEW" and result["writes"] == 0
+    actual = read(path / "details.json")
+    from testos_cli.spa_connection import Policy
+
+    expected = Policy.model_validate_json(json.dumps(policy)).model_dump(mode="json")
+    assert set(actual["scope"]["labels"]) <= set(expected["scope"]["labels"])
+    assert actual["action"] == expected["action"]
+    # Compare every rule and boundary to the separately approved original before rehearsal.
+    assert {k: set(v) for k, v in actual["columns"].items()} == {
+        k: set(v) for k, v in expected["columns"].items()
+    }
+    compared = actual | {
+        "columns": expected["columns"],
+        "scope": actual["scope"] | {"labels": expected["scope"]["labels"]},
+    }
+    assert sha(compared) == sha(expected), "Independent policy differs"
+    print("Operator review", len(result["rules"]), result["owner_grant_values"], flush=True)
+    draft = command(env, *args, "--accept", result["digest"])
+    assert draft["writes"] == 0 and draft["status"] == "DRAFT"
+    return actual, draft
+
+
 def check(folder, case, replay, policy_trial):
     asset, scope = permissions(case)
     _, broken, clean_pin, fault_pin = LABS[asset["environment"]]
@@ -284,7 +352,8 @@ def check(folder, case, replay, policy_trial):
                 if generated is not None:
                     policy = dict(generated, revision=policy["revision"])
                 write(path / "policy.json", policy)
-            write(path / "connection.json", settings)
+            if not (policy_trial == "start" and prior is None):
+                write(path / "connection.json", settings)
             access(lab, policy)
             lab.start(source=broken(lab) if fault else None)
             mark = monotonic()
@@ -303,7 +372,10 @@ def check(folder, case, replay, policy_trial):
 
             try:
                 assert lab.revision() == policy["revision"]
-                if prior is None:
+                if prior is None and policy_trial == "start":
+                    generated, draft = from_goal(env, path, case, policy, settings, replay)
+                    policy = generated
+                elif prior is None:
                     if draft_policy:
                         generated = bootstrap(
                             env, path, lab, policy, asset, policy_trial, case, replay
@@ -406,7 +478,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("case", choices=("task", "organization"))
     parser.add_argument("folder", type=Path)
-    parser.add_argument("--policy-trial", choices=("reuse", "blank", "assist"))
+    parser.add_argument("--policy-trial", choices=("reuse", "blank", "assist", "start"))
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--approved-codex", action="store_true")
     mode.add_argument("--replay", type=Path)

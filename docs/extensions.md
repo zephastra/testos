@@ -2,6 +2,23 @@
 
 [产品决策](adr/0041-local-extensions.md) · [实现与验证](implementation-status.md#w4-ext) · [SDK](../packages/platform/extension-sdk.ts) · [示例清单](../examples/extensions/responsive.json)
 
+## 新增的本地测试插件
+
+**可导入扩展中心的模板包**。 [Release Smoke](../examples/extensions/release-smoke.json) 组合代码样本、已授权本地 HTTP 检查、浏览器与失败计数。[Interaction Audit](../examples/extensions/interaction-audit.json) 提供移动端数据交互核验与暗色问题数提取。各有两个模板。按下方离线打包方法生成包后导入。沿用 SDK 1，安装后需选择测试输入和授权范围，测量值本身不能放行。尚未发布到官方目录。
+
+**命令行文件插件**。使用现有驱动 SDK 的独立本地注册表。仅接收用户指定的文件内容，安装扩展模板不会启用文件读取。保存的 JSON 接口响应和 CSV 导出均有正反例。无需部署服务，不会发起请求。
+
+```text
+testos file-plugins
+testos file-check examples/file-checks/json-records.json examples/file-checks/response.json response-check.json
+testos file-check examples/file-checks/csv-export.json examples/file-checks/duplicate.csv duplicate-check.json
+testos file-check examples/file-checks/csv-export.json examples/file-checks/duplicate.csv duplicate-check.json --verify RECEIPT_DIGEST
+```
+
+JSON 用 path 指定对象下的记录数组。CSV 首行为不重复的列名。检查 columns 指定的所有非空列，允许额外列。支持 string、integer、number、boolean，CSV 布尔值写小写 true 或 false。unique 是联合唯一键，数值按数值相等比较，保留前导零的编码应选 string。min_rows 与 max_rows 默认 1 至 10000，UTF-8 文件上限 1 MiB。样例 [invalid.json](../examples/file-checks/invalid.json) 将布尔值写成字符串，[duplicate.csv](../examples/file-checks/duplicate.csv) 含重复编号。
+
+退出码 0 代表样本满足规则，1 代表样本违反规则，2 代表规则、文件、资源或凭据不足以判定。检查结果中 column_index 从 0 开始，依 columns 声明顺序。只保存统计、版本与摘要，不保存单元格内容。初次输出文件必须不存在，复查需从独立记录取得原摘要。保留旧凭据及对应版本，规则或文件改变要另开检查。离线核验只涵盖文件内容，不能证明服务、导出过程或发布状态。
+
 ## 从第一次使用开始
 
 1. 在新版客户端左侧进入「扩展中心」，点击「刷新市场」。在「探索市场」中找到 Assertion Toolkit，点「查看详情」打开右侧抽屉。点「安装」，核对包名、版本、影响和摘要后确认。安装不会访问测试目标。

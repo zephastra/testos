@@ -66,6 +66,28 @@ async function check() {
     }
   }
   assert.equal(count, 14);
+  for (const id of ["release-smoke", "interaction-audit"]) {
+    const manifest = require(`../../examples/extensions/${id}.json`);
+    const local = await sdk.pack(manifest);
+    await sdk.checked(local, true);
+    const slots = await sdk.readSlots(JSON.stringify(sdk.update([], local, "install")));
+    assert.equal(slots[0].current.sha256, local.sha256);
+    for (const recipe of local.manifest.recipes) {
+      const plan = sdk.compile(
+        { bundle: slots[0].current, recipe },
+        { users: 1, seconds: 5, p95: 500, errors: 0, contains: "" },
+      );
+      assert.equal(plan.at(-1).kind, "report");
+      assert(plan.every((n) => !n.url && !n.ref && !n.inputs && !n.sample));
+      const steps = sdk.executionPlan(plan);
+      recipe.steps.forEach((s, i) => {
+        assert(steps[i].origin.endsWith(local.sha256));
+        if (s.input) assert(sdk.accepts(steps[i], s.input));
+      });
+    }
+    assert.deepEqual(sdk.update(slots, local, "remove", local.sha256), []);
+  }
+  console.log("Local release and interaction extensions installed, compiled and removed");
   const input = { ...sdk.official[0], id: "local.alpha" };
   const v1 = await sdk.pack(input),
     v2 = await sdk.pack({ ...input, version: "1.1.0" });

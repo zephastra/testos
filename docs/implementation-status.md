@@ -1,5 +1,30 @@
 # TestOS 实现状态
 
+<a id="w4-spa-start"></a>
+
+### 2026-12-25 · W4.P4 / P9 · 从实际控件到单次编辑
+
+Windows、Chromium、WSL Ubuntu、Podman、PostgreSQL。已有的一次性开源副本，各测试一个指定编辑目标。按[使用说明](local-form.md#spa-start)，`spa-start` 在环境方的授权内采集控件、实际请求和候选关联。真实 Codex CLI 通过 `inspect_goal`、`propose_rules` 选择字段和操作，提议事件断言。规则与已独立审定的测试预期逐项比对，拦截试演后另行核准一次请求。公开合成数据，使用预置试验审批，未开展独立用户试用。
+
+| 本机副本 | 实际候选字段 / 按钮 | 观察 / 获准 GET 路径 | 输入 + 审核 + 提交 | 授权文件非空值 | 首轮含恢复 | 注入故障时唯一失败项 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| Grafana 11.6.0 | 1 / 8 | 4 / 4 | 3 + 3 + 1 | 24 | 365.17 秒 | after.db.preserved |
+| Directus 9.26.0 | 3 / 9 | 18 / 22 | 3 + 4 + 1 | 46 | 274.16 秒 | after.db.revisions |
+
+两次最终客户端会话各有两组工具请求与返回对应，原提议未人工修改。耗时分别为 259.953、142.844 秒，含连接重试。客户端各有三项附带事件，严格归因仍为 REVIEW。两组分别完成正常、故障、复测，同一业务计划和选择，审批摘要各异。六次提交均返回 200，两个受控故障均由独立检查阻断，移除故障后原计划通过。恢复前复核拒绝，六次恢复后复核成功。这里未发现或声称上游真实缺陷。
+
+**首次接入门槛仍未通过**。7 和 8 只表示已有授权环境中的操作设计，包含地址、边界、目标、审核规则和写入确认。没有测量独立操作人员的总工作量。授权文件值数包含系统填入项、既有许可与环境引用，不能等同手填次数。配置角色权限、核对独立基线、披露元数据及处理异常需要单独计量。授权中仍包含精确 GET 范围及单一写入路径。第三个项目的十分钟计时为 NOT_RUN。
+
+复现入口为 `scripts/oss_ui/check_attachment.py --policy-trial start --approved-codex` 加 `organization` 或 `task` 和新目录。仅限有客户端与隔离实验许可时使用。证据保存在本机 `work/w101/assessment.json`，最终在线提议与执行见 `org4`、`edit7` 的 original/start/receipt.json、original/review.json 和 summary.json。原先的参数解析、字符编码、悬停提示变化、缺少提交候选及日志数组比较失败保留在 org1–2、edit1–5。曾缺少保存按钮的轮次未生成提议，也未写入。独立回放 org5、edit6 和旧版 W100 两组证据复算通过。MCP 入口另用本机客户端核对顺序、重复提议拦截与草案摘要。
+
+<a id="w4-file-plugins"></a>
+
+### 2026-12-25 · W4.EXT · 文件检查和可导入模板
+
+[本地插件](extensions.md) 通过现有 DriverRegistry 注册 json-records、csv-export，仅对用户指定的离线样本负责。两份有效样本 VERIFIED，类型错误和重复键各 BLOCK，两正两反均用保留摘要重算。Release Smoke、Interaction Audit 两个 SDK 1 本地模板包含四条工作流。打包校验、SDK 安装、编译、移除和既有扩展回归通过。未修改公共目录，未实测两端界面，文件插件未注册为远程执行器。
+
+本轮最终验证记录在 `work/w101/final.log` 和 `targeted.log`。默认测试 962 通过、228 跳过、1 条弃用警告。另开浏览器开关的定向回归 237 通过，包含默认用例，不累计。未执行全部可选浏览器、k6、独立数据库集成。Ruff、mypy、依赖锁检查和 `node apps/desktop/check_extensions.cjs` 通过。
+
 <a id="w4-policy-assist"></a>
 
 ### 2026-12-25 · W4.P4 / P9 · 由编程助手匹配编辑和日志

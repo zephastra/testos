@@ -2,6 +2,44 @@
 
 纯文本和系统自动分配编号的场景见[隔离浏览器操作](#browser-case)。
 
+<a id="spa-start"></a>
+
+## 从一句话生成一次编辑的审核清单
+
+适用于已经运行的可恢复本机副本。需要工作区 web、postgres 依赖和 Chromium。使用 MCP 时另装 testos-cli 的 mcp 依赖。全程使用公开合成样本，独立账号，单一测试角色和受限的只读数据库账号。只覆盖单条记录、非空且可唯一匹配的文本字段、同一路径的 GET 与 PUT 或 PATCH、最多两个关联日志表。遇到不能唯一关联的字段或未获准请求就停止，保留失败目录。
+
+**环境负责人提供的边界**。在现有连接配置基础上准备一份 grant.json。示意如下，两个摘要占位符必须换成独立核实的版本和受保护数据快照 SHA-256。登录环境变量格式、列授权、快照与恢复方法同[连接说明](#spa-attach)。禁止将密码或数据库连接串写入文件。
+
+```json
+{
+  "connection": {
+    "target": "http://127.0.0.1:8080", "policy": "policy.json",
+    "session": "env:TESTOS_ACCOUNT", "database": "env:TESTOS_READER", "recovery": "external"
+  },
+  "revision": "<approved revision>", "preserved": "<approved snapshot>",
+  "role": "editor", "page": "/editor/1", "assets": "/static",
+  "sign_in": "/login", "login_path": "/login", "auth": "basic",
+  "reads": ["/api/entries/1"], "endpoint": "/api/entries/1",
+  "method": "PUT", "status": 200, "tables": ["entries"], "journals": {}
+}
+```
+
+按需声明登录选项 option、刷新路径 refresh 和阻止的后台请求 suppress。有日志时 journals 按顺序指定事件名与获准表名。GET 范围以路径为单位，包含其查询参数，仅可加入已确认无业务副作用的路径。授权清单只给上限，实际接口访问和候选列取自浏览器、API 及 PostgreSQL 证据。准备这些权限和基线的人工成本单列。
+
+**操作人员**。选择空的新目录，以双引号或中文弯引号标出每个合成新值。目标里的其他文字、可见控件名和表列名可能交给模型，先确认均可披露。不要把真实数据放进目标或命令历史。
+
+```text
+testos spa-start trial --grant grant.json --target http://127.0.0.1:8080/editor/1 --goal "Change the title to “Sample B” and preserve all other records."
+testos spa-agent trial --offer OFFER_DIGEST
+testos spa-start trial --grant grant.json --review
+testos spa-start trial --grant grant.json --accept REVIEW_DIGEST
+testos spa-draft trial/draft
+```
+
+第二行是提供给客户端的 MCP 标准输入输出启动命令。用完整目录，摘要取自首次采集，检查 trial/offer.json 再开放。客户端依次用 inspect_goal、propose_rules，TestOS 只暂存提议，不代办审批。离线模式只交付已核对的 offer.json 和 proposal.schema.json，用 `--proposal choice.json` 代替 `--review`。不要交付整个目录，capture.json 和审核材料有合成原值、新值和技术细节。
+
+核对修改对象、回读要求、受保护范围及获准的关联记录。缺少任何业务预期都应停止。review.json 和 details.json 可追溯到底层约束。接受规则只启动拦截试演。独立核对计划与提交摘要后，执行 `testos spa-attach trial/connection.json trial/draft --approve PLAN_DIGEST`。收到待恢复凭据后，由环境负责人复位，再用 `testos spa-attach trial/connection.json trial/draft --verify PENDING_DIGEST` 核对。同一目录不重复写入，异常时先恢复，重新采集需新目录和新确认。业务提交、测试角色、恢复、最终结论均无模型授权入口。
+
 <a id="spa-attach"></a>
 
 ## 连接已经运行的本机应用

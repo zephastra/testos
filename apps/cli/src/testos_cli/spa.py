@@ -4,7 +4,7 @@ import json
 import re
 from contextlib import suppress
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -20,8 +20,16 @@ from .project_scan import fingerprint as sha
 Row = dict[str, Any]
 
 
+class ReadScope(Protocol):
+    page: str
+    reads: list[str]
+    assets: str
+    refresh: str | None
+    suppress: list[str]
+
+
 class Boundary:
-    def __init__(self, origin: str, plan: SpaEdit | SpaIntake | PageRead, events: Row):
+    def __init__(self, origin: str, plan: SpaEdit | SpaIntake | PageRead | ReadScope, events: Row):
         if not re.fullmatch(r"http://127\.0\.0\.1:[0-9]{4,5}", origin):
             raise ValueError("Local origin required")
         self.origin = origin

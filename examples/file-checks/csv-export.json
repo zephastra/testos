@@ -1,0 +1,12 @@
+{
+  "kind": "csv-export",
+  "columns": {
+    "id": "integer",
+    "name": "string",
+    "enabled": "boolean"
+  },
+  "unique": [
+    "id"
+  ],
+  "min_rows": 2
+}

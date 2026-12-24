@@ -1,0 +1,40 @@
+{
+  "sdk": 1,
+  "id": "local.release-smoke",
+  "version": "1.0.0",
+  "name": "Release Smoke",
+  "recipes": [
+    {
+      "id": "local",
+      "name": "代码与接口冒烟",
+      "steps": [
+        {
+          "op": "source",
+          "input": "samples"
+        },
+        {
+          "op": "get",
+          "input": "target"
+        }
+      ]
+    },
+    {
+      "id": "service",
+      "name": "接口与页面故障检查",
+      "steps": [
+        {
+          "op": "get",
+          "input": "target"
+        },
+        {
+          "op": "browser",
+          "input": "target"
+        },
+        {
+          "op": "measure",
+          "field": "failed"
+        }
+      ]
+    }
+  ]
+}
