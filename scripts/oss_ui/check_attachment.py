@@ -64,7 +64,7 @@ def command(env, *args):
     return json.loads(result.stdout)
 
 
-def bootstrap(env, path, lab, policy, asset, mode):
+def bootstrap(env, path, lab, policy, asset, mode, case, replay):
     """Owner records one existing approved view. The candidate builder sees no legacy policy."""
     from urllib.parse import urlsplit
 
@@ -97,12 +97,24 @@ def bootstrap(env, path, lab, policy, asset, mode):
 
     ev = events()
     with chromium() as browser:
-        inspect_controls(Recorder(), lab, scope, asset["identity"], ev)
+        observed, _ = inspect_controls(Recorder(), lab, scope, asset["identity"], ev)
     assert not ev["writes"] and not ev["denied"] and not ev["gaps"]
     write(path / "recording.har", dict(log=dict(entries=recording)))
     checks = dict(streams=policy["streams"], expected=policy["expected"])
+    options = []
     if mode == "reuse":
         write(path / "checks.json", checks)
+    if mode == "assist":
+        goals = read(HERE / "event_goals.json")[case]
+        write(
+            path / "goal.json",
+            dict(before=scope.before, changes=scope.changes, events=goals["events"]),
+        )
+        public = {k: observed["offer"][k] for k in ("fields", "buttons")}
+        write(path / "controls.json", public)
+        options = ["--controls", path / "controls.json", "--goal", path / "goal.json"]
+        for table in goals["journals"]:
+            options += ["--journal-table", table]
     where = path / "intake"
     args = ["spa-policy", path / "connection.json", where]
     before = monotonic()
@@ -116,9 +128,44 @@ def bootstrap(env, path, lab, policy, asset, mode):
         "--assets",
         scope.assets,
         "--grants",
+        *options,
         *(("--checks", path / "checks.json") if mode == "reuse" else ()),
         *(arg for name in scope.tables for arg in ("--table", name)),
     )
+    if mode == "assist":
+        assert result["status"] == "CHOOSE" and result["writes"] == 0
+        packet = read(where / "offer.json")
+        assert set(packet) == {
+            "offer",
+            "fields",
+            "buttons",
+            "change",
+            "tables",
+            "events",
+            "journals",
+        }
+        assert all(field["label"] in scope.labels for field in packet["fields"])
+        assert set(packet["buttons"].values()) <= set(scope.labels)
+        assert set(packet["change"]) == set(scope.changes)
+        assert {k: set(v) for k, v in packet["tables"].items()} == {
+            k: set(v) for k, v in owner.columns.items()
+        }
+        allowed = {}
+        for stream in owner.streams.values():
+            allowed[stream.table] = {
+                stream.order,
+                stream.where[0],
+                *stream.columns,
+                *(link[0] for link in stream.links),
+            }
+        assert {k: set(v) for k, v in packet["journals"].items()} == allowed
+        if replay:
+            prior = replay.resolve() / "original/policy"
+            assert read(prior / "packet.json") == packet
+            suggest(path, "policy", packet, False, read(prior / "proposal.json"))
+        else:
+            suggest(path, "policy", packet, True, None)
+        result = command(env, *args, "--proposal", path / "policy/proposal.json")
     assert result["status"] == "DRAFT" and not (path / "policy.json").exists()
     sheet = read(where / "review.json")
     suggestion = sheet["policy"]
@@ -131,17 +178,28 @@ def bootstrap(env, path, lab, policy, asset, mode):
     if mode == "blank":
         assert suggestion["expected"] is None and suggestion["streams"] is None
         suggestion.update(checks)
-    assert all(sha(suggestion[k]) == sha(v) for k, v in checks.items())
+    if mode == "assist":
+        assert suggestion["action"] == policy["action"]
+        assert set(suggestion["scope"]["labels"]) == set(scope.labels)
+        assert suggestion["streams"] == {
+            k: v.model_dump(mode="json") for k, v in owner.streams.items()
+        }
+        assert sha(suggestion["expected"]) == sha(owner.expected)
+    else:
+        assert all(sha(suggestion[k]) == sha(v) for k, v in checks.items())
     remaining = sorted(set(scope.reads) - set(suggestion["scope"]["reads"]))
     for name, value in policy["scope"].items():
         if name == "reads":
             suggestion["scope"]["reads"] += remaining
+        elif mode == "assist" and name == "labels":
+            continue
         elif suggestion["scope"].get(name) is None:
             suggestion["scope"][name] = value
         else:
             assert suggestion["scope"][name] == value
     for key in ("action", "auth", "revision", "preserved"):
-        suggestion[key] = policy[key]
+        if suggestion.get(key) is None:
+            suggestion[key] = policy[key]
     (where / "review.json").write_text(json.dumps(sheet, indent=2), encoding="utf8")
     reviewed = command(env, *args, "--review")
     assert reviewed["status"] == "REVIEW" and not (path / "policy.json").exists()
@@ -153,12 +211,18 @@ def bootstrap(env, path, lab, policy, asset, mode):
         normalized.model_copy(
             update=dict(
                 columns=owner.columns,
-                scope=normalized.scope.model_copy(update=dict(reads=scope.reads)),
+                scope=normalized.scope.model_copy(
+                    update=dict(reads=scope.reads, labels=scope.labels)
+                ),
             )
         )
         == owner
     )
     assert set(normalized.scope.reads) == set(scope.reads)
+    if mode == "assist":
+        assert set(normalized.scope.labels) == set(scope.labels)
+    else:
+        assert normalized.scope.labels == scope.labels
     report = dict(
         journal_input=mode,
         counts=exported["counts"],
@@ -241,7 +305,9 @@ def check(folder, case, replay, policy_trial):
                 assert lab.revision() == policy["revision"]
                 if prior is None:
                     if draft_policy:
-                        generated = bootstrap(env, path, lab, policy, asset, policy_trial)
+                        generated = bootstrap(
+                            env, path, lab, policy, asset, policy_trial, case, replay
+                        )
                         policy = generated
                     write(
                         path / "unconfirmed.json",
@@ -256,7 +322,14 @@ def check(folder, case, replay, policy_trial):
                     assert attach()["status"] == "CHOOSE"
                     packet = read(plan_dir / "offer.json")
                     print("Current offer", sha(packet), flush=True)
-                    if replay:
+                    if policy_trial == "assist":
+                        choice = read(path / "intake/selection.json")
+                        proposal = read(path / "policy/proposal.json")
+                        assert choice == {k: proposal[k] for k in choice}
+                        assert packet["buttons"][choice["submit"]] == policy["action"]
+                        assert set(packet["change"]) == set(choice["fields"])
+                        suggest(path, "setup", packet, False, choice)
+                    elif replay:
                         previous_setup = replay.resolve() / "original/setup"
                         assert read(previous_setup / "packet.json") == packet
                         suggest(
@@ -333,7 +406,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("case", choices=("task", "organization"))
     parser.add_argument("folder", type=Path)
-    parser.add_argument("--policy-trial", choices=("reuse", "blank"))
+    parser.add_argument("--policy-trial", choices=("reuse", "blank", "assist"))
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--approved-codex", action="store_true")
     mode.add_argument("--replay", type=Path)

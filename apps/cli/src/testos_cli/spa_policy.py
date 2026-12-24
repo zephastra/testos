@@ -15,6 +15,7 @@ from .local_api import decode
 from .local_fixture import regular
 from .local_retest import read, write
 from .project_scan import fingerprint as sha
+from .spa_assist import Choice, Controls, Goal, compile_choice, offer
 from .spa_connection import Connection, Policy, database_options
 from .spa_flow import leaves
 from .spa_storage import Row, valid
@@ -223,7 +224,7 @@ def compare(initial: Row, reviewed: Row) -> Row:
     generated = same - supplied.keys() - checks.keys()
     if len(final) != len(leaves(reviewed)):
         raise ValueError("Unaccounted policy values")
-    return dict(
+    result = dict(
         total=len(final),
         observed=len(generated),
         declared=len(same & supplied.keys()),
@@ -232,6 +233,24 @@ def compare(initial: Row, reviewed: Row) -> Row:
         corrected=len((original.keys() & final.keys()) - same),
         removed=len(original.keys() - final.keys()),
     )
+    if "assisted" in initial:
+        # Count only direct choices. Repeated names, links and expected values are expanded
+        # locally, even if selected and copied values happen to be identical strings.
+        bindings = initial["assisted"]["bindings"]
+        derived = leaves({k: bindings[k] for k in ("streams", "expected")})
+        direct = {"/action"}
+        for name, stream in bindings["streams"].items():
+            base = "/streams/" + name
+            direct.update(base + key for key in ("/table", "/order", "/where/0"))
+            direct.update(f"{base}/columns/{i}" for i in range(len(stream["columns"])))
+            if stream["links"]:
+                direct.add(base + "/links/0/0")
+        result.update(
+            selected=len(generated & direct),
+            expanded=len(generated & (derived.keys() - direct)),
+            observed=len(generated - direct - derived.keys()),
+        )
+    return result
 
 
 def reviewed(folder: Path, config: Connection) -> tuple[Row, Row]:
@@ -248,6 +267,33 @@ def reviewed(folder: Path, config: Connection) -> tuple[Row, Row]:
     if not {"streams", "expected"} <= raw.keys():
         raise ValueError("Explicitly declare journal coverage")
     policy = Policy.model_validate_json(json.dumps(raw))
+    extra: Row = {}
+    if "assisted" in initial:
+        request = read(folder / "request.json")
+        agreed, selection = compile_choice(request, read(folder / "choice.json"))
+        if (
+            sha(agreed) != sha(initial)
+            or request["packet"] != sha(read(folder / "offer.json"))
+            or selection != read(folder / "selection.json")
+            or any(
+                sha(raw[k]) != sha(agreed["candidate"][k])
+                for k in ("streams", "expected", "action")
+            )
+            or any(
+                sha(raw["scope"][k]) != sha(agreed["candidate"]["scope"][k])
+                for k in ("before", "changes", "labels")
+            )
+            or not set(selection["columns"].values()) <= set(policy.columns[selection["table"]])
+        ):
+            raise ValueError("Review a fresh observation and proposal")
+        # Count the source material too. Moving a value from policy to goal costs real work.
+        # Do not add these to counts: an input may supply several fields in the final policy.
+        extra["inputs"] = dict(
+            scope_values=len(leaves(request["source"]["supplied"])),
+            goal_values=len(leaves(request["goal"])),
+            journal_tables=len(request["journals"]),
+            control_values=len(leaves(request["controls"])),
+        )
     proposed_columns = initial["candidate"]["columns"]
     if (
         policy.scope.page != initial["supplied"]["scope"]["page"]
@@ -273,7 +319,15 @@ def reviewed(folder: Path, config: Connection) -> tuple[Row, Row]:
         journal_checks=len(policy.streams),
         baseline="SUPPLIED" if policy.preserved else "NEEDS_REVIEW",
         query_paths=initial["notes"]["query_paths"],
+        **extra,
     )
+
+
+def save_review(folder: Path, initial: Row) -> None:
+    write(folder / "source.json", initial)
+    sheet = dict(source=sha(initial), policy=initial["candidate"])
+    with (folder / "review.json").open("x", encoding="utf8") as file:
+        json.dump(sheet, file, ensure_ascii=False, indent=2)
 
 
 def spa_policy(
@@ -285,6 +339,10 @@ def spa_policy(
     table: list[str] | None = None,
     grants: bool = False,
     checks: Path | None = None,
+    goal: Path | None = None,
+    controls: Path | None = None,
+    journal_table: list[str] | None = None,
+    proposal: Path | None = None,
     review: bool = False,
     accept: str | None = None,
 ) -> None:
@@ -292,20 +350,41 @@ def spa_policy(
 
     Start with --har FILE --page PATH --assets DIR and one --table NAME per table.
     Optionally inspect column grants with --grants or reuse independent --checks FILE.
+    For agent input add --goal FILE --controls FILE and optional --journal-table NAME
+    instead of --checks. Review offer.json locally, then supply --proposal FILE.
     Complete FOLDER/review.json, inspect with --review, then --accept DIGEST.
     """
     hint = "Check the local settings, trace, selected page, tables and optional grants"
     try:
         settings, folder = settings.absolute(), folder.absolute()
         config = load_settings(settings)
-        if review or accept is not None:
+        if review or accept is not None or proposal:
             hint = "Review the source, policy fields, journal checks and digest"
             if (
-                any(arg is not None for arg in (har, page, assets, table, checks))
+                any(arg is not None for arg in (har, page, assets, table, checks, controls, goal))
+                or journal_table
                 or grants
-                or (review and accept is not None)
+                or sum([review, accept is not None, proposal is not None]) != 1
             ):
                 raise ValueError("Choose one stage")
+        if proposal:
+            hint = "Check the proposal against the current offer and the independent goal"
+            request = read(folder / "request.json")
+            packet = read(folder / "offer.json")
+            if (
+                request["source"]["binding"] != sha(config.model_dump(mode="json"))
+                or request["packet"] != sha(packet)
+                or (folder / "source.json").exists()
+                or (folder / "review.json").exists()
+            ):
+                raise ValueError("Stale offer")
+            choice = read(proposal.absolute())
+            initial, selection = compile_choice(request, choice)
+            write(folder / "choice.json", choice)
+            write(folder / "selection.json", selection)
+            save_review(folder, initial)
+            result = dict(status="DRAFT", file="review.json", business="NOT_RUN", writes=0)
+        elif review or accept is not None:
             data, summary = reviewed(folder, config)
             if accept is None:
                 result = dict(status="REVIEW", **summary)
@@ -337,14 +416,55 @@ def spa_policy(
                 grants,
                 checks.absolute() if checks else None,
             )
-            folder.mkdir(parents=True)
-            write(folder / "source.json", initial)
-            sheet = dict(source=sha(initial), policy=initial["candidate"])
-            with (folder / "review.json").open("x", encoding="utf8") as file:
-                json.dump(sheet, file, ensure_ascii=False, indent=2)
-            result = dict(
-                status="DRAFT", file="review.json", business="NOT_RUN", writes=0, **initial["notes"]
-            )
+            if goal or controls or journal_table:
+                hint = "Check public controls, goal, journal tables and column grants"
+                names = journal_table or []
+                if (
+                    not goal
+                    or not controls
+                    or checks
+                    or not grants
+                    or not config.database
+                    or len(names) > 2
+                    or not all(map(valid, names))
+                    or len(set(names)) != len(names)
+                    or set(names) & set(table)
+                ):
+                    raise ValueError("Use separate approved journal tables and no --checks")
+                intent = Goal.model_validate_json(json.dumps(read(goal.absolute())))
+                visible = Controls.model_validate(read(controls.absolute()))
+                journals = granted_columns(config.database, names) if names else {}
+                packet = offer(initial, intent, visible, journals)
+                folder.mkdir(parents=True)
+                write(
+                    folder / "request.json",
+                    dict(
+                        source=initial,
+                        goal=intent.model_dump(mode="json"),
+                        controls=visible.model_dump(),
+                        journals=journals,
+                        packet=sha(packet),
+                    ),
+                )
+                write(folder / "offer.json", packet)
+                write(folder / "proposal.schema.json", Choice.model_json_schema())
+                result = dict(
+                    status="CHOOSE",
+                    file="offer.json",
+                    schema="proposal.schema.json",
+                    business="NOT_RUN",
+                    writes=0,
+                )
+            else:
+                folder.mkdir(parents=True)
+                save_review(folder, initial)
+                result = dict(
+                    status="DRAFT",
+                    file="review.json",
+                    business="NOT_RUN",
+                    writes=0,
+                    **initial["notes"],
+                )
     except ValidationError as err:
         # Never print a value or a user-supplied key.
         missing = set()

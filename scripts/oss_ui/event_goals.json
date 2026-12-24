@@ -1,0 +1,10 @@
+{
+  "organization": {"events": {}, "journals": []},
+  "task": {
+    "events": {
+      "activity": [["operation", "update"], ["record", "1"]],
+      "revisions": [["record", "1"], ["snapshot", "$after"], ["patch", "$changes"]]
+    },
+    "journals": ["directus_revisions", "directus_activity"]
+  }
+}

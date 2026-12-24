@@ -216,3 +216,178 @@ def test_sets_reordered_are_not_counted_as_corrections():
     assert result == dict(
         total=5, observed=2, declared=2, checks_reused=0, added=0, corrected=1, removed=0
     )
+
+
+@pytest.fixture
+def assisted(trial, monkeypatch):
+    settings, _, folder = trial
+    settings.write_text(json.dumps(read(settings) | {"database": "env:TESTOS_DB"}), encoding="utf8")
+    grants = {
+        "items": ["id", "color"],
+        "audit": ["seq", "subject", "op", "pk"],
+        "logs": ["serial", "bucket", "parent", "row", "doc", "diff"],
+    }
+    monkeypatch.setattr(
+        "testos_cli.spa_policy.granted_columns",
+        lambda database, tables: {k: grants[k] for k in tables},
+    )
+    controls = settings.with_name("controls.json")
+    goal = settings.with_name("goal.json")
+    write(
+        controls,
+        dict(
+            fields=[dict(id="f1", tag="INPUT", label="Color")],
+            buttons={"b2": "Apply", "b3": "Back"},
+        ),
+    )
+    write(
+        goal,
+        dict(
+            before={"color": "Blue"},
+            changes={"color": "Green"},
+            events={
+                "history": [["operation", "Updated"], ["entity", "35"]],
+                "version": [["entity", "35"], ["snapshot", "$after"], ["difference", "$changes"]],
+            },
+        ),
+    )
+    result = start(
+        trial,
+        "--grants",
+        "--goal",
+        str(goal),
+        "--controls",
+        str(controls),
+        "--journal-table",
+        "audit",
+        "--journal-table",
+        "logs",
+    )
+    assert result["status"] == "CHOOSE" and result["writes"] == 0
+    schema = read(folder / result["schema"])
+    assert schema["additionalProperties"] is False and "expected" not in schema["properties"]
+    packet = read(folder / "offer.json")
+    for hidden in ("Blue", "Green", "Updated", ORIGIN, "/items", "TESTOS_DB", "hidden-"):
+        assert hidden not in json.dumps(packet)
+    assert not (folder / "source.json").exists()
+    choice = dict(
+        offer=packet["offer"],
+        fields={"color": "f1"},
+        submit="b2",
+        table="items",
+        columns={"color": "color"},
+        events={
+            "history": dict(
+                table="audit",
+                order="seq",
+                discriminator="subject",
+                columns={"operation": "op", "entity": "pk"},
+            ),
+            "version": dict(
+                table="logs",
+                order="serial",
+                discriminator="bucket",
+                parent_key="parent",
+                columns={"entity": "row", "snapshot": "doc", "difference": "diff"},
+            ),
+        },
+    )
+    return settings.with_name("agent.json"), choice
+
+
+def test_assisted_policy_preserves_log_scope_and_local_values(trial, assisted):
+    settings, _, folder = trial
+    proposal, choice = assisted
+    write(proposal, choice)
+    assert invoke(trial, "--proposal", str(proposal))["status"] == "DRAFT"
+    assert read(folder / "selection.json") == {
+        k: choice[k] for k in ("fields", "table", "submit", "columns")
+    }
+    sheet = read(folder / "review.json")
+    policy = sheet["policy"]
+    assert policy["expected"] == dict(
+        history=[["Updated", "35"]], version=[["35", {"color": "Green"}, {"color": "Green"}]]
+    )
+    assert policy["streams"]["version"]["links"] == [
+        ["parent", "history", "seq"],
+        ["row", "history", "pk"],
+    ]
+    assert policy["streams"]["version"]["objects"] == {"doc": ["color"], "diff": []}
+    assert policy["streams"]["version"]["where"] == ["bucket", "items"]
+    assert "scope.role" in invoke(trial, "--review", ok=False)
+    policy["scope"].update(role="editor", sign_in="/login", login_path="/login", status=200)
+    policy.update(auth="basic", revision="b" * 64)
+    review = folder / "review.json"
+    review.write_text(json.dumps(sheet), encoding="utf8")
+    info = invoke(trial, "--review")
+    c = info["counts"]
+    assert info["inputs"] == {
+        "scope_values": 3,
+        "goal_values": 12,
+        "journal_tables": 2,
+        "control_values": 5,
+    }
+    assert c["selected"] == 13 and c["checks_reused"] == 0 and c["expanded"] > 0
+    assert c["total"] == sum(v for k, v in c.items() if k not in {"total", "removed"})
+    assert not settings.with_name("policy.json").exists()
+    for change in (
+        dict(action="Back"),
+        dict(expected={}, streams={}),
+        dict(scope=policy["scope"] | {"changes": {"color": "Red"}}),
+    ):
+        review.write_text(json.dumps(sheet | {"policy": policy | change}), encoding="utf8")
+        invoke(trial, "--review", ok=False)
+    review.write_text(json.dumps(sheet), encoding="utf8")
+    assert invoke(trial, "--accept", info["digest"])["writes"] == 0
+    assert load_connection(settings)[1].expected == policy["expected"]
+
+
+@pytest.mark.parametrize("name", ["offer.json", "selection.json", "choice.json", "request.json"])
+def test_review_rechecks_every_source_before_export(trial, assisted, name):
+    proposal, choice = assisted
+    write(proposal, choice)
+    invoke(trial, "--proposal", str(proposal))
+    folder = trial[2]
+    review = folder / "review.json"
+    sheet = read(review)
+    policy = sheet["policy"]
+    policy["scope"].update(role="editor", sign_in="/login", login_path="/login", status=200)
+    policy.update(auth="basic", revision="b" * 64)
+    review.write_text(json.dumps(sheet), encoding="utf8")
+    pin = invoke(trial, "--review")["digest"]
+    path = folder / name
+    path.write_text(json.dumps(read(path) | {"submit": "b3"}), encoding="utf8")
+    invoke(trial, "--accept", pin, ok=False)
+    assert not trial[0].with_name("policy.json").exists()
+
+
+@pytest.mark.parametrize(
+    "problem", ["unknown", "extra", "digest", "drop", "scope", "link", "repeat", "changed"]
+)
+def test_agent_cannot_invent_permissions_or_rewrite_assertions(trial, assisted, problem):
+    folder = trial[2]
+    proposal, choice = assisted
+    second = choice["events"]["version"]
+    if problem == "unknown":
+        choice["fields"]["color"] = "f9"
+    elif problem == "extra":
+        choice["expected"] = {}
+    elif problem == "digest":
+        choice["offer"] = "0" * 64
+    elif problem == "drop":
+        del choice["events"]["version"]
+    elif problem == "scope":
+        second["columns"]["snapshot"] = "other"
+    elif problem == "link":
+        del second["parent_key"]
+    elif problem == "repeat":
+        second["columns"]["difference"] = "doc"
+    else:
+        original = read(folder / "offer.json")
+        (folder / "offer.json").write_text(
+            json.dumps(original | {"change": ["price"]}), encoding="utf8"
+        )
+    write(proposal, choice)
+    invoke(trial, "--proposal", str(proposal), ok=False)
+    assert not (folder / "review.json").exists()
+    assert not trial[0].with_name("policy.json").exists()

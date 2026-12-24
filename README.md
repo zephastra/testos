@@ -68,6 +68,7 @@ Most detailed guides and the interactive `uv run testos start` menu are in Chine
 - [Set up the workspace](docs/local-runtime.md) · [Windows setup script](scripts/testos-start.ps1) · [Deployment](deploy/compose.production.yaml)
 - [Connect to a running local app](docs/local-form.md#spa-attach) · Inspect one page or review one reversible edit with PostgreSQL checks.
 - [Draft a local test policy](docs/local-form.md#spa-policy) · Review suggested paths and read-only column grants before authorizing an edit.
+- [Ask a coding agent to map an edit](docs/local-form.md#spa-assist) · Match observed controls and journal columns while keeping expected values local.
 - [Requirements and tests](docs/test-traceability.md) · [Change impact and release checks](docs/change-impact.md) · [Drivers](docs/test-drivers.md)
 - [Repository layout](docs/testos-repository-structure.md) · [System design](docs/testos-system-design.md) · [Roadmap](https://github.com/zephastra/testos/blob/dev/next/ROADMAP.md)
 

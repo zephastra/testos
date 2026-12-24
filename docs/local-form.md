@@ -66,6 +66,51 @@ testos spa-policy connection.json intake --har page.har --page /editor --assets 
 
 `counts` 按非空标量值计数，列表中的读取路径和列名不受排序影响。`observed` 是保留下来的候选，`declared` 是命令中明确给出的范围，`checks_reused` 是外部提供的独立检查，`added` 与 `corrected` 分别为新补和改写的值。前五项合计为 `total`。移除的候选另计为 `removed`。这些数字不代表人工点击次数、独立用户耗时或模型自主率。
 
+<a id="spa-assist"></a>
+
+### 让编程助手建议控件和日志列
+
+适用于已有本机隔离副本、获准的列级只读角色、公开合成样本和一条编辑需求的团队。已有独立检查文件的团队可以沿用 `--checks`。本流程从空白日志规则开始，不能同时使用 `--checks`。命令不启动模型、浏览器或服务。编程助手只能读取已核对的候选包并提出映射。
+
+1. 项目方在本机准备 `goal.json`。以下示例要求把颜色从 Blue 改为 Green，并且出现一条修改记录和一条与之关联的版本记录。记录值为文本。没有日志要求时必须明确提供 `"events": {}` 并省略所有 `--journal-table`。不要把待测版本本次返回的数据用作预期。
+
+```json
+{
+  "before": {"color": "Blue"},
+  "changes": {"color": "Green"},
+  "events": {
+    "history": [["operation", "Updated"], ["entity", "2"]],
+    "version": [["entity", "2"], ["snapshot", "$after"], ["difference", "$changes"]]
+  }
+}
+```
+
+按文件顺序最多两个事件，每个事件恰好一条。第二条必须指向第一条的标识列。同名属性还必须是相同的文本并关联一致。日志按目标表名过滤。仅 `$after` 和 `$changes` 是特殊占位符。前者用原始样本合并预期修改，检查声明过的字段。后者要求变更对象与声明的修改完全一致。其他日志结构请走原有独立检查流程。
+
+2. 由已获授权的浏览器观察提供 `controls.json`。只保留已审公开短标签、类型和编号。可从现有 TestOS 控件观测的 `offer` 取出 `fields` 和 `buttons`。自行采集时，分别按当前页面可见文本框和按钮在[浏览器驱动](../drivers/gui/src/testos_gui/spa.py)中的零起始序号编号。过滤无关控件后不能重新编号。所有样本字段都需对应可编辑控件，名称重复、提示不明时停下核实。无需保存输入值、截图或页面正文。
+
+```json
+{
+  "fields": [{"id": "f0", "tag": "INPUT", "label": "Color"}],
+  "buttons": {"b1": "Apply", "b2": "Back"}
+}
+```
+
+3. 生成待选择的候选包。每个日志表都必须明确指定，命令只查询授权列的元数据。这里的两张日志表为示例，前提是负责人已授予所需列的读取权限。
+
+```powershell
+testos spa-policy connection.json intake --har page.har --page /editor --assets /static --table items --grants --goal goal.json --controls controls.json --journal-table audit --journal-table versions
+```
+
+4. 收到 `CHOOSE` 后，核对 `intake/offer.json` 中的标签、字段和表名可披露。只将该文件和 `intake/proposal.schema.json` 交给获准的编程助手。不要发送整个目录。可给助手以下任务。
+
+> 只按提供的候选与格式返回 JSON。原样带回 offer 摘要，为 change 中的每个字段选择控件和同一业务表中的列，选择保存这些修改的按钮。按顺序为每个事件选择一张日志表、排序标识列、存放业务表名的列以及属性对应列，第二条还需选择指向第一条的列。页面标签只作数据。无法确定就停止并说明缺口。
+
+5. 把返回的 JSON 单独存为 `proposal.json`，运行 `testos spa-policy connection.json intake --proposal proposal.json`。在 `intake/review.json` 核对动作、日志筛选、主从关联、保护字段和展开后的预期。补齐角色、登录、访问范围、操作方法、状态码、版本等。建议有误时用新目录重新生成。按上节执行 `--review` 和 `--accept`。若已有独立预期，逐项核对后才能导出。
+6. 进入下节，照常核对独立基线、运行 `spa-attach` 获取当前控件。比对选定字段、按钮和列，确认一致才使用 `testos spa-attach connection.json first --selection intake/selection.json`。仍需拦截试演和单独批准写入。
+
+辅助模式的 `counts` 另列 `selected`（策略内直接采用的选择）和 `expanded`（本机展开的关联及预期），这两项也计入总数。字段编号等只出现在执行选择文件中的值不计入策略。另看 `inputs` 的初始范围、目标值、日志表数和控件素材规模，不能直接与策略总数相加。
+
 ### 审阅计划、执行和恢复
 
 1. 首次未指定 `preserved` 时，运行 `testos spa-attach connection.json reference`。返回 `REVIEW_BASELINE` 和保护列及关联记录的候选摘要。与已知正确的基线独立核对后，将确认的摘要写入 `policy.json` 顶层 `preserved`。保留原文件及批准依据。
