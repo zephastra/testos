@@ -25,6 +25,8 @@ def expected_rows(plan: FormPlan, pairs: list[tuple[int, int]]) -> list[tuple[in
 
 def evaluate(scope: Row, evidence: Row) -> Row:
     """An unverified starting point forbids submitting. Recovery is an independent gate."""
+    if scope.get("format") == "spa-edit/1":
+        return evaluate_edit(scope, evidence)
     if scope.get("format") == "local-form/4":
         return evaluate_sequence(scope, evidence)
     checks: dict[str, str] = {}
@@ -107,6 +109,99 @@ def evaluate(scope: Row, evidence: Row) -> Row:
         gate = "BLOCK"
     return dict(
         ready=ready, checks=checks, business=business, gate=gate, release="UNDECIDED", **details
+    )
+
+
+def evaluate_edit(scope: Row, evidence: Row) -> Row:
+    """Re-evaluate independent projections without a running app or model."""
+    from testos_contracts.spa import SpaEdit
+
+    from .browser_case import sha
+
+    plan = SpaEdit.model_validate_json(json.dumps(scope["plan"]))
+    checks: dict[str, str] = {}
+    for i, phase in enumerate(("before", "after")):
+        values = plan.before if not i else plan.before | plan.changes
+        expected = {"ui": sha(values), "api": sha(values), "database": sha(values)}
+        expected.update({"db." + k: v[i] for k, v in plan.projections.items()})
+        observed = evidence.get(phase, {})
+        for name, pin in expected.items():
+            value = observed.get(name)
+            checks[phase + "." + name] = (
+                "INCONCLUSIVE"
+                if not isinstance(value, str) or not re.fullmatch("[0-9a-f]{64}", value)
+                else "PASS"
+                if value == pin
+                else "BLOCK"
+            )
+    ready = all(v == "PASS" for k, v in checks.items() if k.startswith("before."))
+    expected_request = dict(
+        method=plan.method, route=sha(plan.endpoint), body=sha(plan.changes), status=plan.status
+    )
+    actual = evidence.get("writes")
+    checks["request"] = (
+        "PASS" if actual == [expected_request] else "BLOCK" if actual else "INCONCLUSIVE"
+    )
+    checks["scope"] = "PASS" if evidence.get("denied") == [] else "INCONCLUSIVE"
+    trace = evidence.get("requests", [])
+    suppressed = evidence.get("suppressed", [])
+    allowed_skips = {sha(path) for path in plan.suppress}
+    skipped = [item for item in trace if item.get("route") in allowed_skips]
+    mutations = [item for item in trace if item.get("method") != "GET" and item not in skipped]
+    refresh = dict(method="POST", route=sha(plan.refresh))
+    observed_writes = [item for item in mutations if item != refresh]
+    page = dict(method="GET", route=sha(plan.page))
+    readback = dict(method="GET", route=sha(plan.endpoint))
+    write = dict(method=plan.method, route=sha(plan.endpoint))
+    # A second read from the first page does not prove a fresh observation after the edit.
+    split = trace.index(write) if write in trace else len(trace)
+
+    def reopened(items: list[Row]) -> bool:
+        return (
+            items.count(page) == 1
+            and readback in items
+            and items.index(page) < items.index(readback)
+        )
+
+    complete = (
+        0 < len(trace) <= 450
+        and skipped == suppressed
+        and "suppressed" in evidence
+        and reopened(trace[:split])
+        and reopened(trace[split + 1 :])
+        and mutations.count(refresh) == evidence.get("refreshes")
+        and mutations.count(refresh) <= (4 if plan.refresh else 0)
+        and observed_writes == [write]
+    )
+    checks["trace"] = "PASS" if complete else "INCONCLUSIVE"
+    checks["controls"] = (
+        "PASS" if evidence.get("selection") == sha(scope["choice"]) else "INCONCLUSIVE"
+    )
+    checks["recovery"] = (
+        "PASS"
+        if evidence.get("recovery") == "RESTORED" and evidence.get("restored") == scope["seed"]
+        else "INCONCLUSIVE"
+    )
+    checks["complete"] = "PASS" if evidence.get("gaps") == [] else "INCONCLUSIVE"
+    business = (
+        "NOT_RUN"
+        if not actual
+        else (
+            "INCONCLUSIVE"
+            if not ready
+            else "BLOCK"
+            if "BLOCK" in checks.values()
+            else "PASS"
+            if set(checks.values()) == {"PASS"}
+            else "INCONCLUSIVE"
+        )
+    )
+    return dict(
+        ready=ready,
+        checks=checks,
+        business=business,
+        gate="INCONCLUSIVE" if business == "NOT_RUN" else business,
+        release="UNDECIDED",
     )
 
 

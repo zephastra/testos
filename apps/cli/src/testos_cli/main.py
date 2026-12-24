@@ -34,6 +34,7 @@ from .local_verification import verification_result, verify_local
 from .project_commands import register_center
 from .review import register_review
 from .runtime_commands import register_runtime
+from .spa import spa_result
 from .start import register_start
 from .ui_agent import ui_agent
 from .ui_connect import connect as connect_ui
@@ -73,6 +74,7 @@ app.command("browser-bind")(browser_bind)
 app.command("browser-plan")(browser_plan)
 app.command("browser-run")(browser_run)
 app.command("browser-result")(browser_result)
+app.command("spa-result")(spa_result)
 app.command("browser-repair")(browser_repair)
 app.command("browser-history")(browser_history)
 app.command("form-check")(form_check)
