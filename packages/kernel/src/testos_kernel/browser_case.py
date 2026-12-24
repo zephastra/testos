@@ -5,7 +5,7 @@ import json
 import re
 from typing import Any
 
-from testos_contracts.browser_case import MAX_ID, BrowserRule, TextDraft, TextForm
+from testos_contracts.browser_case import MAX_ID, BrowserRule, BrowserSite, TextDraft, TextForm
 
 Row = dict[str, Any]
 
@@ -47,6 +47,19 @@ def evaluate(scope: Row, evidence: Row) -> Row:
     present("assigned_id", type(key) is int and 0 < key <= MAX_ID and key != rule.sample)
     requests = evidence.get("requests", [])
     expected_requests = [dict(method="GET", route=sha(rule.entry), status=200)]
+    site = BrowserSite.model_validate(scope["site"]) if "site" in scope else None
+
+    def detail(record: int) -> None:
+        if site and site.detail:
+            expected_requests.append(
+                dict(method="GET", route=sha(site.detail.format(id=record)), status=200)
+            )
+
+    if site:
+        site.validate_rule(rule)
+        present("session", site.session_ok(evidence))
+        present("label_observations", evidence.get("labels") == scope["fill"]["findings"])
+        detail(rule.sample)
     via = scope.get("via", [])
     if len(set(via)) != len(via) or not set(via) <= set(rule.via):
         raise ValueError("Unapproved intermediate route")
@@ -61,6 +74,8 @@ def evaluate(scope: Row, evidence: Row) -> Row:
                     dict(method="GET", route=sha(rule.entry), status=200),
                 ]
             )
+            detail(rule.sample)
+            detail(key)
     present("request_trace", requests == expected_requests)
     for op, row in zip(operations, steps, strict=False):
         shape = TextForm.model_validate(scope["forms"][op])
@@ -69,6 +84,8 @@ def evaluate(scope: Row, evidence: Row) -> Row:
         match(prefix + "operation", row.get("operation"), op)
         match(prefix + "submitted", row.get("body"), sha(values))
         match(prefix + "form", row.get("form"), sha(scope["forms"][op]))
+        if site:
+            match(prefix + "field_order", row.get("filled"), scope["fill"]["order"][op])
         present(
             prefix + "response",
             type(row.get("status")) is int and row["status"] in (200, 201, 204, 302, 303),
@@ -79,11 +96,40 @@ def evaluate(scope: Row, evidence: Row) -> Row:
         match(prefix + "saved_text", row.get("target"), sha(values if op != "delete" else None))
         match(prefix + "visible_result", row.get("ui"), True)
     present("read_only", evidence.get("unchanged") is True)
-    present("cleanup", evidence.get("recovery") in ("RESTORED", "UNCHANGED"))
+    present(
+        "cleanup",
+        evidence.get("recovery") == "RESTORED"
+        or (not site and evidence.get("recovery") == "UNCHANGED"),
+    )
     present("complete", evidence.get("gaps") == [])
     gate = (
         "BLOCK"
         if "BLOCK" in checks.values()
         else ("INCONCLUSIVE" if "INCONCLUSIVE" in checks.values() else "PASS")
     )
-    return dict(gate=gate, release="UNDECIDED", checks=checks)
+    result: Row = dict(gate=gate, release="UNDECIDED", checks=checks)
+    if site:
+        if site.require_labels:
+            result["business"] = gate
+            for operation in operations:
+                observed = evidence.get("labels", {}).get(operation)
+                named = evidence.get("names", {}).get(operation)
+                checks["labels." + operation] = (
+                    "INCONCLUSIVE"
+                    if not isinstance(observed, list) or type(named) is not bool
+                    else "BLOCK"
+                    if observed or not named
+                    else "PASS"
+                )
+            result["gate"] = (
+                "BLOCK"
+                if "BLOCK" in checks.values()
+                else ("INCONCLUSIVE" if "INCONCLUSIVE" in checks.values() else "PASS")
+            )
+            return result
+        result["label_review"] = (
+            "INCONCLUSIVE"
+            if checks["label_observations"] != "PASS"
+            else ("REVIEW" if any(evidence["labels"].values()) else "NO_FINDING")
+        )
+    return result

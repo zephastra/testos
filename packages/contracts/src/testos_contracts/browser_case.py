@@ -15,6 +15,67 @@ Dynamic = Annotated[
 MAX_ID = 2**53 - 1
 
 
+class BrowserSite(PublicSpec):
+    """An operator-approved disposable HTTP service, never supplied by a model."""
+
+    port: int = Field(ge=1024, le=65535)
+    fixture: str = Field(pattern=r"^[0-9a-f]{32}$")
+    role: Name
+    login: Route | None = None
+    csrf: str | None = Field(default=None, pattern=r"^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$")
+    detail: Dynamic | None = None
+    listing: list[Name] = Field(default_factory=list, max_length=6)
+    require_labels: bool = False
+
+    @model_validator(mode="after")
+    def public(self) -> Self:
+        if (
+            bool(self.detail) != bool(self.listing)
+            or len(set(self.listing)) != len(self.listing)
+            or any(PUBLIC.search(x) for x in (self.role, self.detail or "", *self.listing))
+            or self.csrf
+            and "csrf" not in self.csrf.lower()
+        ):
+            raise ValueError("Review public detail scope or the anti-forgery field")
+        return self
+
+    def validate_rule(self, rule: "BrowserRule") -> None:
+        if (
+            rule.role != self.role
+            or rule.delete
+            or rule.via
+            or not set(self.listing) <= set(rule.fields.values())
+            or self.csrf in rule.fields
+        ):
+            raise ValueError("Unexpected site scope")
+        # Apply the same disjoint-path checks as for two approved dynamic actions.
+        if self.detail:
+            BrowserRule.model_validate(dict(rule.model_dump(), delete=self.detail))
+        if self.login and (
+            self.login in (rule.entry, rule.create)
+            or any(
+                re.fullmatch(re.escape(pattern).replace(r"\{id\}", "[0-9]+"), self.login)
+                for pattern in (rule.edit, self.detail)
+                if pattern
+            )
+        ):
+            raise ValueError("Login must have its own route")
+
+    def session_ok(self, evidence: dict[str, object]) -> bool:
+        if self.login:
+            session = evidence.get("session")
+            return (
+                isinstance(session, dict)
+                and set(session) == {"get", "post", "cookie"}
+                and type(session["get"]) is int
+                and session["get"] == 200
+                and type(session["post"]) is int
+                and session["post"] in (302, 303)
+                and session["cookie"] is True
+            )
+        return "session" not in evidence
+
+
 class BrowserRule(PublicSpec):
     source: Name
     role: Name
@@ -108,6 +169,59 @@ class TextSamples(PublicSpec):
         Annotated[str, Field(pattern=r"^f[1-6]$")],
         Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9]{7,95}$")],
     ] = Field(min_length=1, max_length=6)
+
+
+class BrowserEntry(PublicSpec):
+    """A single public entry can be reviewed before selecting result columns."""
+
+    entry: Route
+    role: Name
+    pages: list[Route] = Field(default_factory=list, max_length=0)
+
+    @model_validator(mode="after")
+    def public_entry(self) -> Self:
+        if PUBLIC.search(self.entry) or PUBLIC.search(self.role):
+            raise ValueError("Expected public entry and role")
+        return self
+
+
+class BrowserSetup(BrowserEntry):
+    """Reviewed read scope. Two concrete links in either order, or only the entry."""
+
+    source: Name
+    pages: list[Route] = Field(default_factory=list, max_length=2)
+    sample: int = Field(ge=1, le=MAX_ID)
+    table: Name
+    key: Name
+    columns: list[Name] = Field(min_length=1, max_length=6)
+    captions: list[Annotated[str, Field(min_length=1, max_length=64)]] = Field(
+        default_factory=list, max_length=12
+    )
+
+    @model_validator(mode="after")
+    def public(self) -> Self:
+        paths = [self.entry, *self.pages]
+        names = [self.key, *self.columns]
+        if (
+            len(self.pages) not in (0, 2)
+            or len(set(paths)) != len(paths)
+            or len(set(n.lower() for n in names)) != len(names)
+            or any(
+                PUBLIC.search(s)
+                for s in (self.source, self.table, *self.pages, *names, *self.captions)
+            )
+            or any(not s.isprintable() or s != s.strip() for s in self.captions)
+        ):
+            raise ValueError("Review the two public links, result columns and captions")
+        return self
+
+
+class BrowserSelection(PublicSpec):
+    """No paths, sample values, permissions or verdicts are accepted from a model."""
+
+    create: Name
+    update: Name
+    assignments: dict[Name, Name] = Field(min_length=2, max_length=12)
 
 
 class TextDraft(PublicSpec):

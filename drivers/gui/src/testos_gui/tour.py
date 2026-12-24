@@ -19,7 +19,7 @@ from pydantic import (
     model_serializer,
     model_validator,
 )
-from testos_contracts.ui_state import Autocomplete, FieldHint, FieldTrial
+from testos_contracts.ui_state import AccessibilityObservation, Autocomplete, FieldHint, FieldTrial
 
 from .affordance import KINDS, Cycle, Landing, classify, confirmed_effect, gesture
 from .captions import caption_digest, captions
@@ -168,6 +168,7 @@ class Tour(BaseModel):
     view_query_sha256: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
     view_guard: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
     field_trial: FieldTrial | None = None
+    label_guard: bool | None = Field(default=None, strict=True)
     guard: str | None = Field(default=None, pattern="^[a-f0-9]{64}$")
     session: SessionScope | None = None
     toggles: list[Toggle | Exercise | WatchedExercise | CommandExercise] = Field(
@@ -209,6 +210,8 @@ class Tour(BaseModel):
             data.pop("resource_pins", None)
         if self.field_trial is None:
             data.pop("field_trial", None)
+        if self.label_guard is None:
+            data.pop("label_guard", None)
         if self.guard is None:
             data.pop("guard", None)
         if self.session is None:
@@ -345,6 +348,13 @@ class Tour(BaseModel):
             raise ValueError("Resource limit exceeded")
         if self.guard and (len(self.pages) != 1 or len(self.toggles) != 1 or not self.discover):
             raise ValueError("Guard a single observed action")
+        if self.label_guard is not None and (
+            not self.guard
+            or not self.axe
+            or not isinstance(self.toggles[0], Exercise)
+            or self.toggles[0].expect != "restore"
+        ):
+            raise ValueError("A label observation requires a guarded reversible check")
         if self.field_trial and (
             not self.guard
             or self.chain is not None
@@ -799,14 +809,45 @@ class Probe:
             else:
                 try:
                     await page.evaluate(self.axe + "\n;void 0")
-                    self.info["axe"] = await page.evaluate("""async ()=>{
-                        const r=await axe.run({runOnly:{type:'rule',values:[
+                    observation = await page.evaluate(
+                        """async selector=>{
+                        const controls=Array.from(document.querySelectorAll(selector)).slice(0,500);
+                        const r=await axe.run({elementRef:true,runOnly:{type:'rule',values:[
                         'color-contrast','label','button-name','image-alt']}});
-                        return {violations:r.violations.map(v=>[v.id,v.nodes.length]),
+                        const current=document.querySelectorAll(selector);
+                        const missing=new Set((r.violations.find(v=>v.id==='label')?.nodes||[])
+                            .map(n=>n.element));
+                        const label_controls=controls.flatMap((el,i)=>
+                            el===current[i] && missing.has(el) ? [i] : []);
+                        const positions = new Map(), targets = [];
+                        for (const tag of ['input','select','textarea','button','img','a']) {
+                            const elements = document.querySelectorAll(
+                                tag === 'input' ? 'input:not([type=hidden])' : tag);
+                            for (let i=0; i<Math.min(elements.length,500); i++)
+                                positions.set(elements[i], {tag, ordinal:i});
+                        }
+                        for (const violation of r.violations) {
+                            for (const node of violation.nodes) {
+                                if (targets.length === 12) break;
+                                const position = positions.get(node.element);
+                                if (position) targets.push({rule:violation.id, ...position});
+                            }
+                        }
+                        return {targets,label_controls,
+                                violations:r.violations.map(v=>[v.id,v.nodes.length]),
                                 incomplete:r.incomplete.length}
-                    }""")
+                    }""",
+                        SELECTOR,
+                    )
+                    self.info["axe"] = AccessibilityObservation.model_validate(
+                        observation
+                    ).model_dump(mode="json")
                     if self.info["axe"]["incomplete"]:
                         self.gaps.append("axe_incomplete")
+                    if self.plan.label_guard is not None:
+                        linked = self.info["axe"]["label_controls"]
+                        if (operations[0].ordinal in linked) != self.plan.label_guard:
+                            self.gaps.append("label_observation_changed")
                 except Exception:
                     self.gaps.append("axe_failed")
         if self.plan.pixels:

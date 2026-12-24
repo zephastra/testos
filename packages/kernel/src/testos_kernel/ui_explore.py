@@ -120,7 +120,7 @@ def window(actions: list[Row], history: list[Row]) -> list[Row]:
         if a["id"] not in done
         and (pages.count(a["page"]) + 1) * (1 + len(a.get("chain", []))) <= 10
     ]
-    return sorted(
+    ranked = sorted(
         remaining,
         key=lambda a: (
             pages.count(a["page"]),
@@ -128,7 +128,15 @@ def window(actions: list[Row], history: list[Row]) -> list[Row]:
             not a["required"],
             a["ordinal"] if a["ordinal"] is not None else 500,
         ),
-    )[:10]
+    )
+    offered = ranked[:10]
+    # Do not bury every observed issue behind the ten-card display limit.
+    # Only swap in an already eligible candidate, keeping exploration order otherwise.
+    if len(ranked) > 10 and not any(a.get("label_guard") for a in offered):
+        flagged = next((a for a in ranked[10:] if a.get("label_guard")), None)
+        if flagged:
+            offered[-1] = flagged
+    return offered
 
 
 REASONS = {

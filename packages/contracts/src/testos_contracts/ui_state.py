@@ -28,6 +28,50 @@ Action = Literal[
     "navigate",
 ]
 Limit = Annotated[int, Field(ge=0, le=500)]
+AccessibilityRule = Literal["color-contrast", "label", "button-name", "image-alt"]
+
+
+class AccessibilityTarget(BaseModel):
+    """A clue for a human or agent reviewing the page, never an action selector."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    rule: AccessibilityRule
+    tag: Literal["input", "select", "textarea", "button", "img", "a"]
+    ordinal: int = Field(ge=0, lt=500)
+
+
+class AccessibilityObservation(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    violations: list[
+        tuple[AccessibilityRule, Annotated[int, Field(strict=True, gt=0, lt=2**31)]]
+    ] = Field(max_length=4)
+    incomplete: int = Field(strict=True, ge=0, le=4)
+    # Earlier archives have only rule counts.
+    targets: list[AccessibilityTarget] = Field(default_factory=list, max_length=12)
+    # Direct element references resolved against the action inventory in this document.
+    # No correspondence can be inferred from the display ordinals of older records.
+    label_controls: list[Annotated[int, Field(strict=True, ge=0, lt=500)]] | None = Field(
+        default=None, max_length=500
+    )
+
+    @model_validator(mode="after")
+    def consistent(self) -> Self:
+        counts = dict(self.violations)
+        seen = set()
+        if len(counts) != len(self.violations):
+            raise ValueError("Repeated accessibility rule")
+        if self.label_controls is not None and (
+            len(self.label_controls) > counts.get("label", 0)
+            or self.label_controls != sorted(set(self.label_controls))
+        ):
+            raise ValueError("Invalid label observation")
+        for t in self.targets:
+            key = (t.rule, t.tag, t.ordinal)
+            if key in seen or not counts.get(t.rule):
+                raise ValueError("Unmatched accessibility target")
+            seen.add(key)
+            counts[t.rule] -= 1
+        return self
 
 
 class Surface(BaseModel):
