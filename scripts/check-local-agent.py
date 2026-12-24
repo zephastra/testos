@@ -179,6 +179,7 @@ def inspect_events(stdout, returncode, tools=TOOLS, *, ui_receipts=False):
     transport = []
     attempts = []
     replies = []
+    requests = []
     error_labels = {
         "reconnecting": "reconnecting",
         "retrying": "retrying",
@@ -257,6 +258,8 @@ def inspect_events(stdout, returncode, tools=TOOLS, *, ui_receipts=False):
             calls.append(dict(tool=item["tool"], complete=ok))
             if ui_receipts:
                 replies.append(ui_reply_digest(result) if ok else None)
+                args = item.get("arguments")
+                requests.append(fingerprint(args) if ok and isinstance(args, dict) else None)
             events.append(item["tool"] if ok else "failed_call")
             continue
         if kind == "tool_call":
@@ -321,7 +324,7 @@ def inspect_events(stdout, returncode, tools=TOOLS, *, ui_receipts=False):
         events=events,
         errors=transport,
         attempts=attempts,
-        **({"reply_sha": replies} if ui_receipts else {}),
+        **({"reply_sha": replies, "request_sha": requests} if ui_receipts else {}),
     )
 
 
@@ -360,7 +363,24 @@ def transport_args(transport):
     ]
 
 
-def run_client(folder, args, prompt, tools=TOOLS, *, ui_receipts=False):
+def cli_version(output):
+    match = re.fullmatch(
+        r"codex-cli (\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+(?:\.\d+)?)?)", output.strip()
+    )
+    return match[1] if match else "unknown"
+
+
+def run_client(
+    folder,
+    args,
+    prompt,
+    tools=TOOLS,
+    *,
+    ui_receipts=False,
+    tool_metadata=False,
+    local_review=False,
+    static_tools=False,
+):
     exe = shutil.which("codex.exe") or shutil.which("codex")
     if not exe:
         raise RuntimeError("Codex CLI unavailable")
@@ -369,7 +389,7 @@ def run_client(folder, args, prompt, tools=TOOLS, *, ui_receipts=False):
         + json.dumps(sys.executable)
         + ",args="
         + json.dumps(args)
-        + ",startup_timeout_sec=45,tool_timeout_sec=100,"
+        + f",startup_timeout_sec=45,tool_timeout_sec={300 if local_review else 100},"
         + 'default_tools_approval_mode="approve"}'
     )
     command = [
@@ -398,21 +418,28 @@ def run_client(folder, args, prompt, tools=TOOLS, *, ui_receipts=False):
     ):
         command += ["--disable", feature]
     transport = os.environ.get("TESTOS_CODEX_TRANSPORT", "default")
+    # Opt-in comparison on the disposable CLI only. Keep the same JSON event
+    # stream, permission restrictions and strict verifier in both trials.
+    disabled = ("incremental_tools", "incremental_tools_legacy", "incremental_exec_tools")
+    if static_tools:
+        for feature in disabled:
+            command += ["--disable", feature]
+    if tool_metadata:
+        command += ["--enable", "executed_tool_call_metadata"]
     command += transport_args(transport)
     with tempfile.TemporaryDirectory() as cwd:
         version = subprocess.run(
             [exe, "--version"], cwd=cwd, capture_output=True, encoding="utf8", timeout=15
-        )
-        match = re.fullmatch(
-            r"codex-cli (\d+\.\d+\.\d+(?:-(?:alpha|beta|rc)\.\d+)?)", version.stdout.strip()
         )
         write(
             folder / "started.json",
             dict(
                 prompt_sha=hashlib.sha256(prompt.encode()).hexdigest(),
                 requested_transport=transport,
+                **({"disabled_for_trial": list(disabled)} if static_tools else {}),
+                tool_metadata=tool_metadata,
                 ui_receipts=ui_receipts,
-                cli_version=match[1] if match else "unknown",
+                cli_version=cli_version(version.stdout),
             ),
         )
         start = time.monotonic()
@@ -423,7 +450,7 @@ def run_client(folder, args, prompt, tools=TOOLS, *, ui_receipts=False):
             capture_output=True,
             encoding="utf8",
             errors="replace",
-            timeout=300,
+            timeout=510 if local_review else 300,
         )
     info = inspect_events(p.stdout, p.returncode, tools, ui_receipts=ui_receipts)
     info["elapsed_ms"] = round(1000 * (time.monotonic() - start))

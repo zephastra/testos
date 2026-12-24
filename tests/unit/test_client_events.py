@@ -16,6 +16,13 @@ def pilot():
     )
 
 
+def test_client_build_suffix_and_unrecognized_text(pilot):
+    version = pilot["cli_version"]
+    for tag in ("0.180.0", "0.180.0-alpha.5", "0.180.0-alpha.5.1"):
+        assert version("codex-cli " + tag + "\n") == tag
+    assert version("codex-cli 0.180.0-alpha.5.1 private") == "unknown"
+
+
 def stream(*items):
     return (
         "\n".join(json.dumps({"type": "item.completed", "item": item}) for item in items)
@@ -58,6 +65,7 @@ def test_no_raw_details(pilot):
     assert trace["attempts"][0]["after_calls"] == 0
     assert trace["attempts"][1]["after_calls"] == 1
     assert "reply_sha" not in trace
+    assert "request_sha" not in trace
 
 
 def test_synthetic_mcp_reply_binding_and_redaction(pilot):
@@ -72,6 +80,7 @@ def test_synthetic_mcp_reply_binding_and_redaction(pilot):
         assert digest({"content": [dict(block, text=text)]}) is None
     calls = expected(pilot)
     calls[0]["result"] = result
+    calls[0]["arguments"] = {"receipt": "private"}
     raw = stream(dict(type="tool_call", tool="exec", id="private"), *calls)
     trace = pilot["inspect_events"](raw, 0, ui_receipts=True)
     assert trace["attempts"] == [
@@ -80,6 +89,7 @@ def test_synthetic_mcp_reply_binding_and_redaction(pilot):
         )
     ]
     assert trace["reply_sha"] == [digest(result), None, None]
+    assert trace["request_sha"] == [pilot["fingerprint"]({"receipt": "private"}), None, None]
     assert "private" not in json.dumps(trace)
     assert pilot["client_status"](trace) == "REVIEW"
 

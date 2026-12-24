@@ -1,0 +1,63 @@
+{
+  "blog": {
+    "scope": {
+      "entry": "/",
+      "role": "editor",
+      "pages": [
+        "/1/update",
+        "/create"
+      ],
+      "source": "reviewed",
+      "sample": 1,
+      "table": "post",
+      "key": "id",
+      "columns": [
+        "title",
+        "body"
+      ],
+      "captions": [
+        "Title",
+        "Body"
+      ]
+    },
+    "site": {
+      "require_labels": true,
+      "login": "/auth/login"
+    }
+  },
+  "directory": {
+    "scope": {
+      "entry": "/student/",
+      "role": "editor",
+      "pages": [
+        "/student/new",
+        "/student/edit/1"
+      ],
+      "source": "reviewed",
+      "sample": 1,
+      "table": "app_student",
+      "key": "id",
+      "columns": [
+        "address",
+        "department",
+        "identityNumber",
+        "name"
+      ],
+      "captions": [
+        "Name",
+        "Identity Number",
+        "Department",
+        "Address"
+      ]
+    },
+    "site": {
+      "require_labels": true,
+      "csrf": "csrfmiddlewaretoken",
+      "detail": "/student/view/{id}",
+      "listing": [
+        "name",
+        "identityNumber"
+      ]
+    }
+  }
+}

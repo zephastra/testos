@@ -314,6 +314,18 @@ testos ui-explore $folder --sha $sha --coverage $controlRef --coverage $modelRef
 
 ### 给外部 Agent 开放一次本机控件检查
 
+使用带无障碍观察的新发现时，限定为匿名 `forms` 会话。见[如何按告警试填](../../docs/universal-ui.md#page-accessibility)。下列脚本可单独验证两个同类字段的选择、试填、恢复和证据复查。使用新的输出目录，设置好固定 Chromium 和 axe-core 后，从仓库根目录运行。
+
+```powershell
+uv run python scripts/oss_ui/check_issue_client.py --offline work/issue-demo last
+uv run python scripts/oss_ui/check_issue_client.py --offline work/issue-control control
+uv run python scripts/oss_ui/check_issue_client.py --recheck work/issue-demo
+```
+
+`first`、`last` 移动故障字段的位置，`control` 保持标签告警但去掉输入故障。离线脚本选择不计为 AI 决策。仅在另获模型额度授权后使用 `--approved-codex` 或 `--approved-codex-static` 替代 `--offline`。后者仅在该试验子进程请求关闭增量工具加载。每次使用一个真实客户端会话。传输选项由既有 `TESTOS_CODEX_TRANSPORT` 控制。
+
+`--recheck` 只读核对已存的试验结果，可复核 FAIL 或 REVIEW。`--strict` 另要求真实客户端的调用、参数、响应、顺序及全部额外事件符合预期。离线试验或客户端 REVIEW 均返回退出码 2。不以进程正常退出替代客户端验收。
+
 使用安装了 `testos-cli[mcp]` 和固定 Chromium 的环境。要求与上节相同，限定已确认 GET 无业务副作用的本机副本。用 `ui-tour` 完成一次无登录会话的完整发现。`$folder` 是发现目录，`$sha` 是其摘要。以下命令中的变量均来自本机记录。每次预览会生成新的批准值。
 
 **1. 在本机检查执行范围。** 默认只提供匿名结构，`forms` 可以加上上节单独核准的 `--context $context` 共享短标签。其他可选目标为 `navigation` 和 `mixed`。不会向客户端返回截图或输入值。
@@ -510,3 +522,178 @@ With prior approval for a synthetic live experiment, optionally set `$env:TESTOS
 ```
 
 The replay prints the local evidence and reply comparison before checking all client events. A nonzero exit still means the strict check failed. Missing historical reply digests cannot be reconstructed from the local record alone.
+
+<a id="flaskr-repair"></a>
+
+### Isolated Flaskr repair and retest
+
+Use the pinned Flaskr archive and isolated Flask dependencies from the Flaskr trial above.
+Each new directory must be absent and directly beside the archive and its `env` folder.
+Use the TestOS Python environment with MCP and Chromium installed. The scripted controls
+use disposable synthetic rows only. They do not invoke a paid client.
+
+```powershell
+$env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path work/browsers).Path
+$python = ".venv/Scripts/python.exe"
+$trial = "scripts/oss_ui/check_flaskr_repair.py"
+& $python -I -B $trial --offline work/w64/repair-positive
+& $python -I -B $trial --wrong work/w64/repair-negative
+& $python -I -B $trial --recheck work/w64/repair-negative
+```
+
+With explicit permission to use Codex account quota for this synthetic exercise, use
+`--codex` with a fresh directory. The optional `--codex-metadata` variant requests
+experimental event metadata from the installed CLI for a separate trial. Set
+`TESTOS_CODEX_TRANSPORT=http` for the HTTP experiment. Each invocation starts one
+real client in a temporary working directory. Only synthetic context, a faulty tuple,
+check categories and short receipts are offered. The client has no general file editor.
+Its replacement must use submitted variable names and preserve the record key. Only
+the disposable application changes. The two TestOS runs each use one approved slot
+and restore the SQLite copy. The approval, saved failure and audit stay local.
+
+Use `--recheck DIR` for offline reconciliation and `--strict DIR` for the separate
+client check. Strict mode exits 2 on REVIEW, including missing request digests or
+extra events. Missing or invalid evidence fails the replay. A successful retest alone
+does not resolve unrelated client events or approve a release.
+
+<a id="flaskr-blind"></a>
+
+### Flaskr field selection and source diagnosis
+
+Use the same pinned archive, MCP environment and browser setup as above. Each trial
+needs a new directory beside the archive. Preserve previous directories for replay.
+
+```powershell
+$trial = "scripts/oss_ui/check_flaskr_blind.py"
+& $python -I -B $trial --offline work/w64/control-original clean
+& $python -I -B $trial --offline work/w64/control-wrong storage
+& $python -I -B $trial --offline work/w64/control-alternative listing
+& $python -I -B $trial --recheck work/w64/control-wrong
+```
+
+These scripted controls exercise an unchanged app, a wrong repair that must still
+block, and a valid alternative template repair. They make no external model calls.
+With explicit permission to share the public Flaskr tutorial, its form descriptions
+and redacted outcomes, run `--codex NEW_DIR clean|storage|listing` once per case.
+Each invocation uses one real Codex CLI session. Use `--recheck DIR` for local
+evidence review and `--strict DIR` for the separate client event check. An incomplete
+review or a failed live retest returns 2. Strict mode also returns 2 for extra events.
+
+The browser reads public native text forms in an isolated copy. The model chooses
+the result column for each randomized control ID. The runner checks the suggestions
+against an independent sample before permitting a create and an edit of that new
+row. Both forms must share names. Missing, conflicting or ambiguous proof stops the
+trial. Routes, permissions, expected effects and the public result columns remain
+fixed. Sample values and the local evidence directory stay off the model channel.
+
+After a failure the client may read files from the pinned public tutorial tree and
+propose up to 16 replacements across inspected application files. The candidate
+must match the reviewed package byte for byte to execute automatically. For other
+proposals, inspect `--proposal DIR` in a second terminal. Only after reviewing the
+entire change for safe execution, use `--review DIR TICKET` during the 75-second
+wait. This allows local application code to run as the current user. Tests, harness,
+approval records and evidence are outside the editable tree. An expired review
+leaves the original failure intact. Use a fresh directory for a new attempt.
+
+<a id="django-blind"></a>
+
+### Second application with upstream forms
+
+Use the TestOS Python environment with MCP and the pinned browser described above.
+The trial expects Django 5.2.20 in the environment or in
+`work/w69/env/Lib/site-packages` and the existing checked axe-core 4.10.3 file in
+`work/ui-tools/node_modules/axe-core/axe.min.js`. Review the public source before
+executing it. The preparation step checks the archive digest and copies only the
+application's Python and HTML files. It supplies local settings, CSRF checks, a
+synthetic SQLite database and reviewed routes. The upstream server stays offline.
+
+From the repository root, use a new trial directory beside the archive each time.
+The offline control uses scripted field choices. It should report a business PASS
+and a label BLOCK on the original template. The separate focus probe only clicks
+captions. Its results do not change any recorded verdict.
+
+```powershell
+$python = ".\.venv\Scripts\python.exe"
+$trial = "scripts/oss_ui/check_django_blind.py"
+$env:PLAYWRIGHT_BROWSERS_PATH = (Resolve-Path work/browsers).Path
+$rev = "f610a77511b98965cbf483aad8697917703fad5a"
+if (!(Test-Path work/w87)) { New-Item -ItemType Directory work/w87 }
+if (!(Test-Path work/w87/upstream.tar.gz)) {
+    Invoke-WebRequest "https://codeload.github.com/piinalpin/django-crud-sqlite/tar.gz/$rev" -OutFile work/w87/upstream.tar.gz
+}
+& $python -I -B $trial --offline work/w87/new-control
+& $python -I -B $trial --focus work/w87/new-control
+```
+
+With explicit approval for a real client session, the public application code,
+anonymous form descriptions, redacted results and local submissions, set
+`$env:TESTOS_CODEX_TRANSPORT = "http"` and use `--codex work/w87/new-live`.
+Only after a BLOCK can the client inspect source and propose template edits.
+In another terminal, inspect `--proposal work/w87/new-live` and review the full
+change. To authorize that exact candidate for local execution within 240 seconds,
+use `--review work/w87/new-live TICKET`. The tests, public captions, expectations
+and managed database must remain outside the edit scope.
+
+Use `--recheck DIR` for evidence replay, `--strict DIR` for event attribution and
+`--focus DIR` for a fresh browser probe of the reviewed copy. Replay requires
+the same archive, seed, local records and adapter digest. For a recorded older
+adapter, keep its source as `work/w87/<sha256>.py` for digest comparison only.
+The first failed live attempt and an incomplete strict check return exit code 2.
+
+### Reproduce shared setup on both public examples
+
+Use the pinned sources, local dependencies, browser and private disposable
+environments above. Start each trial in a new directory beside its archive.
+The following commands exercise the reviewed create and edit scopes, then
+restore the managed copy. Neither command calls a model.
+
+```powershell
+$trial = "scripts/oss_ui/check_browser_setup.py"
+& $python -I -B $trial --tutorial work/w64/setup-tutorial
+& $python -I -B $trial --student work/w87/setup-student
+& $python -I -B $trial --recheck work/w87/setup-student
+```
+
+The tutorial uses the CLI implementation end to end. For replay use
+`browser-result` with the run reference in the summary and set
+`TESTOS_PROJECT_HOME` to the absolute records directory under that trial.
+The student case uses the same scanner inside its existing CSRF-aware
+transport and keeps the separate detail and accessibility checks. The expected
+upstream outcome is business PASS with an overall label BLOCK.
+
+Only with approval for a new Codex session on the public student example, use
+`--student-codex work/w87/setup-client`. Its two read-only setup tools return
+only the approved captions and column names, anonymous form descriptions and
+a check receipt. The local trial checks both requests and replies against
+independent observations before it can submit anything. An extra event without
+attribution leaves strict client acceptance at REVIEW. The client never receives
+the answer key or an execution grant. See the [operator guide](../../docs/local-form.md#browser-setup).
+
+<a id="local-site"></a>
+
+### Compare both applications over local HTTP
+
+Use the same pinned archives and environments as above, plus the approved local
+axe-core file. [Fixture preparation](site_fixtures.py) starts from the public
+application modules with a fresh SQLite copy and synthetic records. Read the
+[two scopes](local_sites.json) before running. These commands submit one new
+record and update it once in each copy, without contacting a model.
+
+```powershell
+$trial = 'scripts/oss_ui/check_local_site.py'
+& $python -I -B $trial --offline work/w64/site-blog blog
+& $python -I -B $trial --offline work/w87/site-directory directory
+& $python -I -B $trial --recheck work/w64/site-blog
+& $python -I -B $trial --recheck work/w87/site-directory
+```
+
+Use fresh directories for every run. With separate explicit approval for paid
+sessions, replace `--offline` with `--approved-codex`. The client selects
+anonymous fields and fill order. The local runner compares the tool requests
+and responses with the saved selection before it authorizes either operation
+on these specific disposable fixtures. Server request traces must match the
+approved flow, including login and detail reads. Only the student example
+should block on the known label issue. Both should save and restore.
+`--recheck` reads the archived evidence without starting a server or client.
+The previous adapter-based experiments remain available for historical runs.
+See [operator setup](../../docs/local-form.md#local-site).

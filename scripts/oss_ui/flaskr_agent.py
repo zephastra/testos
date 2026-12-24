@@ -35,7 +35,7 @@ print(json.dumps(dict(status=reply.status_code,media=reply.mimetype,
 """
 
 
-def prepare(root):
+def prepare_fixture(root):
     root.mkdir()
     unpack(root)
     os.environ["TESTOS_PROJECT_HOME"] = str(root / "records")
@@ -48,19 +48,27 @@ def prepare(root):
         db.execute("UPDATE sqlite_sequence SET seq=47 WHERE name='post'")
         db.commit()
     key = create(root, seed, create(root, seed, "")["digest"])["fixture"]
-    rule = BrowserRule(
+    return root, key, "harness.py"
+
+
+def target():
+    return dict(
         source="reviewed",
         role="editor",
         entry="/",
         create="/create",
         edit="/{id}/update",
-        delete="/{id}/delete",
         sample=1,
         table="post",
         key="id",
-        fields=dict(title="title", body="body"),
     )
-    return root, key, "harness.py", rule
+
+
+def prepare(root):
+    # Historical scripted trials retain their original reviewed mapping and delete scope.
+    return *prepare_fixture(root), BrowserRule(
+        **target(), delete="/{id}/delete", fields=dict(title="title", body="body")
+    )
 
 
 def main(root):
