@@ -29,7 +29,9 @@ def profile(path: Path, pin: str, fixture: str, role: str) -> Row:
     spec = BrowserSite.model_validate(decode(path.read_bytes()))
     if digest(path) != pin or spec.fixture != fixture or spec.role != role:
         raise ValueError("Review the site, role and disposable copy together")
-    return dict(site=spec.model_dump(), label_engine=AXE_SHA)
+    # Keep existing site profiles and replay fingerprints byte-compatible.
+    site = spec.model_dump(exclude=set() if spec.learn_detail else {"learn_detail"})
+    return dict(site=site, label_engine=AXE_SHA)
 
 
 def effect(site: Row) -> str:

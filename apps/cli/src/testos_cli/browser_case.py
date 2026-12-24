@@ -127,9 +127,9 @@ class Visit:
         if any(old in self.tab.page.locator("body").inner_text() for old in removed):
             return False
         columns = {self.rule.fields[k]: v for k, v in values.items()}
-        if not linked_row(
-            self.tab, edit, detail, [columns[c] for c in self.connection.spec.listing]
-        ):
+        readback = self.scope.get("readback")
+        listing = readback["listing"] if readback else self.connection.spec.listing
+        if not linked_row(self.tab, edit, detail, [columns[c] for c in listing]):
             return False
         reply = self.request(detail)
         if reply["status"] != 200 or reply["media"] != "text/html" or not reply["body"]:
@@ -137,7 +137,7 @@ class Visit:
         view = OfflinePage(self.tab.context.browser)
         try:
             view.load(detail, reply["body"])
-            return detail_matches(view, columns, removed)
+            return detail_matches(view, columns, removed, readback["layout"] if readback else None)
         finally:
             view.context.close()
 
@@ -234,7 +234,8 @@ class Visit:
         current: dict[str, str] = {}
         self.load(rule.entry)
         if not self.verify_row(rule.sample, self.rows[rule.sample], []):
-            raise ValueError("Cannot confirm the original listing")
+            self.events["gaps"].append("reference_readback_mismatch")
+            return
         for op in list(proposed) if proposed else rule.operations():
             page = rule.path("create" if op == "create" else "update", key)
             action = rule.path(op, key)
@@ -326,6 +327,7 @@ def setup_forms(root: Path, scope: Row) -> Row:
         or scope["baseline"] != obs["baseline"]
         or scope["rule"] != obs["rule"]
         or scope.get("site") != req.get("site")
+        or scope.get("readback") != obs.get("readback")
         or scope.get("label_engine") != req.get("label_engine")
         or "site" in req
         and scope["fill"]
@@ -651,6 +653,7 @@ def survey(
         site_profile = profile(root / adapter, scope["adapter_sha"], fixture, rule.role)
         scope.update(
             **site_profile,
+            **({"readback": obs["readback"]} if "readback" in obs else {}),
             selection=selection,
             fill=fill_plan(obs, selection, require_labels=site_profile["site"]["require_labels"]),
         )
@@ -670,7 +673,10 @@ def replay(root: Path, source: str, approve: str = "", parent: str = "") -> Row:
         if (
             before["scope"]["mode"] != "run"
             or "assisted" in before["scope"]
-            or any(before["scope"].get(k) != scope.get(k) for k in ("site", "label_engine", "fill"))
+            or any(
+                before["scope"].get(k) != scope.get(k)
+                for k in ("site", "label_engine", "fill", "readback")
+            )
             or before["scope"].get("via", []) != scope.get("via", [])
             or any(before["scope"][k] != scope[k] for k in keys)
         ):

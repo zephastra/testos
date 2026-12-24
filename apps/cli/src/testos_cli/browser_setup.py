@@ -19,7 +19,7 @@ from testos_contracts.browser_case import (
 )
 from testos_contracts.form import PUBLIC
 from testos_gui.browser_case import OfflinePage
-from testos_gui.site_forms import label_findings
+from testos_gui.site_forms import label_findings, sample_layout, sample_listing
 
 from .browser_binding import bind_controls
 from .browser_case import audit_hash, baseline, emit_browser, projection, store, survey
@@ -58,6 +58,7 @@ def scan(
     get: Callable[[str], str],
     folder: Path,
     axe: bytes | None = None,
+    site: BrowserSite | None = None,
 ) -> Row:
     """The caller owns the fixture lease and recovery. No page decides what to fetch."""
 
@@ -182,7 +183,22 @@ def scan(
     except (KeyError, ValueError) as exc:
         raise Gap("sample_does_not_prove_mapping") from exc
     selection = BrowserSelection(**roles, assignments=assignments)
+    extra: Row = {}
+    if site:
+        site.validate_rule(rule)
+        if site.learn_detail and site.detail:
+            detail = site.detail.format(id=scope.sample)
+            tab.load(scope.entry, entry)
+            listing = sample_listing(tab, paths["update"], detail, sample)
+            if not listing:
+                raise Gap("review_sample_listing")
+            tab.load(detail, load(detail), follow=True)
+            layout = sample_layout(tab, sample)
+            if not layout:
+                raise Gap("review_sample_detail")
+            extra["readback"] = dict(listing=listing, layout=layout)
     return dict(
+        **extra,
         rule=rule.model_dump(),
         forms={k: v.model_dump() for k, v in forms.items()},
         baseline=baseline(projection(copy, rule)),
@@ -271,6 +287,18 @@ def register_tools(
             return dict(status="INCOMPLETE", execution="NOT_RUN")
 
 
+def setup_paths(request: Row) -> list[str]:
+    scope = request["scope"]
+    paths = [scope["entry"], *scope["pages"]]
+    site = request.get("site", {})
+    if site.get("learn_detail") and scope["pages"]:
+        detail = site["detail"].format(id=scope["sample"])
+        if detail in paths or detail == site.get("login"):
+            raise Gap("review_sample_detail")
+        paths.append(detail)
+    return paths
+
+
 def setup(root: Path, fixture: str, adapter: str, scope: BrowserEntry, approve: str = "") -> Row:
     root = root.resolve(strict=True)
     if not re.fullmatch(r"[a-zA-Z0-9_-]{1,80}\.(py|json)", adapter):
@@ -294,6 +322,7 @@ def setup(root: Path, fixture: str, adapter: str, scope: BrowserEntry, approve: 
         browser=engine,
         **profile(root / adapter, code, fixture, scope.role),
     )
+    paths = setup_paths(request)
     ticket = rid + "." + sha(request)
     if not approve:
         return dict(
@@ -302,7 +331,7 @@ def setup(root: Path, fixture: str, adapter: str, scope: BrowserEntry, approve: 
             approve=ticket,
             writes=[],
             execution="NOT_RUN",
-            reads=[scope.entry, *scope.pages],
+            reads=paths,
             effect=effect(request["site"]) + "No business submissions."
             if "site" in request
             else "Runs the reviewed adapter as your OS user. GET only. "
@@ -313,7 +342,7 @@ def setup(root: Path, fixture: str, adapter: str, scope: BrowserEntry, approve: 
     trail: list[str] = []
 
     def get(path: str) -> str:
-        if path not in (scope.entry, *scope.pages) or path in trail:
+        if path not in paths or path in trail:
             raise Gap("unexpected_request")
         trail.append(path)
         if digest(root / adapter) != code:
@@ -351,12 +380,14 @@ def setup(root: Path, fixture: str, adapter: str, scope: BrowserEntry, approve: 
                             browser, csrf=connection.spec.csrf if connection else None
                         )
                         result = scan(
-                            scope, copy, tab, get, folder, connection.axe if connection else None
+                            scope,
+                            copy,
+                            tab,
+                            get,
+                            folder,
+                            connection.axe if connection else None,
+                            connection.spec if connection else None,
                         )
-                        if connection and scope.pages:
-                            connection.spec.validate_rule(
-                                BrowserRule.model_validate(result["rule"])
-                            )
                 finally:
                     browser.close()
         except Gap as exc:
@@ -395,7 +426,8 @@ def opened(root: Path, ref: str) -> Row:
         or req["format"] != VERSION
         or row["status"] != "DRAFT"
         or row["recovery"] != "UNCHANGED"
-        or row["reads"] != [req["scope"]["entry"], *req["scope"]["pages"]]
+        or row["reads"] != setup_paths(req)
+        or bool(req.get("site", {}).get("learn_detail")) != bool(row["observed"].get("readback"))
         or row["observed"]["audit"] != audit_hash(folder, row["observed"])
         or "site" in req
         and not BrowserSite.model_validate(req["site"]).session_ok(row)
@@ -440,7 +472,7 @@ def browser_setup(
         raise typer.BadParameter("Review public scope JSON, browser, adapter and copy") from None
     if row["status"] == "DRAFT":
         # The full record stays local. Keep the agent's description free of the answer.
-        row["observed"] = {"rule": row["observed"]["rule"]}
+        row["observed"] = {k: v for k, v in row["observed"].items() if k in {"rule", "readback"}}
         row["next"] = "Review the rule and preview browser-bind with this ref."
     elif row["status"] == "REVIEW_LINKS":
         row["next"] = (

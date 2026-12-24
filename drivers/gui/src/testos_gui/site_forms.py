@@ -2,6 +2,7 @@
 
 import hashlib
 import re
+from typing import Any
 
 from testos_contracts.browser_case import TextForm
 
@@ -109,11 +110,71 @@ def linked_row(tab: OfflinePage, edit: str, detail: str, expected: list[str]) ->
     )
 
 
-def detail_matches(tab: OfflinePage, expected: dict[str, str], removed: list[str]) -> bool:
-    """Require exact visible label/value pairs. Never match a bare substring."""
+def sample_listing(tab: OfflinePage, edit: str, detail: str, sample: dict[str, str]) -> list[str]:
+    """Infer only complete lines in the one row that owns both approved links."""
+    if not linked_row(tab, edit, detail, []):
+        return []
+    lines = tab.link(edit).evaluate(
+        r"(a,s)=>a.closest(s).innerText.split(/[\n\t]/).map(x=>x.trim())", CONTAINER
+    )
+    by_value = {value: key for key, value in sample.items()}
+    listing = [by_value[line] for line in lines if line in by_value]
+    if len(by_value) != len(sample) or len(listing) != len(set(listing)):
+        return []
+    return listing
+
+
+def _blocks(tab: OfflinePage) -> list[list[str]]:
+    # Only visible, single text blocks. Parent/child matches must never provide two proofs.
+    blocks: list[list[str]] = tab.page.locator("body").evaluate(
+        """body=>{
+            const selector='h1,h2,h3,h4,h5,h6,p,dd,td,li';
+            const nodes=body.querySelectorAll(selector);
+            if(nodes.length>256)return [];
+            return [...nodes].filter(n=>!n.querySelector(selector) &&
+                n.checkVisibility({opacityProperty:true,visibilityProperty:true}) &&
+                n.offsetWidth && n.offsetHeight).map(n=>[n.localName,n.innerText.trim()]);
+        }"""
+    )
+    return blocks
+
+
+def sample_layout(tab: OfflinePage, sample: dict[str, str]) -> dict[str, Any]:
+    """Freeze structure and column positions only. Never persist the sample text."""
+    blocks = _blocks(tab)
+    values = [value for _, value in blocks]
+    if (
+        not sample
+        or len(set(sample.values())) != len(sample)
+        or any(not v or values.count(v) != 1 for v in sample.values())
+    ):
+        return {}
+    return dict(
+        tags=[tag for tag, _ in blocks], positions={k: values.index(v) for k, v in sample.items()}
+    )
+
+
+def detail_matches(
+    tab: OfflinePage,
+    expected: dict[str, str],
+    removed: list[str],
+    layout: dict[str, Any] | None = None,
+) -> bool:
+    """Match the frozen layout or exact visible label/value pairs. Never fall back."""
     text = tab.page.locator("body").inner_text()
     if any(old in text for old in removed):
         return False
+    if layout is not None:
+        blocks = _blocks(tab)
+        if [tag for tag, _ in blocks] != layout["tags"] or set(layout["positions"]) != set(
+            expected
+        ):
+            raise ValueError("Review changed detail layout")
+        values = [value for _, value in blocks]
+        return all(
+            values.count(v) == 1 and values[layout["positions"][k]] == v
+            for k, v in expected.items()
+        )
 
     def key(name: str) -> str:
         return re.sub(r"[\s_-]+", "", name).casefold()

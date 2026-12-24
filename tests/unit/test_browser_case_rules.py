@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 from testos_cli import browser_choice
 from testos_cli.browser_binding import bind_controls
-from testos_cli.browser_setup import edit_route, fill_plan
+from testos_cli.browser_setup import edit_route, fill_plan, setup_paths
 from testos_contracts.browser_case import (
     BrowserEntry,
     BrowserRule,
@@ -257,6 +257,8 @@ def test_site_cannot_redirect_or_expand_the_approved_actions():
         dict(login="/view/2"),
         dict(detail=RULE.edit),
         dict(listing=["unknown"]),
+        dict(learn_detail=True),
+        dict(learn_detail=True, listing=[], detail=None),
         dict(csrf="extra"),
         dict(login=RULE.create),
         dict(role="other"),
@@ -267,3 +269,16 @@ def test_site_cannot_redirect_or_expand_the_approved_actions():
     assert not login.session_ok({})
     assert not login.session_ok(dict(session=dict(get=200, post=302, cookie=1)))
     assert login.session_ok(dict(session=dict(get=200, post=302, cookie=True)))
+
+
+def test_detail_learning_requires_explicit_non_overlapping_sample_read():
+    site = dict(detail="/view/{id}", login=None)
+    scope = dict(entry="/", pages=["/add", "/edit/7"], sample=7)
+    old = ["/", "/add", "/edit/7"]
+    assert setup_paths(dict(site=site, scope=scope)) == old
+    site["learn_detail"] = True
+    assert setup_paths(dict(site=site, scope=scope)) == [*old, "/view/7"]
+    assert setup_paths(dict(site=site, scope=dict(entry="/", pages=[]))) == ["/"]
+    for override in (dict(login="/view/7"), dict(detail="/edit/{id}")):
+        with pytest.raises(ValueError, match="review_sample_detail"):
+            setup_paths(dict(site=site | override, scope=scope))

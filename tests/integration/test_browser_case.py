@@ -24,6 +24,37 @@ PROGRAM = (Path(__file__).resolve().parents[2] / "testing/form_example/text.py")
 )
 
 
+def test_frozen_detail_requires_visible_unique_values_in_the_same_positions():
+    from playwright.sync_api import sync_playwright
+    from testos_gui.browser_case import OfflinePage
+    from testos_gui.site_forms import detail_matches, sample_layout, sample_listing
+
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        tab = OfflinePage(browser)
+        sample = {"a": "Example", "b": "Sample"}
+        edit = '<a href="/edit">edit</a>'
+        link = '<a href="/item">Example</a>'
+        tab.load("/", f"<ul><li>{link}</li><li>{edit}</li></ul>")
+        assert sample_listing(tab, "/edit", "/item", sample) == []
+        tab.load("/", f"<ul><li>{link}<br>{edit}</li></ul>")
+        assert sample_listing(tab, "/edit", "/item", sample) == ["a"]
+        for extra in ("<p hidden>Sample</p>", "<p>Sample</p><p>Sample</p>", "<p>Samples</p>"):
+            tab.load("/item", "<h2>Example</h2>" + extra)
+            assert not sample_layout(tab, sample)
+        tab.load("/item", "<h2>Example</h2><p>Sample</p>")
+        layout = sample_layout(tab, sample)
+        assert layout == {"tags": ["h2", "p"], "positions": {"a": 0, "b": 1}}
+        tab.load("/item", "<h2>Other</h2><p>New</p>")
+        assert detail_matches(tab, {"a": "Other", "b": "New"}, list(sample.values()), layout)
+        assert not detail_matches(tab, {"a": "New", "b": "Other"}, [], layout)
+        assert not detail_matches(tab, {"a": "Other", "b": "New"}, ["New"], layout)
+        tab.load("/item", "<h2>Example</h2><dd>Sample</dd>")
+        with pytest.raises(ValueError, match="layout"):
+            detail_matches(tab, sample, [], layout)
+        browser.close()
+
+
 @pytest.fixture()
 def case(tmp_path, monkeypatch):
     root = tmp_path.resolve()

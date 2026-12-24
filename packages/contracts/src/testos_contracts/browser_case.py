@@ -25,12 +25,15 @@ class BrowserSite(PublicSpec):
     csrf: str | None = Field(default=None, pattern=r"^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$")
     detail: Dynamic | None = None
     listing: list[Name] = Field(default_factory=list, max_length=6)
+    learn_detail: bool = False
     require_labels: bool = False
 
     @model_validator(mode="after")
     def public(self) -> Self:
         if (
-            bool(self.detail) != bool(self.listing)
+            bool(self.detail) != bool(self.listing or self.learn_detail)
+            or self.learn_detail
+            and self.listing
             or len(set(self.listing)) != len(self.listing)
             or any(PUBLIC.search(x) for x in (self.role, self.detail or "", *self.listing))
             or self.csrf
