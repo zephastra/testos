@@ -287,6 +287,76 @@ $source = '<READY 的 ref>'
 
 仅支持无脚本、同路径提交的原生表单、正整数主键、可见且能定位到同一列表行的公开文本。GET 入口与服务端响应相互独立，忽略重定向位置。登录、异步保存、隐藏令牌、富文本、多租户以及未映射列不在本次结论内。[决策与回退](adr/0063-browser-case.md)
 
+<a id="browser-setup"></a>
+
+### 从页面生成配置
+
+已有上节的受管副本和本机适配器时，可以省去手写 `memo=content` 和编辑路径模板。只接受受信任的本机适配器和公开合成样本。先核实 GET 无副作用，应用不能访问真实用户、外部服务或其他数据库。TestOS 只恢复自己的 SQLite 副本。
+
+**先看入口。** 已知两条获准的链接时可以跳过这一步。以下命令沿用上节的变量。每次都先查看预览，再用这次返回的批准值执行。
+
+```powershell
+$spec = Join-Path $project 'read-scope.json'
+$inspect = @('browser-setup',$spec,'<fixture>','adapter.py','--project',$project)
+@{entry='/notes'; role='writer'} | ConvertTo-Json | Set-Content -LiteralPath $spec -Encoding utf8
+& $cli @inspect
+& $cli @inspect --approve '<入口预览的 approve>'
+```
+
+`REVIEW_LINKS` 只列出入口前 128 个链接中符合条件的本地路径。不会跟进链接。核对其中一条通向空白表单、另一条通向已知合成样本的编辑表单。无权限访问的链接不要加入范围。
+
+**生成草案。** 两条路径的顺序不影响结果。填写独立预期标识、允许读取的表、键、列和样本编号。可选的 `captions` 只列出允许给 Agent 看的短标题，默认不公开页面文字。列名也会提供给 Agent，必须逐一审查。
+
+```powershell
+@{
+    entry='/notes'; role='writer'; source='brief'; pages=@('/change/5','/add')
+    table='notes'; key='ref'; columns=@('content'); sample=5
+} | ConvertTo-Json | Set-Content -LiteralPath $spec -Encoding utf8
+& $cli @inspect
+& $cli @inspect --approve '<本次三个 GET 的 approve>'
+```
+
+核对 `DRAFT` 中的 `observed.rule`。系统以两页相同的控件名连接表单，以已知样本的独立列值验证字段。每列必须为非空且互不相同的文本。编辑链接只能有一个完整路径段等于样本编号。重名控件、隐藏字段、样本值不符、歧义或读取改库均停止。遇到 `INCOMPLETE` 先核对 `gap` 与恢复结果。检查失败不能直接继续执行。
+
+**复核和执行。** 核对后生成标准的只读检查。拿到 `READY` 后才可以单独预览执行。运行只允许新增一条合成记录，再修改本次新增的记录。不会修改样本行或执行删除。
+
+```powershell
+$draft = '<DRAFT 的 ref>'
+& $cli browser-bind $draft --project $project
+& $cli browser-bind $draft --project $project --approve '<只读检查的 approve>'
+$source = '<READY 的 ref>'
+& $cli browser-run $source --project $project
+& $cli browser-run $source --project $project --approve '<执行预览的 approve>'
+```
+
+**可选的 Agent 复核。** 在受信任的 Git 根目录用 `testos mcp --local-only --project . --measurement "setup:<DRAFT 的 ref>"`。只开放 `get_browser_forms` 和 `draft_browser_setup`。前者返回匿名页面和控件编号、是否已填、控件类型、必填状态、获准标题和列名。后者核对 `create`、`update` 两个页面编号和 `assignments` 中每个控件到列名的建议。不会调用应用或写入计划。可将建议的原始 JSON 对象作为 `--choice 文件` 交给 `browser-bind`，预览和批准都带上同一文件。只在证据足以独立确定唯一映射时允许继续。默认离线，不需要模型。
+
+<a id="local-site"></a>
+
+### 用配置接入本机服务
+
+已有隔离服务的项目可在 `browser-setup` 的第三个参数使用项目根目录中的 `site.json`。沿用上节的范围文件、审批和 `browser-bind`、`browser-run`、`browser-result`。连接前先用 `fixture-copy` 建立副本，确认服务只使用返回的 `application_database`，无外部写入、后台任务、并发用户和其他存储。端口固定为本机 `127.0.0.1` 上的 HTTP 服务。操作人须核实端口所有者和数据库绑定。TestOS 无法由端口证明服务实际指向的数据库。
+
+例如，有独立详情页的表格用以下配置。替换端口和副本编号，角色须与范围文件一致。完整样本见[两套公开页面配置](../scripts/oss_ui/local_sites.json)。
+
+```json
+{
+  "port": 8123,
+  "fixture": "<fixture-copy 返回的 32 位编号>",
+  "role": "editor",
+  "csrf": "csrfmiddlewaretoken",
+  "detail": "/view/{id}",
+  "listing": ["name", "identityNumber"],
+  "require_labels": true
+}
+```
+
+- 无隐藏防伪字段时省略 `csrf`。需要时只允许一个指名的隐藏防伪字段，随原表单与同一会话提交。其他隐藏字段均停止。
+- 需要普通登录时指定 `login` 路径，仅向本次进程提供一次性合成账号的 `TESTOS_FIXTURE_USER` 和 `TESTOS_FIXTURE_PASSWORD`。每个获批阶段重新 GET 登录页并 POST 一次，仅接受自提交的单账号框、密码框、单提交按钮和可选防伪字段。要求 302 或 303 和更新的 Cookie，不跟随跳转。登录不应改库。预览的 `writes` 只计业务操作，登录单独列在 `effect`。会话建立不证明角色权限正确。
+- 列表已显示所有值时省略 `detail` 和 `listing`。否则 `listing` 按可见顺序声明列表列名。详情链接与编辑链接必须在同一行，详情页须显示一行一个字段的标签和值，以冒号或制表符分隔。标签只忽略大小写、空白、连字符和下划线，必须与结果列一一对应。只读独立样本及本次新记录。
+- 用 `TESTOS_AXE_PATH` 指向经核验的 axe-core 4.10.3，默认使用 `work/ui-tools/node_modules/axe-core/axe.min.js`。设 `require_labels` 为 true 时，需在范围文件的 `captions` 中批准所有公开标题。名称缺失或与标题不符会阻断整体结论。未启用该判据时仍保留告警。
+- Agent 可在 `draft_browser_setup` 增加 `order`，列出所有匿名字段编号各一次。保留每张表单内部的选择顺序，新增始终先于修改。将完整提议作为 `browser-bind --choice` 的输入。模型没有执行权。每次运行只允许新增一条再修改该条，实际输入前复核字段、标签告警、值和约束。业务回读检查声明的列及其他记录，验证结束后恢复副本。若中断，停止服务并按上节 `fixture-reset` 复核恢复。
+
 <a id="model-directed-text"></a>
 
 ### Model-directed text submissions

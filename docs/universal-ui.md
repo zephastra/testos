@@ -66,6 +66,40 @@ uv run testos ui-tour --plan checks.json --approve $checksApproval
 
 没有额外页面时直接从入口发现生成 checks。页面和动作草案要求单环境、无动作且无采集缺口。受限资源可按[资源发现规则](adr/0058-observed-resources.md)单独处理。
 
+<a id="page-accessibility"></a>
+
+### 只给一个本机网址，查找缺失的标签和名称
+
+使用已授权的隔离站点，确认打开页面和加载资源没有业务副作用。先按[本地工具说明](ui-testing.md)准备固定版本的 axe-core 4.10.3。以下命令不需要项目源码、数据库或字段映射。将预览输出的计划摘要填入 `$approval`，运行后使用档案目录和本次报告摘要离线复查。
+
+```powershell
+uv run testos ui-tour --explore $entry --accessibility
+uv run testos ui-tour --explore $entry --accessibility --approve $approval
+uv run testos ui-map $folder --sha $sha
+# 同一地址修复后，用原计划复测
+uv run testos ui-tour --explore $entry --accessibility --approve $approval --replay $folder --replay-sha $sha
+```
+
+只检查表单标签、按钮名称、图片替代文本和颜色对比度。问题进入 REVIEW。缺少工具、检查失败或有未决项时，查看 `accessibility.gaps`。未复现不代表业务通过。通过 `--plan` 读取已保存计划时，以计划内的 `axe` 为准。
+
+`ui-map`、`agent.json` 和只读 MCP 的 `get_ui_map` 最多列出 32 个有告警的视图，每个视图最多 12 条位置提示。位置按同类 HTML 标签的文档顺序计算，排除隐藏类型的输入框。JSON 序号从 0 开始，报告从 1 开始。只提供前 500 个同类元素中的位置。无法定位时保留计数，旧记录不推测位置。
+
+### 让 Agent 按告警选择试填字段
+
+对上一步的完整单环境发现记录，可在本机预览一次试填。预览本身不访问站点。
+
+```powershell
+uv run testos ui-agent $folder --sha $sha --goal forms --context anonymous --limit 1
+```
+
+先核对候选动作、合成样本和共享内容，再按[一次性会话说明](../scripts/oss_ui/README.md#ui-agent)单独批准。旧发现记录如缺少控件关联信息，需重新巡检。缺少工具、页面加载不完整或缺少证据时先补齐，不自动补测。可向 Agent 提出这样的要求。
+
+> 从可试填的字段中，优先检查有标签告警的那个。看看输入是否被意外改写，复查原值是否恢复。不要提交。
+
+候选的 `finding=label` 表示该字段有标签告警。试填结果中的 `retained_trial_value` 表示文本是否保持，`recovered` 表示是否恢复。即使输入保持正常，仍需单独复查标签问题。若看到 `label_finding=CHANGED`，页面在发现后发生变化，需重新巡检并核准。页面预先填入内容的文本框不在此次试填范围内。
+
+### 补充资源与复测
+
 ```powershell
 # 仅有路径或来源拦截时，从记录中提议同源静态文件。此步骤不联网
 uv run testos ui-map $folder --sha $sha --mode assets --draft assets.json
@@ -92,7 +126,7 @@ uv run testos ui-tour --plan checks.json --approve $checksApproval --replay $bad
 uv run testos mcp --project . --local-only --measurement "ui:${runId}:${reportSha}"
 ```
 
-结构变化只用于排优先级。即使页面结构相同，按钮逻辑也可能变化。历史失败页的可逆操作可以重新起草，其他动作继续使用已批准的原计划。需验证原缺陷时用 replay，切勿以增量计划代替。MCP 的 `get_ui_map` 只读统计，不能批准、发起测试或修改判据。另有本机联合验证的单次授权复测接口，见 [ADR 0054](adr/0054-local-workflow-and-agent.md)。
+结构变化只用于排优先级。即使页面结构相同，按钮逻辑也可能变化。历史失败页的可逆操作可以重新起草，其他动作继续使用已批准的原计划。需验证原缺陷时用 replay，切勿以增量计划代替。MCP 的 `get_ui_map` 只读统计和匿名无障碍提示，不能批准、发起测试或修改判据。另有本机联合验证的单次授权复测接口，见 [ADR 0054](adr/0054-local-workflow-and-agent.md)。
 
 ## 能力与交付范围
 
