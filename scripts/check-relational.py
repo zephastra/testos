@@ -52,7 +52,12 @@ def run(engine: str, image: str) -> None:
 
         for _ in range(60):
             try:
-                if sql("SELECT 1;") == b"1" and (pg or sql("SELECT @@port;") != b"0"):
+                # Both images run a transient socket server during initialization.
+                # Wait for the entrypoint to exec the final server before probing it.
+                server = subprocess.check_output(
+                    [runtime, "exec", name, "cat", "/proc/1/comm"], timeout=10
+                ).strip()
+                if server == (b"postgres" if pg else b"mysqld") and sql("SELECT 1;") == b"1":
                     break
             except subprocess.CalledProcessError:
                 pass
