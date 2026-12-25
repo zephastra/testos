@@ -44,7 +44,7 @@ Prefer a read-only first step on your own Git project? Run `uv run --locked test
 
 | Goal | Where to start |
 | --- | --- |
-| Run one approved check from Codex, WorkBuddy or OpenClaw | [Generate local MCP settings](docs/agent-kit.md) with `testos agent-kit`. Compare a CSV, a JSON API response, an isolated job, files or SQLite snapshots. Use `testos agent-retest` to preserve the original evidence. |
+| Run approved checks from Codex, WorkBuddy or OpenClaw | [Connect a local project](docs/agent-kit.md) with `testos setup`. Use `draft-plan` to review regression, API, browser, load or data checks. Approve one run and use `recheck` after a fix. The single-use `agent-kit` path remains available. |
 | Get feedback in Codex or WorkBuddy Code | Follow the [project hook exercise](docs/agent-quickstart.md) in a fresh directory. Substitute `--agent workbuddy` for WorkBuddy. Review the generated hook before enabling it. A `manual` report alone does not verify the hook. |
 | Call TestOS from an MCP client | [Configure scoped regression tools](docs/regressions-and-integrations.md) to list approved cases, submit a replay and read its result. |
 | Keep checks running while you edit | Run `uv run --locked testos watch ../my-project`. See [local check scope and exit codes](docs/local-checks.md). |

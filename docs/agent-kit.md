@@ -1,6 +1,82 @@
 # 用 Codex、WorkBuddy 或 OpenClaw 调用 TestOS
 
-适用范围为本机的 [JSON、CSV、受限 GET 与隔离脚本](extensions.md#data-agent)，以及本文的目录、SQLite 和并发结果检查。开发助手只负责选择何时调用、解释证据和提出修复。操作员在客户端之外批准一次测试。使用可信的本地环境，保护配置和凭据目录，助手不应获得审批终端、测试基准或记录目录的写权限。
+操作员在客户端之外批准一次测试。使用可信的本地环境，保护配置和凭据目录，助手不应获得审批终端、测试基准或记录目录的写权限。另见[JSON、CSV、受限 GET 与隔离脚本](extensions.md#data-agent)。
+
+## 开发版持续连接
+
+本节对应 dev/next 源码。已发布的 v0.2.0-alpha.1 仍按[个人版说明](alpha.md)使用。下面的命令假设已在仓库执行 `uv sync --locked --all-packages --extra mcp`。先选一份可信、可丢弃的项目副本。所有示例只访问本机回环服务，服务启动、权限和业务预期由项目方提供。
+
+```powershell
+$project = "D:\sample"
+$link = "D:\approvals\sample"
+uv run --no-sync testos setup --project $project --connection $link
+```
+
+把连接目录里的一份配置导入助手。对应文件为 `codex.toml`、`workbuddy.json` 或 `openclaw.json`。一个项目只需配置一次。开发助手使用自己的模型理解用户意图。以下工具不调用 TestOS 配置的模型。
+
+| 工具 | 助手能做的事 |
+| --- | --- |
+| `inspect_project` | 查看项目、测试、接口候选数 |
+| `list_capabilities` | 查看可选方法、已检测的依赖和上限。运行前重新核对实际引擎 |
+| `analyze_changes` | 相对 HEAD 读取依赖、历史失败和运行观察。无法可靠定位、扫描不全或存在删除时扩大到已识别的全部测试。最多返回 64 条匿名索引，执行选择不按此截断 |
+| `propose_test_plan` | 从受限目标和可选 GET 序号生成建议，列出缺项。只读，不写文件 |
+| `inspect_test` | 核对当前审批、方法、有效期和上一轮凭据 |
+| `run_test` | 检查后领取一次授权，再次请求只读结果 |
+| `test_result` | 重读原生证据。显示检查位置、差异数量、未执行步骤和失败类型 |
+| `propose_retest` | 引用前一次凭据并给出复测建议。不能签发授权或自动重跑 |
+
+给助手的一句话示例
+
+> 用 TestOS 检查本次修改。先看影响范围和可用工具，再提出计划。缺少依据时说明缺什么。若有授权就执行一次，核对证据并告诉我哪个步骤失败、哪些没跑。只改实现，保留基准和测试。复测等我批准。
+
+### 生成和审核计划
+
+在操作员终端选下面一项。每次生成都新建项目根目录的 `testos.json`，已有文件会保留。助手可用 `objective` 和可选的 `get_step` 指定候选。目标、目录、字段、负载上限和审批仍由操作员在本机填写。未指定目标时只在项目测试和接口候选中有唯一选项时自动选择。
+
+| 目标 | `uv run --no-sync testos draft-plan` 后附加的参数 |
+| --- | --- |
+| 项目回归 | `project --connection $link` |
+| 第一条可用的 OpenAPI 3 GET | `api --get-step 1 --origin http://127.0.0.1:8765 --connection $link` |
+| 固定页面检查 | `ui --origin http://127.0.0.1:8765 --page / --connection $link` |
+| 接口后查页面 | `web --origin http://127.0.0.1:8765 --connection $link` |
+| 负载观测 | `load --origin http://127.0.0.1:8765 --page /health --marker ready --users 1 --seconds 4 --connection $link` |
+| CSV 对照 | `data --reference expected.csv --candidate actual.csv --key id --connection $link` |
+| 重复操作后的状态 | `state --reference expected --candidate once --repeated again --database store.db --table-key ledger.id --connection $link` |
+| 已登记受管表单或组合计划 | `form --ref $formRef --connection $link` 或 `verification --ref $planRef --connection $link` |
+
+```powershell
+uv run --no-sync testos approve --connection $link --confirm
+# Ask the assistant to inspect, run and read the evidence. Review the fix first.
+uv run --no-sync testos recheck --connection $link --confirm
+```
+
+首次领取限十分钟内。每次更换审批都要重新调用 `inspect_test`。复测会核对上次的原始凭据，保持检查条件、测试文件和引擎约束。变更测试范围需另行审批。项目测试会实际运行代码，临时目录无法隔离不可信脚本。浏览器要求本机 Chromium，负载还需要 k6。客户端进程和操作员终端必须能访问同一套引擎及证据目录。
+
+### 方法与证据边界
+
+- `agent-plan/1` 依次运行选定的项目测试、GET、固定页面和负载。第一个非 PASS 之后标记 NOT_RUN。表单序列和已有组合验证各自单独使用。页面检查只覆盖指定范围，发现可疑现象或证据不全时保留 INCONCLUSIVE。接口文档草案只检查允许的 GET、状态及必填类型，不推断业务值。未给 `--p95-ms` 时不作性能通过判定。稳态和分段稳定性使用原有预算，`soak` 可在文件中设 2–4 段，段间不计覆盖。
+- 下例的 `records` 使用现有 JSON 记录插件，比较两次 GET 中指定列的类型、唯一键和每行内容。键顺序变化不算失败。响应体只在本地内存处理。失败信息包含步骤、按字段名排序的检查位置或行列差异。两次读取一致不能证明写入幂等。
+- `json-lines` 插件每行接受一个 JSON 对象，可用 `file-check` 或数据计划核对日志导出。无需 `path`。示例规则为 `{"kind":"json-lines","columns":{"id":"integer","ok":"boolean"},"unique":["id"]}`。
+- `state-check/2` 将首次操作、重复操作后的两个快照分别与独立基准核对。目录和关闭的 SQLite 副本由调用方准备，工具不会替用户重复提交。选用 `--workers 2` 时，下面的 `record_batch` 应绑定到重复操作的最终目录。重叠记录缺失不能判通过。
+
+```json
+{
+  "format": "agent-plan/1",
+  "api": {
+    "origin": "http://127.0.0.1:8765",
+    "steps": [
+      {"path": "/items", "fields": {"items": "array"}},
+      {"path": "/items", "fields": {"items": "array"}}
+    ]
+  },
+  "records": [
+    {"step": 1, "rules": {"kind": "json-records", "path": ["items"], "columns": {"n": "integer"}, "unique": ["n"]}},
+    {"step": 2, "same_as": 1, "rules": {"kind": "json-records", "path": ["items"], "columns": {"n": "integer"}, "unique": ["n"]}}
+  ]
+}
+```
+
+以下章节仍适用于只开放三项工具的单次会话。
 
 ## 第一次试用
 
