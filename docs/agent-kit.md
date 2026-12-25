@@ -51,6 +51,32 @@ testos project-profile --project .
 
 可加顶层 `sources` 数组，填写已获准的项目内源码相对路径，最多 16 个。代码改变后历史回归会优先提示。服务端数据库列沿用数据库文本表示。只支持已观察的公开成功操作和已知 ID，不支持任意写入脚本、身份凭据或跨系统自动回滚。
 
+### 关联写入、异步回执与缓存
+
+在上例第一步中，可与 `effects` 并列添加以下字段。只适用于独占的受管 SQLite 副本、独立回执记录器和本机 Redis。操作员须先核实需求中确有这些预期。
+
+```json
+"correlate": {"response":"id","effect":1,"column":"num","cache_column":"qty"}
+```
+
+这里要求响应的 id 等于第一条变化记录的单列主键 num。记录器仅记录本批合成请求，每次处理都追加一条带编号的完成回执，全部结束后追加唯一的结束标记。若还需核对缓存，结束时的值应等于记录的 qty。每个计划最多关联一个新增或修改步骤。无需缓存时省略 cache_column。
+
+1. 按下文“观察准备”安装 `redis_observer` 并用 `setup-redis` 绑定 queue。示例将 submitted 设为 `["7"]`。缓存另绑 eventual，使用不同的键，例如 initial 为 `empty`，expected 为 `3` 的字符串。两个配置使用相同 deadline_ms，queue 的 limit_ms 不得更大。只在操作员本机保存连接设置。
+2. 按原流程提案与授权。TestOS 在写入前核对空批次和缓存起点，使用只读账号。服务或独立记录器按下文回执格式写入。最多轮询 50 次，另做起点和恢复核对。计时包括发起步骤及本机核验。批次结束后检查漏发、重复、额外编号、失败、迟到和缓存差异。没有完整证据时停止。缓存只检查批次结束时读取的值。
+3. 完成后由获准服务或操作员清理 Redis 和额外文件。若出现 REQUIRED，先停写并恢复外部起点。运行 `testos fixture-reset <副本编号> --project .` 核对预览，确认后加 `--approve <预览摘要>`。不要手工删除恢复标记。恢复确认后让助手调用 `propose_retest` 并重新审核。
+4. `test_result` 可见差异与耗时。用 `testos project-history --connection <连接目录>` 查看同规则首次通过基线、直接父记录对照和问题复发。未执行、新观察、未复查分别列出。历史不会改动独立判据。
+
+### 导出与离线复核
+
+仅适用于带新凭据的业务流程。保存时使用新文件。将运行返回的 receipt 摘要通过可信渠道单独交给复核人。不要用待验文件自身提供的值作为信任依据。
+
+```powershell
+testos export-journey result.json --connection <连接目录>
+testos verify-journey result.json --receipt <运行时取得的摘要>
+```
+
+复核不需要连接被测服务。VERIFIED 表示回执及步骤记录与所给摘要一致，业务结论请看 gate 和 recovery。文件包含本次和直接上一次的脱敏观察、摘要及耗时，仍需按项目规则保管。原始要求、输入、数据库行和凭据不会导出。
+
 ### 缩小浏览器检查范围
 
 discover 成功后，助手调用 expand 或 interact 获取匿名 catalog。可将其 source 作为 asset，再传入 operations 指定 1–8 个不重复编号。expand 只添加选中的新页面并保留先前页面，interact 只核对选中可恢复的控件。旧观测和额外路径不被接受。新计划仍需单独审核。
