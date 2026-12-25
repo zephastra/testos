@@ -225,3 +225,21 @@ def test_fallback_must_use_octet_stream_and_allowlisted_redirect(monkeypatch):
     )
     with pytest.raises(ValueError, match="Unexpected update location"):
         app.fetch(f"https://api.github.com/repos/{app.REPO}/releases/assets/1", 65536)
+
+
+@pytest.mark.parametrize("timeout,limit,error", [(True, 5, TimeoutError), (False, 2, ValueError)])
+def test_transfer_timeout_is_distinct_from_bad_size(monkeypatch, tmp_path, timeout, limit, error):
+    original = httpx.Client
+
+    def reply(request):
+        return httpx.Response(200, stream=httpx.ByteStream(b"demo"))
+
+    monkeypatch.setattr(
+        httpx, "Client", lambda **kw: original(**kw, transport=httpx.MockTransport(reply))
+    )
+    from types import SimpleNamespace
+
+    clock = iter([0, 3601 if timeout else 1])
+    monkeypatch.setattr(app, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    with pytest.raises(error):
+        app.fetch(app.asset(app.VERSION, "test.exe"), limit, tmp_path / "part")

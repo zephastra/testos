@@ -91,8 +91,10 @@ def fetch(url: str, limit: int, dest: Path | None = None) -> bytes:
                 with dest.open("xb") if dest else open(os.devnull, "wb") as output:
                     for block in response.iter_raw(131072):
                         size += len(block)
-                        if size > limit or time.monotonic() > deadline:
-                            raise ValueError("Update download exceeded limit")
+                        if size > limit:
+                            raise ValueError("Update download exceeded size limit")
+                        if time.monotonic() > deadline:
+                            raise TimeoutError("Update transfer timed out")
                         if dest:
                             output.write(block)
                         else:
