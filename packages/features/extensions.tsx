@@ -101,6 +101,9 @@ export function routeOf(r: Recipe) {
     tr("汇总报告"),
   ].join(" → ");
 }
+function supports(r: Recipe, localOnly?: boolean) {
+  return !localOnly || !r.steps.some(p => p.op === "load" || p.op === "replay");
+}
 function requirements(r: Recipe) {
   return [
     ...new Set(
@@ -173,7 +176,7 @@ export function ExtensionProvider({ children }: { children: ReactNode }) {
   const choices = slots
     .filter((s) => s.enabled)
     .flatMap((s) =>
-      s.current.manifest.recipes.map((recipe) => ({
+      s.current.manifest.recipes.filter(r => supports(r, index.port.localOnly)).map((recipe) => ({
         bundle: s.current,
         recipe,
       })),
@@ -292,7 +295,9 @@ function ExtensionCatalog({
     }
   }
   const remote = market?.bundles ?? [];
-  const available = remote.length ? remote.map((b) => b.manifest) : official;
+  const visible = (m: Extension) => m.recipes.some(r => supports(r, index.port.localOnly));
+  const available = (remote.length ? remote.map((b) => b.manifest) : official).filter(visible);
+  const installedCount = slots.filter(s => visible(s.current.manifest)).length;
   const publisher = (m: Extension) =>
     !m.id.startsWith("testos.")
       ? "本地文件 · 作者未验证"
@@ -321,6 +326,7 @@ function ExtensionCatalog({
   const installed = (m: Extension) =>
     slots.find((s) => s.current.manifest.id === m.id);
   const items = catalog.filter((m) => {
+    if (!visible(m)) return false;
     const cur = installed(m);
     if (tab === 1 && !cur) return false;
     if (tab === 2 && (!cur || !newer(m.version, cur.current.manifest.version)))
@@ -546,9 +552,9 @@ function ExtensionCatalog({
           )}
         </div>
         <h4>
-          {tr("包含模板")} · {m.recipes.length}
+          {tr("包含模板")} · {m.recipes.filter(r => supports(r,index.port.localOnly)).length}
         </h4>
-        {m.recipes.map((r) => (
+        {m.recipes.filter(r => supports(r,index.port.localOnly)).map((r) => (
           <div className="ext-recipe" key={r.id}>
             <span>
               <strong>
@@ -642,7 +648,7 @@ function ExtensionCatalog({
             }}
           >
             {tr(k)}
-            {i === 1 && <b>{slots.length}</b>}
+            {i === 1 && <b>{installedCount}</b>}
             {i === 2 && updates.length > 0 && <b>{updates.length}</b>}
           </button>
         ))}
@@ -768,7 +774,7 @@ function ExtensionCatalog({
                   ? "未找到匹配项"
                   : tab === 2
                     ? "暂无可用更新"
-                    : tab === 1 && !slots.length
+                    : tab === 1 && !installedCount
                       ? "请从探索或本地文件安装"
                       : "未找到匹配项",
               )}
@@ -829,7 +835,7 @@ export function TemplateLibrary({close,personal,append=false}:{
   const entries=available.flatMap(manifest=>manifest.recipes.map(recipe=>({manifest,recipe})));
   const installed=choices.map(c=>({manifest:c.bundle.manifest,recipe:c.recipe}));
   const list=tab==="installed"?installed:tab==="stars"?[...entries,...installed.filter(e=>!available.some(m=>m.id===e.manifest.id))]:entries;
-  const items=list.filter(({manifest:m,recipe:r})=>(tab!=="stars"||stars.includes(m.id+"/"+r.id))&&
+  const items=list.filter(({manifest:m,recipe:r})=>supports(r,project.port.localOnly)&&(tab!=="stars"||stars.includes(m.id+"/"+r.id))&&
     [tr(r.name),m.name,routeOf(r)].join(" ").toLowerCase().includes(filter.trim().toLowerCase()));
   const own=personal.filter(p=>(p.name+" "+p.route).toLowerCase().includes(filter.trim().toLowerCase()));
   return <section className="template-browser" aria-label={tr("模板库")}>
@@ -933,12 +939,14 @@ export function Recommendations({
 }) {
   const { choices, choose, show } = useExtensions();
   const [catalog,setCatalog]=useState(official);
+  const localOnly = useProjects().port.localOnly;
   useEffect(()=>{
     let active=true;
     void loadMarket().then(cache=>{if(active&&cache)setCatalog(cache.bundles.map(b=>b.manifest))});
     return ()=>{active=false};
   },[]);
   function matches(recipe: Recipe) {
+    if (!supports(recipe,localOnly)) return false;
     const list = recipe.steps.filter(
       (p) => p.op !== "assert" && p.op !== "measure",
     );

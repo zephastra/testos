@@ -203,7 +203,7 @@ export function DriverCenter({
       !await askConfirm(
         [
           names[id],
-          tr("变更本机引擎包，团队连接仍需单独自检。"),
+            tr(team || openTeam ? "变更本机引擎包，团队连接仍需单独自检。" : "变更后请重新运行本机自检。"),
           tr(verbs[action ?? ""] ?? action ?? ""),
           v.version,
           "SHA256 " + v.sha,

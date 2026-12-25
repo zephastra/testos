@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName":"TestOS","version":"0.1.0","identifier":"com.zephastra.testos",
+  "productName":"TestOS","version":"0.2.0-alpha.1","identifier":"com.zephastra.testos",
   "build":{"frontendDist":"../dist"},
   "app":{"withGlobalTauri":true,"windows":[{"title":"TestOS","decorations":false,"width":1300,"height":850,"minWidth":930,"minHeight":650,"center":true}],
     "security":{"csp":"default-src 'self'; connect-src ipc: http://ipc.localhost https://testos.zephastra.com/registry/; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'none'; frame-src 'none'"}},

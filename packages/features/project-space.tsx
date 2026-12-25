@@ -53,6 +53,7 @@ import {
 
 type Team = { id: string; name: string; workspace_id: string; status?: string };
 type Port = {
+  localOnly?: boolean;
   records?:import("@testos/platform/projects").SourceRecord[];
   recordsError?:string;
   evidence?:import("@testos/platform/ui-tour").TourPort;
@@ -1042,7 +1043,7 @@ export function Overview() {
       </form>
       <details><summary>{tr("项目编号")}</summary><code>{p.workspace} / {p.id}</code></details>
           <p>{tr("测试对象、笔记与运行索引保存在当前客户端。")}</p>
-          {p.team && (
+          {!c.port.localOnly && p.team && (
             <p>
               {tr("关联团队项目")} · {p.team.tenant} / {p.team.id}
             </p>

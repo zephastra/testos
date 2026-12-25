@@ -57,6 +57,7 @@ function App() {
     <>
       <ThemeController />
       <ProjectProvider port={{
+        localOnly:!ui.teams,
         evidence:req=>call("ui_tour",req),openFolder:()=>void ui.run("pick"),inspectPanel:ui.inspectPanel,
         records:(ui.start.history||[]).map((h:Row)=>({
           source:"desktop",id:String(h.result.path||h.result.report||""),name:h.label,time:h.time,end:h.time,
@@ -107,14 +108,14 @@ function App() {
             </>
           ) : null
         }
-        space={
+        space={ui.teams ?
           <button className="os-space space-switch" onClick={() => team()}>
             {t("本地", "Local")}
             <small>{tr("测试工作空间")}</small>
             <ChevronDown size={14} />
-          </button>
+          </button> : <span className="os-space">{t("本地", "Local")}<small>Alpha</small></span>
         }
-        commands={
+        commands={ui.teams &&
           <button
             className="button button-secondary syncbutton"
             disabled={!!busy}
@@ -124,7 +125,7 @@ function App() {
             {t("同步", "Sync")}
           </button>
         }
-        account={
+        account={ui.teams &&
           <button disabled={!!busy} onClick={() => team()}>
             <span>
               <Cloud size={16} />
@@ -135,13 +136,13 @@ function App() {
         overlay={<DesktopDialog ui={ui} />}
       >
         {" "}
-        <Hub
+        {ui.teams && <Hub
           signedTeam={signedTeam}
           active={tab === 9}
           call={call}
           goal={goal}
           openWeb={team}
-        />
+        />}
         <div
           className={
             tab === 4 && !busy && ui.result
@@ -194,8 +195,8 @@ function App() {
                 if(!selected) return;
                 return readProject(selected,selected===root?p?.python_override||"":"",watch);
               }}
-              teamTarget={()=>team("/ai-tests")} scope={"desktop:"+(root||"local")} port={req => call("ui_tour", req.action.startsWith("job_") ? {...req,project:root} : req)} intent={() => visit("ai")}
-              navigate={page=>page==="regressions"?team("/regressions"):visit(page==="projects"?"spaces":page==="reports"?"evidence":page)}
+              teamTarget={ui.teams?()=>team("/ai-tests"):undefined} scope={"desktop:"+(root||"local")} port={req => call("ui_tour", req.action.startsWith("job_") ? {...req,project:root} : req)} intent={() => visit("ai")}
+              navigate={page=>page==="regressions"&&ui.teams?team("/regressions"):visit(page==="projects"?"spaces":page==="reports"?"evidence":page)}
               suite={p?.suitePlan && p.suite?.id?{
                 title:p.project+" · "+p.suite.id.slice(0,10),id:p.suite.id,
                 detail:p.suitePlan.cases.map((c:any)=>[
@@ -213,7 +214,7 @@ function App() {
           ) : tab === 14 ? (
             <ExtensionCenter />
           ) : tab === 13 ? (
-            <AgentCenter key={root||"local"} project={root} open={()=>void ui.run("pick")} team={()=>team("/integrations")} port={req=>call("agent_link",{...req,root})}/>
+            <AgentCenter key={root||"local"} project={root} open={()=>void ui.run("pick")} team={ui.teams?()=>team("/integrations"):undefined} port={req=>call("agent_link",{...req,root})}/>
           ) : tab === 6 ? (
             <AssetsPage ui={ui} />
           ) : tab === 7 ? (

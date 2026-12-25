@@ -12,7 +12,7 @@ export function SettingsPage({ ui }: { ui: DesktopContext }) {
         area="settings"
         eyebrow="AI SETTINGS"
         title={tr("AI 设置")}
-        description={t(
+        description={!ui.teams ? t("在本机配置 AI 模型。", "Configure AI models locally.") : t(
           "直接连接模型，无需登录 TestOS。团队服务可单独配置。",
           "Connect directly without a TestOS account, or configure a team service.",
         )}
@@ -24,7 +24,7 @@ export function SettingsPage({ ui }: { ui: DesktopContext }) {
           change({ provider: undefined, token: "" });
         }}
       />
-      <details className="model-team card">
+      {ui.teams && <details className="model-team card">
         <summary>{t("可选 · 团队服务", "Optional · Team service")}</summary>
         <label>
           TestOS API
@@ -41,7 +41,7 @@ export function SettingsPage({ ui }: { ui: DesktopContext }) {
             {t("管理团队模型与授权", "Manage team models")}
           </button>
         </div>
-      </details>
+      </details>}
     </section>
   );
 }

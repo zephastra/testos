@@ -107,6 +107,7 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
   const [retest,retry]=useState<string>();
   useLocale();
   const { scope, port, paired, assets } = host;
+  const localOnly = !!host.measure && !host.teamTarget && !paired;
   const [goalRef, reference] = useState("");
   const [requiredSuite, pinSuite] = useState<string>();
 
@@ -992,7 +993,7 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
       (k === "performance" || k === "regression") &&
       !assets?.some((a) => a.kind === k)
     )
-      return tr("请在团队空间选择已批准的回归场景。需求编号仅用于追溯。");
+      return tr(localOnly ? "此场景在本地版不可用，请使用本机测量或项目测试。" : "请在团队空间选择已批准的回归场景。需求编号仅用于追溯。");
     return "";
   }
   useEffect(() => {
@@ -1650,7 +1651,7 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
       </label>
       {paired && (
         <small>
-          {tr("使用本机执行器配置的兼容模型。团队模型请使用浏览器业务计划。")}
+          {tr(localOnly?"使用本机配置的模型。":"使用本机执行器配置的兼容模型。团队模型请使用浏览器业务计划。")}
         </small>
       )}
       <div className="wf-bar">
@@ -1775,7 +1776,7 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
             <QuickSettings node={draft.localLoad} patch={patch=>propose({...draft,localLoad:{...draft.localLoad!,...patch}})}/>
             <small role="status">{quickGap(draft.localLoad)||quickSummary(draft.localLoad)}</small>
           </div>}
-          {draft.steps.includes("performance") && (host.measure?<p>{tr("请在性能节点选择本机测量或团队已批准的场景")}</p>:
+          {draft.steps.includes("performance") && (host.measure?<p>{tr(localOnly?"请在性能节点配置本机测量":"请在性能节点选择本机测量或团队已批准的场景")}</p>:
             <p>
               {tr(
                 "要模拟多少人？允许的并发上限、时长、延迟和失败率目标是什么？请选择已审批且条件一致的回归。",
@@ -2173,7 +2174,7 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
               </div>
               <div className="wf-grid">
                 {kinds
-                  .filter((k) => k !== "report" && k!=="assertion" && k!=="metric")
+                  .filter((k) => k !== "report" && k!=="assertion" && k!=="metric" && (!localOnly || k!=="regression"))
                   .map((k) => {
                     const Icon = icons[k];
                     return (
@@ -2191,7 +2192,7 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
                           {catalog[k].driver}
                         </span>
                         <strong>{title(k)}</strong>
-                        <small>{k==="performance"&&host.measure?tr("本机负载与稳定性观测 · 团队性能回归"):available(k) || tr(catalog[k].detail)}</small>
+                        <small>{k==="performance"&&host.measure?tr(localOnly?"本机负载与稳定性观测":"本机负载与稳定性观测 · 团队性能回归"):available(k) || tr(catalog[k].detail)}</small>
                       </button>
                     );
                   })}
@@ -2352,7 +2353,7 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
                 nodeHint={n=>n.kind==="suite"||n.kind==="verification"?projectPath:undefined}
                 nodeStatus={n=>n.kind==="suite"&&scan?tr("扫描中"):pendingInput(n)?tr("待应用输入"):blocker(n)?.status || (impacted.has(n.id)?tr("需重新验证"):undefined) || (n.kind==="suite" && suite?.method ?
                   tr(({analysis:"源码分析",logic:"函数逻辑检查",syntax:"仅语法",saved:"独立规则",examples:"补充样本",document:"文档示例"})[suite.method]):tr("已配置"))}
-                recent={recent}
+                localOnly={localOnly} recent={localOnly?recent.filter(k=>k!=="regression"):recent}
                 wire={wire}
                 working={working}
                 select={id=>{focusLoose("");select(id)}}
@@ -2451,9 +2452,10 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
                           </fieldset></div>
                         ) : null}
                         {active.kind==="performance"&&(host.measure||active.quick)&&<>
-                          <label>{tr("测试模式")}<select value={active.quick?"quick":"team"}
+                          {!localOnly && <label>{tr("测试模式")}<select value={active.quick?"quick":"team"}
                           onChange={e=>change(active.id,{quick:e.target.value==="quick"?{...initialProfile}:undefined,url:"",ref:"",inputs:active.inputs?.filter(r=>r.kind!=="target")})}>
-                          <option value="quick">{tr("本机快速测量")}</option><option value="team">{tr("团队性能回归")}</option></select></label>
+                          <option value="quick">{tr("本机快速测量")}</option><option value="team">{tr("团队性能回归")}</option></select></label>}
+                          {localOnly&&!active.quick&&<button className={button} onClick={()=>change(active.id,{quick:{...initialProfile},url:"",ref:"",inputs:active.inputs?.filter(r=>r.kind!=="target")})}>{tr("本机快速测量")}</button>}
                           {active.quick&&<QuickSettings node={active} patch={patch=>change(active.id,patch)}/>}
                           {active.quick?.profile&&host.reviewProject&&<details className="wf-local">
                             <summary>{tr("关联本地工程（可选）")}</summary>

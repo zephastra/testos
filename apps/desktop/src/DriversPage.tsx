@@ -6,7 +6,7 @@ export function DriversPage({ ui }: { ui: DesktopContext }) {
   return (
     <DriverCenter
       port={(req) => call("ui_tour", req)}
-      openTeam={() => ui.team("/drivers")}
+      openTeam={ui.teams ? () => ui.team("/drivers") : undefined}
     />
   );
 }

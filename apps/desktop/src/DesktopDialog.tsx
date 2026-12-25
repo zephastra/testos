@@ -91,7 +91,7 @@ export function DesktopDialog({ ui }: { ui: DesktopContext }) {
               href: "#local",
               activate: a.action,
             })),
-            ...osApps.map((a) => ({
+            ...(ui.teams ? osApps : ui.apps).map((a) => ({
               ...a,
               href: "#" + a.id,
               description:

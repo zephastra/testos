@@ -109,6 +109,7 @@ type Props = {
   nodes: Step[];
   active?: Step;
   recent: Kind[];
+  localOnly?: boolean;
   problem: (n: Step) => string;
   nodeStatus:(n:Step)=>string;
   nodeHint:(n:Step)=>string|undefined;
@@ -137,6 +138,7 @@ export function WorkflowCanvas({
   nodes,
   active,
   recent,
+  localOnly,
   problem,
   nodeStatus,
   nodeHint,
@@ -346,8 +348,10 @@ export function WorkflowCanvas({
     compose(k,undefined,where?{x:where.x-W/2,y:where.y-H/2}:undefined)
   }
   const options = (Object.keys(catalog) as Kind[]).filter(
+    k=>!localOnly||k!=="regression"
+  ).filter(
     (k) => (!pending||accepts({kind:k,quick:k==="performance"&&measure?{}:undefined} as Step,pending.ref.kind))&&(!wire||(!catalog[k].protected&&((k!=="assertion"&&k!=="metric")||nodes.some(n=>n.id===wire&&n.kind==="ui"))))&&
-      [tr(catalog[k].title), catalog[k].driver, k, tr(catalog[k].detail),tr(nodeGroups[catalog[k].group])]
+      [tr(catalog[k].title), catalog[k].driver, k, tr(localOnly&&k==="performance"?"本机负载与稳定性观测":catalog[k].detail),tr(nodeGroups[catalog[k].group])]
         .join(" ")
         .toLowerCase()
         .includes(query.trim().toLowerCase()),
@@ -378,7 +382,7 @@ export function WorkflowCanvas({
     ...Object.entries(nodeGroups).map(([id,caption])=>({id,caption,
       items:options.filter(k=>catalog[k].group===id).map(k=>({
         key:k,icon:icon(k),name:catalog[k].title,locked:catalog[k].protected,
-        description:catalog[k].protected?"系统节点 · 点击定位":catalog[k].detail,
+        description:catalog[k].protected?"系统节点 · 点击定位":localOnly&&k==="performance"?"本机负载与稳定性观测":catalog[k].detail,
         disabled:!catalog[k].protected&&(working||nodes.length>=24),choose:()=>pick(k)
       }))
     }))

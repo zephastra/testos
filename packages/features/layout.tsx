@@ -116,7 +116,7 @@ export function Shell({
               {commands}
             </CommandBar>
             {agent&&<AgentButton open={openAgent} toggle={toggleAgent}/>}
-            <div className="os-account">{account}</div>
+            {account && <div className="os-account">{account}</div>}
           </>
         )}
         {windowControls}

@@ -1,4 +1,11 @@
 const messages: Record<string,string> = {
+  "使用本机配置的模型。": "Use a locally configured model.",
+  "本机巡检仅支持 http://127.0.0.1[:端口]/路径，不含账号、查询参数或锚点。": "Local checks support http://127.0.0.1[:port]/path without credentials, query strings or fragments.",
+  "本机快速测量支持 1–5 个并发用户。": "Quick local measurements support 1–5 concurrent users.",
+  "变更后请重新运行本机自检。": "Run the local self-check again after making changes.",
+  "本机负载与稳定性观测": "Local load and stability measurements",
+  "请在性能节点配置本机测量": "Set up local measurement in the performance node.",
+  "此场景在本地版不可用，请使用本机测量或项目测试。": "This scenario is unavailable locally. Choose local measurement or project tests.",
   "已核对的表单来源": "Reviewed form source",
   "选择表单来源": "Choose a form source",
   "请先选择工程目录": "Choose a project folder first",

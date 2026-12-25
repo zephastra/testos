@@ -5,7 +5,9 @@ import { useState, useEffect } from "react";
 import { FolderOpen, Cloud, FlaskConical, ChevronRight } from "lucide-react";
 import { useLocale } from "@/lib/i18n";
 import { type Row, invoke, call, primary, Raw, smoke } from "./desktopRuntime";
+declare const __TESTOS_TEAMS__: boolean;
 export function useDesktop() {
+  const teams = __TESTOS_TEAMS__;
   const { locale } = useLocale();
   const t = (zh: string, en: string) => (locale === "en-US" ? en : zh);
   const [start, setStart] = useState<Row>({ recent: [] }),
@@ -62,11 +64,13 @@ export function useDesktop() {
     setRemote(true);
   }
   function team(path = "/console") {
+    if (!teams) return;
     setDestination(path);
     setConnectionError("");
     ask("team");
   }
   async function connect() {
+    if (!teams) return;
     try {
       await invoke("workspace", { server, path: destination });
       setRemote(true);
@@ -114,16 +118,18 @@ export function useDesktop() {
     else go(index);
   }
   const recentTasks: Row[] = start.recent;
-  const apps = osApps.filter((a) => a.id in local);
+  const apps = osApps.filter((a) => a.id in local).map(a =>
+    !teams && a.id === "spaces" ? { ...a, title: t("项目", "Projects"),
+      description: t("管理本地项目", "Manage local projects") } : a);
   const extras = [
-    {
+    ...(teams ? [{
       title: t("同步与离线草稿", "Sync and drafts"),
       Icon: Cloud,
       action: () => {
         ask("");
         go(9);
       },
-    },
+    }] : []),
     {
       title: t("打开项目", "Open project"),
       Icon: FolderOpen,
@@ -137,11 +143,11 @@ export function useDesktop() {
         go(3);
       },
     },
-    {
+    ...(teams ? [{
       title: t("团队工作空间", "Team workspace"),
       Icon: Cloud,
       action: () => team(),
-    },
+    }] : []),
   ];
   const root = p?.root,
     target = p?.targets[form.index];
@@ -337,6 +343,7 @@ export function useDesktop() {
     show,
     run,
     signedTeam,
+    teams,
     open,
     recent,
     plan,

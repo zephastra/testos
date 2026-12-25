@@ -313,7 +313,7 @@ export function UiStudio({
           />
         </label>
         {url && !valid && <div role="alert">
-          <p>{tr("本机巡检仅支持 http://127.0.0.1[:端口]/路径，不含账号、查询参数或锚点。远程站点请在团队任务中选择已授权目标。")}</p>
+          <p>{tr(teamTarget?"本机巡检仅支持 http://127.0.0.1[:端口]/路径，不含账号、查询参数或锚点。远程站点请在团队任务中选择已授权目标。":"本机巡检仅支持 http://127.0.0.1[:端口]/路径，不含账号、查询参数或锚点。")}</p>
           {teamTarget && <button className="button button-secondary" onClick={teamTarget}>{tr("打开团队测试任务")}</button>}
         </div>}
         {goal && <div className="site-scope">

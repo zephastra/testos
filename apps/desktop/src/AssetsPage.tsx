@@ -26,7 +26,7 @@ export function AssetsPage({ ui }: { ui: DesktopContext }) {
         )
       }
       actions={open}
-      tools={
+      tools={ui.teams &&
         <button className={secondary} onClick={() => team("/test-design")}>
           {t("管理团队需求、用例与数据", "Manage team assets")}
         </button>

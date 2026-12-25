@@ -21,7 +21,7 @@ export function quickSummary(n: Step) {
 export function quickGap(n: Step) {
   const q = n.quick!;
   if (!Number.isInteger(q.users) || q.users<1 || q.users>5)
-    return tr("本机快速测量支持 1–5 个并发用户。更高负载请使用团队性能回归，并选择已批准的场景。");
+    return tr("本机快速测量支持 1–5 个并发用户。");
   if(q.profile&&["stress","step","spike"].includes(q.profile)&&q.users<2)
     return tr("变动负载至少需要 2 个并发用户");
   let url;

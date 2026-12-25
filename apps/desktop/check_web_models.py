@@ -385,6 +385,9 @@ with sync_playwright() as pw:
             client.locator(f'html[data-theme="{theme}"]').wait_for()
             client.locator(".os-app-tiles a").first.wait_for()
             client.locator(".os-intent-composer textarea").fill("Verify checkout")
+            if client == desktop:
+                assert not client.locator(".space-switch, .syncbutton").count()
+                assert "团队" not in client.locator("body").inner_text()
             client.screenshot(
                 path=f"work/home-{client == home and 'web' or 'desktop'}-{theme}.png",
                 animations="disabled",
@@ -540,8 +543,14 @@ with sync_playwright() as pw:
         assert not panel.locator(".node-delete").count() and fixed_footer()
         assert client.locator(".wf-node").count()==2
         client.locator(".wf-node[data-kind=ui] .wf-body").click()
-        for title in ["UI 验收断言","代码测试","性能测试","业务回归"]:
+        titles = ["UI 验收断言","代码测试","性能测试"]
+        if client == home:
+            titles.append("业务回归")
+        for title in titles:
             client.get_by_text("节点库",exact=True).click()
+            if client == desktop:
+                assert "业务回归" not in library.inner_text()
+                assert "团队" not in library.inner_text()
             library.get_by_text(title,exact=True).click()
             assert panel.locator(".node-header strong").inner_text()==title
             assert fixed_footer(), (platform,title,panel.inner_text())
@@ -642,7 +651,7 @@ with sync_playwright() as pw:
         client.keyboard.press("Escape")
     for path, nav, area, selectors in [
         ("ai-tests", "测试任务", "tasks", ["#ai-goal", ".ai-intent", ".ai-task-area"]),
-        ("test-design", "测试资产", "assets", [".shared-records td", ".toolbar .button"]),
+        ("test-design", "测试资产", "assets", [".shared-records td", ".pc-library nav"]),
         (
             "drivers",
             "驱动中心",
@@ -670,6 +679,8 @@ with sync_playwright() as pw:
                 client.locator(".pc-unowned > summary").click()
         compare(area, selectors)
         if area == "assets":
+            assert not desktop.get_by_text("管理团队需求、用例与数据").count()
+            assert home.locator(".toolbar .button").count()
             home.locator(".pc-library .shared-records td:first-child .pc-link").first.click()
             home.locator(".lib-detail").wait_for()
             home.keyboard.press("Escape")
@@ -678,6 +689,7 @@ with sync_playwright() as pw:
             for client in (home,desktop):
                 client.keyboard.press("Escape")
         if area == "drivers":
+            assert not desktop.get_by_text("团队驱动", exact=True).count()
             for client in (desktop, home):
                 assert not client.locator(".metric-card,.wf-tile,.workspace-card").count()
                 client.locator(".dc-manage").first.click()

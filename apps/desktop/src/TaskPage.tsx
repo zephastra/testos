@@ -26,7 +26,7 @@ export function TaskPage({ ui }: { ui: DesktopContext }) {
       description={
         t("AI 补充测试", "AI supplemental tests") + " · " + p.project
       }
-      actions={
+      actions={ui.teams &&
         <button className={secondary} onClick={() => team("/ai-tests")}>
           {t("打开团队 AI 任务", "Open team AI tasks")}
         </button>
