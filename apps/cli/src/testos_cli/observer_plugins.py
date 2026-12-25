@@ -86,33 +86,61 @@ def require(root: Path, name: str) -> None:
         raise ValueError("Observer not active or incompatible")
 
 
-def manage(root: Path, action: str, name: str, version: str | None = None) -> Row:
+def transition(slot: Slot, action: str, version: str | None) -> Install:
+    from .capability_catalog import registry
+
+    if version is not None and action != "install":
+        raise ValueError("Version is only for install")
+    old = slot.current
+    if action == "install":
+        new = Install(state="active", version=version or bundled()[slot.plugin])
+    elif action == "enable" and old.state == "disabled":
+        new = old.model_copy(update={"state": "active"})
+    elif action == "disable" and old.state == "active":
+        new = old.model_copy(update={"state": "disabled"})
+    elif action == "remove" and old.state != "removed":
+        new = old.model_copy(update={"state": "removed"})
+    elif action == "rollback" and slot.previous:
+        new = slot.previous
+    else:
+        raise ValueError("Unsupported transition")
+    if new.state == "active":
+        spec = registry().observer_manifest(slot.plugin)
+        if (
+            new.version != "1"
+            or new.version != spec["version"]
+            or new.protocol != spec["protocol"]
+            or not spec["available"]
+        ):
+            raise ValueError("Incompatible observer")
+    return new
+
+
+def manage(
+    root: Path, action: str, name: str, version: str | None = None, *, preview: bool = False
+) -> Row:
     from .capability_catalog import registry
 
     path = location(root, name)
-    if version is not None and action != "install":
-        raise ValueError("Version is only for install")
+    if preview:
+        current = load(root, name)
+        proposed = transition(current, action, version)
+        return dict(
+            manifest=registry().observer_manifest(name),
+            before=current.current.model_dump(),
+            after=proposed.model_dump(),
+            rollback_available=current.previous is not None,
+            execution="NOT_RUN",
+            changed=False,
+        )
     path.parent.mkdir(parents=True, exist_ok=True)
     lock = path.with_suffix(".lock")
     lock.mkdir()
     try:
         slot = load(root, name)
         old = slot.current
-        if action == "install":
-            new = Install(state="active", version=version or bundled()[name])
-        elif action == "enable" and old.state == "disabled":
-            new = old.model_copy(update={"state": "active"})
-        elif action == "disable" and old.state == "active":
-            new = old.model_copy(update={"state": "disabled"})
-        elif action == "remove" and old.state != "removed":
-            new = old.model_copy(update={"state": "removed"})
-        elif action == "rollback" and slot.previous:
-            new = slot.previous
-        else:
-            raise ValueError("Unsupported transition")
+        new = transition(slot, action, version)
         if new.state == "active":
-            if new.version != "1":
-                raise ValueError("Unsupported protocol")
             registry().resolve(name, "observer", new.version)
         if old != new or not path.exists():
             slot.current, slot.previous = new, old
@@ -129,18 +157,20 @@ def plugins(
     name: str = typer.Argument(""),
     connection: Path | None = None,
     version: str | None = None,
+    preview: bool = False,
+    project: Path | None = None,
 ) -> None:
     """list, doctor, install, disable, enable, remove or rollback a bundled observer."""
     from .capability_catalog import describe
-    from .connection import operator
+    from .connection import selected
 
     try:
-        root = operator(connection).bound_project()
+        root = selected(connection, project).bound_project()
         if action in {"list", "doctor"}:
             entries = [
                 e for e in describe(root) if e["id"] in bundled() and (not name or e["id"] == name)
             ]
-            if not entries or version is not None:
+            if not entries or version is not None or preview:
                 raise ValueError("Unknown observer")
             typer.echo(json.dumps(entries))
             if action == "doctor" and any(
@@ -150,6 +180,6 @@ def plugins(
             ):
                 raise typer.Exit(2)
             return
-        typer.echo(json.dumps(manage(root, action, name, version)))
+        typer.echo(json.dumps(manage(root, action, name, version, preview=preview)))
     except ERRORS as exc:
         raise typer.BadParameter("Check the bundled ID, state, dependency and version.") from exc

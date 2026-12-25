@@ -63,6 +63,80 @@ def mongo(tmp: Path, cid: str) -> None:
         run(link, "PASS", True)
         collection.drop()
         run(link, "INCONCLUSIVE", True)
+        combined(link, collection)
+
+
+def combined(link, collection):
+    """On an isolated copy compare an actual HTTP projection to MongoDB."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+
+    from testos_cli.agent_proposal import selection
+
+    class Totals(BaseHTTPRequestHandler):
+        def do_GET(self):
+            assert self.path == "/total"
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b'{"total":2}')
+
+    with HTTPServer(("127.0.0.1", 0), Totals) as server:
+        root = link.project
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            (root / "scope.md").write_text("Both totals must equal two.")
+            write(
+                link.root / "target.json",
+                dict(connection=link.pin, origin=f"http://127.0.0.1:{server.server_port}"),
+            )
+            schema = dict(
+                type="object", required=["total"], properties=dict(total=dict(type="integer"))
+            )
+            write(
+                root / "openapi.json",
+                dict(
+                    openapi="3.0.0",
+                    paths={
+                        "/total": dict(
+                            get=dict(
+                                responses={
+                                    "200": dict(content={"application/json": dict(schema=schema)})
+                                }
+                            )
+                        )
+                    },
+                ),
+            )
+            write(
+                root / "testos-rule.json",
+                dict(
+                    document="scope.md",
+                    line=1,
+                    check=dict(kind="count", path="/total", field="total"),
+                ),
+            )
+            suggestion, plan = selection(link, "contract")
+            assert suggestion["status"] == "DRAFT", suggestion
+            path = root / "observed-plan.json"
+            write(path, plan)
+            collection.insert_one({"n": 1})
+            pin = connection.publish(link, path, False, None, False)["approval_digest"]
+            connection.publish(link, path, False, pin, False)
+            assert link.inspect()["state"] == "AVAILABLE"
+            report = link.run()
+            print(json.dumps(report), flush=True)
+            assert report["gate"] == "BLOCK" and report["diagnostic"]["failure_positions"] == [
+                "database_count",
+                "disagreement",
+            ]
+            collection.insert_one({"n": 2})
+            run(link, "PASS", True)
+            collection.drop()
+            run(link, "INCONCLUSIVE", True)
+        finally:
+            server.shutdown()
+            thread.join()
 
 
 def container(tmp: Path, cid: str) -> None:

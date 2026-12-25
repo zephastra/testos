@@ -49,16 +49,29 @@ def guide(link: Connection, inventory: Row, memory: Row) -> Row:
         if obj == "examples" and len(targets) == 1:
             args["target"] = targets[0]["target"]
         candidates.append(dict(arguments=args, basis=option["basis"], needs=option["needs"]))
-    if not candidates:
+    from .rule_check import guide as contract_guide
+
+    contract = contract_guide(link.bound_project())
+    if not candidates and not contract["draft_present"]:
         questions.append(
             "Which public contract, trusted tests or observable outcome can be supplied?"
         )
-    if targets:
+    if targets and not contract["draft_present"]:
         questions.append("Which target and independently specified results should be checked?")
     if inventory["signals"]["partial"]:
         questions.append("Some files were omitted. Confirm scope before claiming coverage.")
+    if contract["draft_present"]:
+        candidates.insert(
+            0,
+            dict(
+                arguments=contract["proposal"],
+                basis=["untrusted_local_draft"],
+                needs=["independent_requirement_review", "operator_approval"],
+            ),
+        )
     return dict(
         format="agent-guide/1",
+        contract=contract,
         choices=candidates,
         targets=targets,
         questions=questions,

@@ -29,6 +29,7 @@ PlanFormat = Literal[
     "agent-plan/6",
     "agent-plan/7",
     "agent-plan/8",
+    "agent-plan/9",
 ]
 PLAN_FORMATS = get_args(PlanFormat)
 
@@ -247,7 +248,7 @@ class Session:
             raise ValueError("Unmatched tool output")
         return dict(state="COMPLETED", **result)
 
-    def run(self) -> Row:
+    def run(self, *, require_fresh: bool = False) -> Row:
         def check() -> Row:
             t = self.ticket
             report = self.engine.perform(
@@ -259,8 +260,11 @@ class Session:
             )
             return self.verify(report["digest"])
 
+        executed = None
         if self.status()["state"] == "AVAILABLE":
-            local_retest.execute_once(self.root, self.req, self.auth, TOOL, check)
+            executed = local_retest.execute_once(self.root, self.req, self.auth, TOOL, check)
+        if require_fresh and (not executed or not executed.get("receipt")):
+            raise ValueError("No fresh execution receipt")
         return self.result()
 
 
@@ -294,6 +298,8 @@ async def serve(session: "Session | Connection") -> None:
         )
         descriptions["propose_test_plan"] = (
             "Choose an objective and optionally an observed GET number from the user's goal. "
+            "For a documented behavior use inspect_project.guide.contract to draft public "
+            "testos-rule.json in the workspace, then propose objective contract. "
             "Use inspect_project.guide choices. Use examples with a target index to propose "
             "boundary inputs without test files. Use reuse with a verified template asset. "
             "Use changes for affected tests or requirement with a 1-based local rule index. "

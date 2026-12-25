@@ -28,6 +28,7 @@ from .browser_case import (
     browser_survey,
 )
 from .browser_setup import browser_bind, browser_setup
+from .ci_check import ci_check
 from .client_link import link_client
 from .connection import approve, draft_export, link_serve, recheck, setup
 from .data_agent import data_agent
@@ -128,6 +129,7 @@ app.command("repair-context")(repair_context)
 app.command("review-plan")(review_plan)
 app.command("review-next")(review_next)
 app.command("project-profile")(project_profile)
+app.command("ci-check")(ci_check)
 app.command("project-history")(agent_history)
 app.command("run-regression")(agent_regression)
 app.command("approve")(approve)

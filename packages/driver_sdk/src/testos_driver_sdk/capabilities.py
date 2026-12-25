@@ -44,6 +44,20 @@ class CapabilityRegistry:
             raise ValueError("Unknown capability")
         return self._entries[name]
 
+    def observer_manifest(self, name: str) -> dict[str, str | bool | None]:
+        """Public compatibility information. Never instantiate a provider for discovery."""
+        spec = self.spec(name)
+        if spec.kind != "observer" or spec.factory is None:
+            raise ValueError("Expected a bundled observer")
+        return dict(
+            id=spec.id,
+            protocol="observer/1",
+            version=spec.version,
+            dependency=spec.dependency,
+            available=spec.installed,
+            objective=spec.objective,
+        )
+
     def resolve(self, name: str, kind: Kind, version: str = "1") -> Any:
         spec = self.spec(name)
         if spec.version != version or spec.kind != kind or not spec.factory or not spec.installed:

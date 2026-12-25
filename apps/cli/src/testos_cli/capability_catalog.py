@@ -41,6 +41,7 @@ def registry() -> CapabilityRegistry:
         "change_selection": "changes",
         "requirement_selection": "requirement",
         "expression_examples": "examples",
+        "documented_rule": "contract",
         "verified_template": "reuse",
         "api": "api",
         "managed_api_flow": "flow",

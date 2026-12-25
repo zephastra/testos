@@ -25,6 +25,7 @@ from . import (
     professional,
     project_scope,
     response_records,
+    rule_check,
     ui_report,
     ui_tour,
 )
@@ -60,6 +61,7 @@ class Plan(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     format: PlanFormat
     monitor: monitors.Mode | None = None
+    contract: rule_check.Rule | None = None
     examples: example_plan.Examples | None = None
     broker: brokers.Mode | None = None
     focus: project_scope.Focus | None = None
@@ -80,6 +82,8 @@ class Plan(BaseModel):
         origins = set()
         if self.format == "agent-plan/1" and (self.flow or self.ui and self.ui.discover):
             raise ValueError("Legacy approvals exclude managed API writes and discovery")
+        if self.contract:
+            stages.append("contract")
         if self.monitor:
             stages.append(self.monitor)
         if self.examples:
@@ -123,6 +127,8 @@ class Plan(BaseModel):
             stages.append("verification")
         if (
             not stages
+            or (self.format == "agent-plan/9") != bool(self.contract)
+            or (self.contract and (stages != ["contract"] or self.records))
             or (self.format == "agent-plan/8") != bool(self.monitor)
             or (self.monitor and (stages != [self.monitor] or self.records))
             or (self.format == "agent-plan/7") != bool(self.examples)
@@ -154,6 +160,10 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
     pins: Row = {}
     runtime: Row = {}
     subject: Row = {}
+    if plan.contract:
+        pins["contract"], subject["contract"], runtime["contract"] = rule_check.bind(
+            root, plan.contract
+        )
     if plan.monitor:
         pins[plan.monitor] = monitors.bind(root, plan.monitor)
     if plan.examples:
@@ -223,6 +233,7 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
                     "broker",
                     "examples",
                     "monitor",
+                    "contract",
                 )
                 if getattr(plan, k) is None
             },
@@ -237,6 +248,10 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
 
 def execute(root: Path, folder: Path, kind: str, plan: Plan, record: Row, runtime: Row) -> Row:
     pin = record["pins"][kind]
+    if plan.contract and kind == "contract":
+        result = rule_check.run(root, plan.contract, pin, runtime["contract"])
+        write(folder / "contract.json", result)
+        return dict(sha=fingerprint(result))
     if plan.monitor and kind == plan.monitor:
         sample = monitors.run(root, plan.monitor, pin)
         write(folder / (kind + ".json"), sample)
@@ -307,6 +322,7 @@ def observed(root: Path, folder: Path, kind: str, plan: Plan, record: Row, ref: 
         "rabbitmq",
         "kafka",
         "examples",
+        "contract",
         *monitors.DEPENDENCIES,
     }:
         data = read(folder / (kind + ".json"))
@@ -368,7 +384,9 @@ def observed(root: Path, folder: Path, kind: str, plan: Plan, record: Row, ref: 
 
 def summarize(kind: str, data: Row, plan: Plan) -> Row:
     out: Row = dict(kind=kind, gate=data["gate"])
-    if kind == "examples":
+    if kind == "contract":
+        out.update(rule_check.summary(data))
+    elif kind == "examples":
         out.update(example_plan.summary(data))
     elif kind in ("rabbitmq", "kafka", *monitors.DEPENDENCIES):
         out.update({k: data[k] for k in ("reason", "observations", "failed_limits")})

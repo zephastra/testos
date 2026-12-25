@@ -45,6 +45,7 @@ PROPOSAL = dict(
                 ),
                 "flow",
                 "regression",
+                "contract",
                 "examples",
                 "reuse",
                 "requirement",
@@ -359,6 +360,10 @@ def selection(
         from .monitors import proposal as monitor_proposal
 
         return monitor_proposal(root, cast(Mode, objective))
+    if objective == "contract":
+        from .rule_check import propose as contract_proposal
+
+        return contract_proposal(link)
     if objective == "reuse":
         from .agent_guide import reuse
 

@@ -136,6 +136,8 @@ def location(report: Row) -> Row:
             output["assertions"] = next(
                 (s.get("failures", []) for s in stage["steps"] if s["step"] == detail["step"]), []
             )
+        elif stage["kind"] == "contract":
+            output["positions"] = stage["failures"]
         elif stage["kind"] == "examples":
             output["cases"] = [f["case"] for f in stage["failures"]]
         elif stage["kind"] == "project":
@@ -296,7 +298,23 @@ def recommend(link: Connection, changes: Row) -> Row:
             continue
         seen.add(asset["rules"])
         methods = asset["methods"]
-        if "project" in methods and changes["previous_failures"]:
+        src = sources[asset["id"]]
+        if "contract" in methods:
+            from .rule_check import Rule, bind
+
+            try:
+                original = read(src.folder / "approval.json")
+                spec = Rule.model_validate(original["spec"]["contract"])
+                current, subject, _ = bind(link.bound_project(), spec)
+                if original["pins"]["contract"] != current:
+                    reason = "scope_changed"
+                elif original["subject"]["contract"] != subject:
+                    reason = "changed_rule_target"
+                else:
+                    reason = "no_proven_dependency"
+            except (*agent_kit.ERRORS, ImportError):
+                reason = "scope_changed"
+        elif "project" in methods and changes["previous_failures"]:
             reason = "prior_project_failure"
         elif changes["mode"] == "full" or changes["unresolved"] or changes["invalid_history"]:
             reason = "uncertain_impact"
@@ -304,7 +322,6 @@ def recommend(link: Connection, changes: Row) -> Row:
             reason = "changed_dependencies"
         else:
             reason = "no_proven_dependency"
-        src = sources[asset["id"]]
         ranked.append(
             dict(
                 asset=asset["id"],
@@ -314,6 +331,8 @@ def recommend(link: Connection, changes: Row) -> Row:
             )
         )
     priority = [
+        "changed_rule_target",
+        "scope_changed",
         "prior_project_failure",
         "changed_dependencies",
         "uncertain_impact",

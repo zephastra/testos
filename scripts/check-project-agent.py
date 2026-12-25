@@ -80,6 +80,42 @@ async def smoke(base, examples=False):
         replay = await invoke(2, *actions)
         assert replay["gate"] == "PASS"
         print("examples", failure["receipt"], fixed["receipt"], replay["receipt"], flush=True)
+        (source / "behavior.md").write_text("More than twenty units are required.\n")
+        (source / "testos-rule.json").write_text(
+            json.dumps(
+                dict(
+                    document="behavior.md",
+                    line=1,
+                    check=dict(
+                        kind="cases",
+                        source="logic.py",
+                        function="eligible",
+                        samples=[
+                            dict(args=[19], expected=False, range=[0, 19, 20]),
+                            dict(args=[21], expected=True),
+                        ],
+                    ),
+                )
+            )
+        )
+        module.write_text("def eligible(n): return n>=20\n")
+        discovery = await invoke(0, ("inspect_project", {}))
+        choice = discovery["guide"]["choices"][0]["arguments"]
+        assert choice == {"objective": "contract"}
+        suggestion = await invoke(1, ("propose_test_plan", choice))
+        assert suggestion["status"] == "DRAFT", suggestion
+        cli("review-next", inputs=b"y\ny\ny\n")
+        failed = await invoke(2, *actions)
+        assert (
+            failed["gate"] == "BLOCK" and failed["diagnostic"]["failure_positions"][0]["case"] == 2
+        )
+        assert "behavior.md" not in json.dumps(failed)
+        module.write_text("def eligible(n): return n>20\n")
+        await invoke(0, ("propose_retest", {}))
+        cli("review-next", inputs=b"y\n")
+        repaired = await invoke(1, *actions)
+        assert repaired["gate"] == "PASS"
+        print("contract", failed["receipt"], repaired["receipt"], flush=True)
         return
 
     (source / "README.md").write_text("Credit must match the approved total.\n")

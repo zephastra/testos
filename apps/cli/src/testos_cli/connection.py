@@ -124,6 +124,12 @@ def explain(report: Row) -> Row:
                         category="api_contract" if step["status"] == "BLOCK" else "api_observation",
                     )
                     break
+        elif kind == "contract":
+            detail.update(
+                category="rule_mismatch" if stage["gate"] == "BLOCK" else "incomplete_rule",
+                failure_positions=stage["failures"],
+                scope=stage["scope"],
+            )
         elif kind == "examples":
             detail.update(
                 category="example_mismatch" if stage["gate"] == "BLOCK" else "incomplete_examples",
@@ -206,6 +212,13 @@ def guidance(report: Row) -> Row:
         action = (
             "Review the reported sample positions with testos repair-context locally. "
             "Preserve the public expected results and request propose_retest after a fix."
+        )
+    if diagnostic.get("method") == "contract":
+        action = (
+            "Check the cited requirement and mismatched positions locally with repair-context. "
+            "Preserve the original expectations and request propose_retest after a fix."
+            if report["gate"] == "BLOCK"
+            else "Resolve missing observations before retesting. Business behavior is unverified."
         )
     if diagnostic.get("method") == "flow":
         if diagnostic["category"] == "recovery_required":

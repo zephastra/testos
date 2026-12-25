@@ -103,6 +103,34 @@ def evidence(link: connection.Connection, receipt: str = "") -> Row:
             for facts in (raw["facts"], raw["facts"].get("replay", {}))
             if "files" in facts
         ]
+    if "contract" in session.ticket.get("methods", []):
+        record = agent_plan.verified(session.folder, report["receipt"])
+        rule = record["spec"]["contract"]
+        data = agent_plan.observed(
+            link.bound_project(),
+            session.folder,
+            "contract",
+            agent_plan.Plan.model_validate(record["spec"]),
+            record,
+            read(session.folder / "receipt.json")["sources"]["contract"],
+        )
+        output.update(
+            citation={k: rule[k] for k in ("document", "line", "quote")},
+            original=record["subject"]["contract"],
+        )
+        if "rows" in data:
+            failed = [
+                dict(case=i, **r)
+                for i, r in enumerate(data["rows"], 1)
+                if r["result"] == "MISMATCH"
+            ]
+            output.update(
+                target=record["pins"]["contract"]["target"],
+                failures=failed,
+                smallest_observed=min(failed, key=lambda r: len(json.dumps(r["input"]))),
+            )
+        else:
+            output["observation"] = data
     if "examples" in session.ticket.get("methods", []):
         record = agent_plan.verified(session.folder, report["receipt"])
         spec = record["spec"]["examples"]

@@ -82,6 +82,7 @@ def complete(link: connection.Connection, request: Row, reply: Row) -> Row:
     objective = reply["objective"]
     if "loopback_origin" in reply["missing"] and objective in {
         "flow",
+        "contract",
         "sequence",
         "discover",
         "expand",
@@ -97,6 +98,8 @@ def complete(link: connection.Connection, request: Row, reply: Row) -> Row:
         write(link.root / "target.json", dict(connection=link.pin, origin=origin))
         typer.echo("已绑定本机目标，请让助手重新提出计划。")
         raise typer.Exit()
+    if objective == "contract":
+        raise ValueError("Complete the local rule proposal first")
     if objective == "examples":
         from .example_plan import complete as complete_examples
 
@@ -139,7 +142,25 @@ def show_scope(review: Row, details: bool) -> None:
     spec = review.get("spec", {})
     flow = spec.get("flow") or spec.get("sequence")
     typer.echo("\n本次执行范围")
-    if mode := spec.get("monitor"):
+    if contract := spec.get("contract"):
+        typer.echo("请独立确认原始需求和预期。仅核对下列范围，不能证明整个项目正确。")
+        typer.echo(json.dumps(contract, ensure_ascii=False, indent=2))
+        if contract["check"]["kind"] == "count":
+            from . import monitors
+
+            monitor = monitors.configured(Path(review["project"]), "mongodb")
+            if (
+                fingerprint(monitor.model_dump())
+                != review["pins"]["contract"]["monitor"]["profile"]
+            ):
+                raise ValueError("Changed database observation")
+            typer.echo("仅限无副作用的本机 GET 和 MongoDB 顺序计数，需使用静止的隔离副本。")
+            typer.echo(monitor.model_dump_json())
+            typer.echo(json.dumps(review["pins"]["contract"]["api"]["spec"], ensure_ascii=False))
+        else:
+            typer.echo("仅解释受限表达式，不导入项目。")
+            typer.echo(json.dumps(review["pins"]["contract"]["target"], ensure_ascii=False))
+    elif mode := spec.get("monitor"):
         from . import monitors
 
         cfg_monitor = monitors.configured(Path(review["project"]), mode)
@@ -283,6 +304,14 @@ def review_next(
         if not retry and reply["objective"] in ("changes", "requirement"):
             if verification["subject"]["suite"] != reply["scope"]:
                 raise ValueError("Changed test selection")
+        if not retry and reply["objective"] == "contract":
+            if (
+                fingerprint(
+                    [plan, verification["pins"]["contract"], verification["subject"]["contract"]]
+                )
+                != reply["scope"]
+            ):
+                raise ValueError("Contract scope changed")
         if not retry and reply["objective"] == "examples":
             if (
                 fingerprint(
@@ -299,6 +328,8 @@ def review_next(
             ):
                 raise ValueError("Target changed")
         show_scope(verification, details)
+        if verification.get("spec", {}).get("contract") and not retry:
+            typer.confirm("已对照独立需求核实上述规则和全部样本预期？", default=False, abort=True)
         typer.echo("助手可读取检查状态、差异位置和凭据摘要。")
         typer.confirm("仅批准本次执行，十分钟内有效？", default=False, abort=True)
         if current_request(link)[0] != item or (
@@ -307,7 +338,7 @@ def review_next(
             raise ValueError("Proposal changed during review")
         connection.publish(link, path, retry, preview["approval_digest"], False, source=source)
         typer.echo("已批准一次。请让助手重新检查授权并运行测试。")
-    except typer.BadParameter:
+    except (typer.Exit, typer.BadParameter):
         raise
     except (*agent_kit.ERRORS, csv.Error) as exc:
         raise typer.BadParameter(
