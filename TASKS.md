@@ -6,6 +6,9 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7、W4.EXT [共用授权、三种客户端配置与状态核验](docs/implementation-status.md#w4-agent-kit)。可保留原始失败、审核补丁、复用计划复测。已核对真实 Codex、受控响应驱动的 OpenClaw、WorkBuddy 配置的协议调用及本机并发写入对照。
+- [ ] W4.P7 [客户端实机复核](docs/agent-kit.md)。待 WorkBuddy 操作者在自己的客户端启用本机配置，跑通示例并核对凭据。保留 Codex 附加事件 REVIEW，OpenClaw 真实模型决策未验。
+
 - [x] W4.P3 / P5 / P7、W4.EXT [多文件命令行任务、助手修复提议及原计划复测](docs/implementation-status.md#w4-cli-repair)。一个未经故障注入的公开发布包在三组输入上发生同一种静默文本损坏。真实 Codex 提案经复核仅应用到本机一次性副本，六项复测通过。客户端附带事件归因仍为 REVIEW。
 - [x] W4.P4 / P9 [本机浏览器请求记录投影与静态目录建议](docs/implementation-status.md#w4-cli-repair)。无需手工删除每条记录中的额外字段。两套已有副本的环境声明各少一项，权限和独立判据仍需审核。首次接入总量仍待实测。
 

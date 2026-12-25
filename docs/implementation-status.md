@@ -1,5 +1,21 @@
 # TestOS 实现状态
 
+<a id="w4-agent-kit"></a>
+
+### 2026-12-25 · W4.P3 / P5 / P7、W4.EXT · 共用的本机测试与复测
+
+[试用入口](agent-kit.md) · [回归样例](../tests/unit/test_agent_kit.py) · [授权与回退](adr/0052-local-recovery-and-retest.md)。Windows、Python 3.12.11、MCP stdio。运行 `testos agent-kit` 生成三份客户端配置，共享一次授权。核对首次失败后用 `agent-retest` 在新目录重新预览并批准。原有命令及凭据仍可使用。
+
+| 范围 | 实际结果 | 验收边界 |
+| --- | --- | --- |
+| Codex CLI 0.180.0-alpha.5.1 | 实际调用 inspect_test、run_test、test_result，三组请求及响应摘要与本机核对一致。两行金额互换得到 BLOCK | 客户端有五条连接错误事件及三条附带工具事件，严格客户端验收 REVIEW |
+| OpenClaw 2026.12.20 | 本机客户端发现并调用三个工具，核实同一两行异常与只执行一次 | 本机脚本提供工具选择，外部模型决策 NOT_RUN。临时安装报告原生文件监控不可用，使用轮询 |
+| WorkBuddy | 用生成的配置启动真实 MCP stdio 服务，测试任务可调用，重连复读原结果 | 未操作个人配置或桌面会话，客户端实机 NOT_RUN |
+| 隔离脚本与复测 | 本机 WSL Ubuntu 与 rootless Podman，Python MCP 客户端依次读取三种配置。原版 jsonexport 跨块样例首行文本变化，BLOCK。单独导出草案，核对并应用到副本后原判据复测 PASS。两次清理 VERIFIED | 复用已审核的上轮修改，无新模型修复或新缺陷 |
+| 状态一致性 | 检出合计不变的行值变动、外键异常、目录和文件增删改。两个线程实际重叠写 SQLite，过期读后写导致丢失一次更新为 BLOCK，原子更新 PASS。无重叠或证据不匹配为 INCONCLUSIVE | 首次 Windows 低精度计时使两个对照均未能确认，改用高精度计时后复验。仅限受信测试程序和静态副本 |
+
+默认回归 1010 通过、228 跳过，含 Chromium 的定向检查另外 329 项通过，两次运行有重叠。Ruff 与 mypy 通过。脱敏汇总保存在本机 work/w104 下，含 client1/client.json、oc1.log、trial1/summary.json、fast.log、fast-2.log、final.log 和 browser-final.log。无生产数据、外部客户环境或全机监控验收。W4.P4 / P9 首次接入总量与第三套环境的前提仍未满足。
+
 <a id="w4-cli-repair"></a>
 
 ### 2026-12-25 · W4.P3 / P5 / P7、W4.EXT、W4.P4 / P9 · 未修改的开源命令行程序与真实助手提案

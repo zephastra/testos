@@ -42,6 +42,7 @@ uv run --locked testos agent-check ../testos-order-demo
 
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
+| 让 Codex、WorkBuddy 或 OpenClaw 运行测试并复测 | [生成本机 MCP 配置](docs/agent-kit.md)，用一份已批准的计划检查 CSV、JSON 接口、隔离脚本、目录或 SQLite 数据，保留原始失败。 |
 | 在 Codex 或 WorkBuddy Code 中接收测试反馈 | 按照[项目级 Hook 试用指南](docs/agent-quickstart.md)新建独立目录。使用 WorkBuddy 时改用 `--agent workbuddy`。请先审核 Hook 再启用。只有 `manual` 记录时，客户端自动触发仍待验证。 |
 | 让 MCP 客户端调用 TestOS | [配置限定范围的回归工具](docs/regressions-and-integrations.md)，查看已批准的用例、提交回放并读取结果。 |
 | 开发时持续检查改动 | 运行 `uv run --locked testos watch ../my-project`。详见[检查范围与退出码](docs/local-checks.md)。 |

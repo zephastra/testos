@@ -1,5 +1,7 @@
 # 用 Codex 或 WorkBuddy Code 试跑 TestOS
 
+如需主动调用数据检查、目录与数据库对比或复测，请用[三种客户端共用的 MCP 入口](agent-kit.md)。下文的 Stop Hook 仅用于编辑结束时的项目反馈。
+
 从已安装本项目依赖的 TestOS 仓库运行。任选一个客户端，使用全新的目录。试用命令会初始化独立 Git 仓库、创建本地初始提交、写入所选项目的 Stop 配置并生成第一份报告。
 
 ```powershell
