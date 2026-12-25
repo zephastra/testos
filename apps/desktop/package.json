@@ -1,1 +1,1 @@
-{"name":"@testos/desktop","private":true,"version":"0.2.0-alpha.1","devDependencies":{"esbuild":"0.25.12","prettier":"3.6.2"},"scripts":{"build":"node build.cjs"}}
+{"name":"@testos/desktop","private":true,"version":"0.2.0-alpha.2","devDependencies":{"esbuild":"0.25.12","prettier":"3.6.2"},"scripts":{"build":"node build.cjs"}}

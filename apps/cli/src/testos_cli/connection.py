@@ -14,7 +14,7 @@ from uuid import uuid4
 import typer
 
 from . import agent_kit, data_check, professional
-from .agent_profiles import profiles
+from .agent_profiles import installed_launcher, profiles
 from .local_retest import read, write
 from .project_scan import fingerprint
 
@@ -341,6 +341,14 @@ def setup(
         link = operator(root)
         if project and project.resolve() != link.project:
             raise ValueError("Different project")
+        snippets = root
+        if installed_launcher() and "TestOS-MCP.exe" not in (root / CLIENTS["codex"]).read_text(
+            "utf8"
+        ):
+            snippets = root / "stable-connector"
+            if not snippets.exists():
+                snippets.mkdir(mode=0o700)
+                profiles(snippets, ["agent-link-serve", str(root), fingerprint(read(root / LINK))])
         hints = [
             name for name in CLIENTS if shutil.which(name) or (Path.home() / ("." + name)).is_dir()
         ]
@@ -348,7 +356,9 @@ def setup(
             project=str(link.project),
             connection=str(root),
             client_hints=hints,
-            snippets=CLIENTS,
+            snippets={
+                name: str((snippets / file).relative_to(root)) for name, file in CLIENTS.items()
+            },
             state=link.result()["state"],
             discovery=link.inspect_project(),
         )
@@ -367,8 +377,10 @@ def setup(
     ).lower()
     if name not in CLIENTS:
         raise typer.BadParameter("Choose codex, workbuddy or openclaw")
-    typer.echo(f"将以下内容合并到客户端的 MCP 配置，保留其他设置。文件为 {root / CLIENTS[name]}")
-    typer.echo((root / CLIENTS[name]).read_text(encoding="utf8"))
+    if snippets != root:
+        typer.echo("升级后请一次性替换客户端的 testos 条目并重新连接。旧配置已保留。")
+    typer.echo(f"请合并至客户端 MCP 配置并保留其他设置。文件为 {snippets / CLIENTS[name]}")
+    typer.echo((snippets / CLIENTS[name]).read_text(encoding="utf8"))
     if info["state"] in {"NEEDS_APPROVAL", "EXPIRED"}:
         approve(None, connection, None, True)
     elif info["state"] == "COMPLETED":

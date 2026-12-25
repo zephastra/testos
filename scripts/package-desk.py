@@ -11,12 +11,18 @@ from importlib import metadata
 from pathlib import Path
 
 from package_agent import include_agent
+from testos_cli.desktop_update import VERSION
 from testos_cli.model_lab import fixture, implementation
 
 root = Path(__file__).resolve().parents[1]
 base = Path(sys.base_prefix)
 out = root / "work" / ("TestOS-Local-" + str(time.time_ns()))
 out.mkdir(parents=True)
+desktop_root = root / "apps/desktop"
+for metadata_file in ("package.json", "src-tauri/tauri.conf.json"):
+    if json.loads((desktop_root / metadata_file).read_text("utf-8"))["version"] != VERSION:
+        raise ValueError("Desktop version mismatch")
+(out / "version.txt").write_text(VERSION, encoding="ascii")
 runtime = out / "runtime"
 runtime.mkdir()
 for name in ("python.exe", "LICENSE.txt"):

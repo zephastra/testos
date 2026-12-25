@@ -48,8 +48,16 @@ fn run_bridge(mut request: Value) -> Result<Value, String> {
         request["smoke"] = json!(smoke());
     }
     let mut cmd = Command::new(root.join("runtime/python.exe"));
+    if request["op"] == "update" {
+        if smoke() {
+            return Ok(Value::Null);
+        }
+        request["parent"] = json!(std::process::id());
+        cmd.args(["-I", "-B", "-X", "utf8", "-m", "testos_cli.desktop_update"]);
+    } else {
+        cmd.args(["-I", "-B", "-X", "utf8", "-S", "bridge.py"]);
+    }
     cmd.current_dir(&root)
-        .args(["-I", "-B", "-X", "utf8", "-S", "bridge.py"])
         .creation_flags(0x08000000)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

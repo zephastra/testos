@@ -1,3 +1,14 @@
+.desktop-updates { display:grid; gap:14px; margin-bottom:20px; overflow-wrap:anywhere }
+.desktop-updates h2 { margin:0 0 5px }
+.desktop-updates small { color:var(--muted); font-size:13px }
+.update-line,.update-options {display:flex;align-items:center;flex-wrap:wrap; gap:16px}
+.update-line {justify-content:space-between}
+.update-options label {display:flex;align-items:center;gap:8px;cursor:pointer}
+.update-options input[type=checkbox] {width:16px;height:16px;accent-color:var(--accent)}
+.update-release {border:1px solid var(--border);padding:16px;border-radius:12px}
+.update-release p {white-space:pre-wrap}
+.update-release details {margin-top:12px}
+.update-error {color:var(--danger)}
 .desk {
   max-width: 1170px;
   margin: auto;

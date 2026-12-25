@@ -25,6 +25,26 @@ class DesktopSetup {
     static string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Programs","TestOS");
     static string menu = Environment.GetFolderPath(Environment.SpecialFolder.Programs);
     static bool verify = false;
+    const string Connector = "TestOS-MCP.exe";
+    static bool OwnConnector(string file) {
+        using (var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("connector"))
+            return File.Exists(file) && HashFile(file)==Hash(stream);
+    }
+    static void PutConnector() {
+        string file = Child(root,Connector);
+        if (OwnConnector(file)) return;
+        string stamp = Child(root,Connector+".sha256");
+        if (File.Exists(file) && (!File.Exists(stamp) || File.ReadAllText(stamp)!=HashFile(file)))
+            throw new IOException("连接器已变更，保留原文件，停止更新。");
+        string tmp = Child(root,Path.GetRandomFileName());
+        try {
+            using (var input=Assembly.GetExecutingAssembly().GetManifestResourceStream("connector"))
+            using (var output=new FileStream(tmp,FileMode.CreateNew)) input.CopyTo(output);
+            Atomic(tmp,file);
+            File.WriteAllText(tmp,HashFile(file));
+            Atomic(tmp,stamp);
+        } finally { File.Delete(tmp); }
+    }
 
     static string Hash(Stream stream) {
         using (var sha = new SHA256Cng())
@@ -120,7 +140,8 @@ class DesktopSetup {
         if (verify) return;
         using (var key = Registry.CurrentUser.CreateSubKey(Registration)) {
             key.SetValue("DisplayName","TestOS");
-            key.SetValue("DisplayVersion",VersionOf(exe).Substring("TestOS-Local-".Length));
+            string version = Child(Path.GetDirectoryName(exe),"version.txt");
+            key.SetValue("DisplayVersion", File.Exists(version) ? File.ReadAllText(version).Trim() : VersionOf(exe).Substring("TestOS-Local-".Length));
             key.SetValue("InstallLocation",root);
             key.SetValue("DisplayIcon",exe);
             key.SetValue("UninstallString","\""+Child(root,Manager)+"\" --uninstall");
@@ -190,6 +211,12 @@ class DesktopSetup {
             if (!Directory.EnumerateFileSystemEntries(item.Key).Any()) Directory.Delete(item.Key);
         }
         foreach (string name in new[]{"TestOS","TestOS Previous","TestOS Rollback"}) File.Delete(Link(name));
+        string connector = Child(root,Connector);
+        if (OwnConnector(connector)) {
+            string stamp = Child(root,Connector+".sha256");
+            if (File.Exists(stamp) && File.ReadAllText(stamp)==HashFile(connector)) File.Delete(stamp);
+            File.Delete(connector);
+        }
         File.Delete(Child(root,Manager));
         if (!verify) Registry.CurrentUser.DeleteSubKey(Registration,false);
         if (Directory.EnumerateFileSystemEntries(root).Any()) return true;
@@ -198,7 +225,7 @@ class DesktopSetup {
     }
 
 #if !MANAGER
-    static string Install(string build) {
+    static string Install(string build, string priorZip=null) {
         NoLink(root);
         NoLink(menu);
         Directory.CreateDirectory(root);
@@ -211,7 +238,7 @@ class DesktopSetup {
         Directory.CreateDirectory(stage);
         try {
             var files = new Dictionary<string,string>(StringComparer.OrdinalIgnoreCase);
-            using (var data = Assembly.GetExecutingAssembly().GetManifestResourceStream("package"))
+            using (Stream data = priorZip!=null ? File.OpenRead(priorZip) : Assembly.GetExecutingAssembly().GetManifestResourceStream("package"))
             using (var zip = new ZipArchive(data,ZipArchiveMode.Read)) {
                 foreach (var entry in zip.Entries) {
                     if (entry.Name.Length==0) continue;
@@ -231,6 +258,7 @@ class DesktopSetup {
             } else {
                 Directory.Move(stage,version);
             }
+            if (priorZip==null) PutConnector();
             string tmp = Child(root,"manager-"+Guid.NewGuid().ToString("N")+".tmp");
             try {
                 using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream("manager"))
@@ -244,13 +272,14 @@ class DesktopSetup {
             if (Directory.Exists(stage)) Directory.Delete(stage,true);
         }
     }
-    static int Verify() {
+    static int Verify(string priorZip=null) {
         verify = true;
         string scratch = Path.Combine(Path.GetTempPath(),"tos-"+Path.GetRandomFileName());
         root = Path.Combine(scratch,"versions");
         menu = Path.Combine(scratch,"menu");
         try {
-            string prior = Install("TestOS-Local-0");
+            string prior = Install("TestOS-Local-0",priorZip);
+            string priorHash = HashFile(prior);
             string latest = Install(Build);
             Install(Build);
             if (!Same(Target(Link("TestOS Previous")),prior) || !Same(Target(Link("TestOS")),latest)) return 2;
@@ -258,6 +287,8 @@ class DesktopSetup {
             if (!Same(Target(Link("TestOS")),prior) || !Same(Target(Link("TestOS Previous")),latest)) return 3;
             Rollback();
             if (!Same(Target(Link("TestOS")),latest)) return 4;
+            if (!OwnConnector(Child(root,Connector)) || HashFile(prior)!=priorHash ||
+                !File.Exists(Child(Path.GetDirectoryName(latest),"version.txt"))) return 9;
             string edited = Path.Combine(Path.GetDirectoryName(prior),"bridge.py");
             File.AppendAllText(edited,"# test marker");
             try { Rollback(); return 5; } catch(IOException) { }
@@ -284,7 +315,7 @@ class DesktopSetup {
         AppContext.SetSwitch("Switch.System.IO.BlockLongPaths", false);
         try {
 #if MANAGER
-            if (args.Length!=1) return 8;
+            if (args.Length!=1 && !(args.Length==2 && args[0]=="--rollback")) return 8;
             if (args[0]=="--uninstall" && Same(Self,Path.Combine(root,Manager))) {
                 // Windows locks the running binary. Run a small temporary copy so the
                 // installed manager can also be removed. Confirmation happens in the copy.
@@ -295,14 +326,27 @@ class DesktopSetup {
             }
 #else
             if (args.Length==1 && args[0]=="--verify") return Verify();
+            if (args.Length==2 && args[0]=="--verify-upgrade") return Verify(args[1]);
 #endif
+            bool restart = args.Length==2 && (args[0]=="--upgrade" || args[0]=="--rollback");
+            if (restart) {
+                int pid = Int32.Parse(args[1]);
+                try {
+                    using (var parent=Process.GetProcessById(pid)) {
+                        if (VersionOf(parent.MainModule.FileName)=="" || !parent.WaitForExit(30000))
+                            throw new IOException("请退出 TestOS 后重试。");
+                    }
+                } catch (ArgumentException) { }
+            }
             using (var mutex = new Mutex(false,@"Local\TestOS-setup")) {
                 if (!mutex.WaitOne(0)) throw new IOException("已有安装或维护任务正在运行。");
                 try {
 #if MANAGER
                     if (args[0]=="--rollback") {
-                        if (!Confirm("将上一版本设为默认版本？\n仅切换程序，个人配置和报告不会回滚。")) return 0;
+                        if (!restart && !Confirm("将上一版本设为默认版本？\n仅切换程序，个人配置和报告不会回滚。")) return 0;
+                        EnsureClosed();
                         Rollback();
+                        if (restart) { Process.Start(Target(Link("TestOS"))); return 0; }
                         MessageBox.Show("已切换默认版本。通过开始菜单打开 TestOS。","TestOS");
                     } else if (args[0]=="--uninstall") {
                         if (!Confirm("卸载 TestOS 的已管理版本？\n个人设置、项目、历史报告和修改过的文件将保留。\n"+root)) return 0;
@@ -310,9 +354,11 @@ class DesktopSetup {
                         MessageBox.Show("已卸载 TestOS，保留个人数据。"+(remaining?"\n另有变更文件或旧版本保留在 "+root:""),"TestOS");
                     } else return 8;
 #else
-                    if (args.Length!=0) return 8;
-                    if (!Confirm("为当前用户安装或更新 TestOS？\n"+root+"\n保留旧版本和个人设置。需要 Microsoft Edge WebView2。")) return 0;
-                    Install(Build);
+                    if (args.Length!=0 && !restart) return 8;
+                    if (!restart && !Confirm("为当前用户安装或更新 TestOS？\n"+root+"\n保留旧版本和个人设置。需要 Microsoft Edge WebView2。")) return 0;
+                    EnsureClosed();
+                    string active = Install(Build);
+                    if (restart) { Process.Start(active); return 0; }
                     MessageBox.Show("安装完成。请从开始菜单打开 TestOS。"+
                         (File.Exists(Link("TestOS Rollback"))?"\nTestOS Previous 打开上一版，TestOS Rollback 切换默认版本。":""),"TestOS");
 #endif

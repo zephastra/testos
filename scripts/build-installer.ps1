@@ -6,7 +6,7 @@ if ($name -notmatch '^TestOS-Local-[0-9]+$') { throw "Expected packaged desktop"
 $base = Join-Path (Split-Path $path) ($name.Replace('Local','Setup'))
 $required = @('TestOS.exe','modules','runtime','bridge.py','cloud.py','local_models.py',
     'node-catalog.json','testos_cli.agent_hook.py')
-$required += @('testos.cmd','TestOS-Connect.cmd','LICENSE','START-HERE.md')
+$required += @('version.txt','testos.cmd','TestOS-Connect.cmd','LICENSE','START-HERE.md')
 $allowed = $required + @('example','project-example','mutation-example')
 foreach ($file in Get-ChildItem -LiteralPath $path -Force) {
     if ($file.Name -notin $allowed) {throw "Unexpected file in package $file"}
@@ -28,6 +28,10 @@ $opts = @('/nologo','/target:winexe','/platform:x64','/r:System.IO.Compression.d
     "/win32icon:$icon")
 $installer = "$base.exe"
 (Get-Content "$PSScriptRoot/DesktopSetup.cs" -Raw -Encoding UTF8).Replace("BUILD_ID",$name) | Set-Content $src -Encoding utf8BOM
+$launcher = Join-Path $PSScriptRoot 'DesktopLauncher.cs'
+& $csc /nologo /target:exe /platform:x64 /r:Microsoft.CSharp.dll "/win32icon:$icon" "/out:$base.mcp.exe" $launcher
+if ($LASTEXITCODE) { throw "MCP launcher build failed" }
+$opts += "/resource:$base.mcp.exe,connector"
 & $csc @opts /define:MANAGER "/out:$base.manager.exe" $src
 if ($LASTEXITCODE) { throw "Maintenance utility build failed" }
 $archive = "$base-$([guid]::NewGuid().ToString('N')).zip"
