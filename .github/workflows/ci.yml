@@ -75,6 +75,10 @@ jobs:
         run: uv run mypy packages apps drivers testing
       - name: Test
         run: uv run pytest
+      - name: Verify optional offline OpenAPI examples and local CI handoff
+        run: |
+          uv run --no-sync --with "schemathesis==4.36.5" python -m pytest -q \
+            tests/unit/test_journey.py::test_schema_plugin tests/unit/test_rule_check.py::test_ci_junit
 
   database-integration:
     name: PostgreSQL migrations and storage

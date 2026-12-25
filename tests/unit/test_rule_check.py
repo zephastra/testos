@@ -288,3 +288,37 @@ def test_plugin_preview(link):
     saved = path.read_bytes()
     observer_plugins.manage(link.project, "disable", name, preview=True)
     assert path.read_bytes() == saved
+
+
+def test_ci_junit(link):
+    import xml.etree.ElementTree as xml
+
+    source = rules(link)
+    cli = CliRunner()
+    argv = ["ci-check", "--connection", str(link.root), "--junit"]
+
+    def check(args, code):
+        result = cli.invoke(app, args)
+        assert result.exit_code == code, result.output
+        root = xml.fromstring(result.output)
+        assert root.get("failures") == str(int(code == 1))
+        assert root.get("errors") == str(int(code == 2))
+        assert (root.find("testcase/system-out") is None) == (code == 2)
+        assert "spec.md" not in result.output and str(source) not in result.output
+
+    check(argv, 2)
+    for i in (1, 0):
+        if i:
+            submit(link)
+        else:
+            source.write_text(source.read_text().replace("> ", ">= "))
+            submit(link, "propose_retest")
+        assert (
+            cli.invoke(
+                app, ["review-next", "--connection", str(link.root)], input="y\ny\ny\n"
+            ).exit_code
+            == 0
+        )
+        args = [*argv, "--plan-pin", link.inspect()["plan"]]
+        check(args, i)
+        check(args, 2)

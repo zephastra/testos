@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import xml.etree.ElementTree as xml
 from pathlib import Path
 
 import typer
@@ -10,16 +11,40 @@ import typer
 from . import agent_kit, connection
 
 
+def junit_summary(gate: str, receipt: str = "") -> str:
+    """One XML test per approved run, with no project paths, inputs or response data."""
+    failed = gate == "BLOCK"
+    incomplete = not failed and gate != "PASS"
+    suite = xml.Element(
+        "testsuite",
+        name="TestOS",
+        tests="1",
+        failures=str(int(failed)),
+        errors=str(int(incomplete)),
+    )
+    case = xml.SubElement(suite, "testcase", classname="testos.approved", name="approved plan")
+    if failed:
+        xml.SubElement(case, "failure", message="BLOCK")
+    if incomplete:
+        xml.SubElement(case, "error", message="INCONCLUSIVE")
+    if receipt:
+        xml.SubElement(case, "system-out").text = "receipt=" + receipt
+    return xml.tostring(suite, encoding="unicode")
+
+
 def ci_check(
     project: Path | None = None,
     connection_path: Path | None = typer.Option(None, "--connection"),
     plan_pin: str | None = None,
+    junit: bool = typer.Option(False, "--junit", help="Emit one JUnit result for a pinned check."),
 ) -> None:
     """Print change impact only, or consume an explicitly pinned local approval once."""
     try:
         if not project and not connection_path:
             raise ValueError("Choose a project")
         link = connection.selected(connection_path, project)
+        if junit and not plan_pin:
+            raise ValueError("A dry run cannot produce a test result")
         if plan_pin is None:
             impact = link.analyze_changes()
             typer.echo(
@@ -37,8 +62,15 @@ def ci_check(
         report = current.run(require_fresh=True)
         if report["state"] != "COMPLETED":
             raise ValueError("Missing receipt")
-        typer.echo(json.dumps(dict(mode="approved", plan=plan_pin, result=report)))
+        typer.echo(
+            junit_summary(report["gate"], report["receipt"])
+            if junit
+            else json.dumps(dict(mode="approved", plan=plan_pin, result=report))
+        )
     except (*agent_kit.ERRORS, ImportError):
+        if junit:
+            typer.echo(junit_summary("INCONCLUSIVE"))
+            raise typer.Exit(2) from None
         typer.echo(
             json.dumps(
                 dict(

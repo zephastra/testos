@@ -1,0 +1,34 @@
+name: TestOS local approved plan
+on:
+  workflow_dispatch:
+    inputs:
+      plan_pin:
+        description: Full SHA-256 of the locally approved plan
+        required: true
+        type: string
+
+permissions: {}
+jobs:
+  verify:
+    if: github.ref_protected
+    runs-on: [self-hosted, linux, testos-isolated]
+    environment: testos-reviewed
+    timeout-minutes: 8
+    steps:
+      - name: Check the existing single-use grant
+        shell: bash
+        env:
+          PLAN_PIN: ${{ inputs.plan_pin }}
+        run: |
+          set -eu
+          [[ "$PLAN_PIN" =~ ^[0-9a-f]{64}$ ]]
+          cd "$RUNNER_TEMP"
+          testos ci-check --connection "${TESTOS_CONNECTION:?}" --plan-pin "$PLAN_PIN" --junit > "$RUNNER_TEMP/testos-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}.xml"
+      - name: Preserve the sanitized result
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: testos-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/testos-${{ github.run_id }}-${{ github.run_attempt }}.xml
+          if-no-files-found: error
+          retention-days: 7
