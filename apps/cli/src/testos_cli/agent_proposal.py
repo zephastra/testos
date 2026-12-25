@@ -1,0 +1,290 @@
+"""Read-only suggestions for a coding assistant and a matching local draft writer."""
+
+import csv
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import typer
+from testos_gui.tour import Tour
+
+from . import agent_kit, connection, local_plan, professional
+from .local_retest import write
+from .project_scan import fingerprint
+
+Row = dict[str, Any]
+CHOICES = (
+    "auto",
+    "project",
+    "api",
+    "ui",
+    "web",
+    "load",
+    "soak",
+    "form",
+    "verification",
+    "data",
+    "state",
+)
+PROPOSAL = dict(
+    type="object",
+    additionalProperties=False,
+    properties=dict(
+        objective=dict(type="string", enum=list(CHOICES)),
+        get_step=dict(type="integer", minimum=1, maximum=8),
+    ),
+)
+
+
+def propose(
+    root: Path,
+    objective: str = "auto",
+    get_step: int | None = None,
+    *,
+    origin: str = "",
+    page: str = "/",
+    marker: str = "",
+    users: int | None = None,
+    seconds: int | None = None,
+    p95_ms: int | None = None,
+    ref: str = "",
+    spec: Path | None = None,
+    reference: str = "",
+    candidate: str = "",
+    key: str = "",
+    repeated: str = "",
+    database: str = "",
+    table_key: list[str] | None = None,
+    workers: int | None = None,
+    save: bool = False,
+) -> Row:
+    from .agent_plan import Plan
+
+    if objective not in CHOICES or (
+        get_step is not None
+        and (type(get_step) is not int or not 1 <= get_step <= 8 or objective not in ("web", "api"))
+    ):
+        raise ValueError("Select an observed GET in an API plan")
+    scan = local_plan.prepare(root, origin, page, spec=spec)
+    inventory = scan["inventory"]
+    contracts = scan["contracts"]
+    single = len(contracts) == 1 and "select_one_spec" not in scan["gaps"]
+    steps = contracts[0]["steps"] if single else []
+    choices = []
+    if inventory["tests"]:
+        choices.append("project")
+    if steps:
+        choices.append("api")
+    if objective == "auto":
+        if len(choices) == 1:
+            objective = choices[0]
+    if (
+        (
+            objective not in ("load", "soak")
+            and (marker or users is not None or seconds is not None or p95_ms is not None)
+        )
+        or (objective not in ("form", "verification") and ref)
+        or (objective not in ("data", "state") and (reference or candidate))
+        or (objective != "data" and key)
+        or (objective != "state" and (repeated or database or table_key or workers is not None))
+        or (objective not in ("ui", "api", "web", "load", "soak") and origin)
+        or (objective not in ("api", "web") and spec)
+        or (objective == "api" and page != "/")
+    ):
+        raise ValueError("Options do not match the selected objective")
+    missing: list[str] = []
+    review: list[str] = []
+    recipe: Row = dict(format="agent-plan/1")
+    if "partial_inventory" in scan["gaps"]:
+        review.append("partial_inventory")
+    if objective == "auto":
+        missing.append("select_objective")
+    if objective == "project":
+        if not inventory["tests"]:
+            missing.append("recognized_project_tests")
+        recipe["project"] = True
+        review.append("trusted_code_and_selected_project_tests")
+    if objective in ("ui", "web", "api", "load", "soak") and not origin:
+        missing.append("loopback_origin")
+    if objective in ("web", "api"):
+        if not steps:
+            missing.append(
+                "select_one_spec" if "select_one_spec" in scan["gaps"] else "inline_openapi_get"
+            )
+        if get_step is not None and get_step > len(steps):
+            raise ValueError("No such GET")
+        if steps:
+            recipe["api"] = dict(
+                origin=origin, steps=steps if get_step is None else [steps[get_step - 1]]
+            )
+        review.append("get_routes_and_required_types_only")
+        if "partial_api_scope" in scan["gaps"]:
+            review.append("omitted_operations")
+    if objective in ("web", "ui"):
+        if origin:
+            recipe["ui"] = Tour(origin=origin, pages=[page], pixels=True).model_dump(mode="json")
+        review.append("fixed_page_and_local_screenshots_only")
+    if objective in ("load", "soak"):
+        if not marker:
+            missing.append("public_response_marker")
+        if users is None:
+            missing.append("users")
+        if seconds is None:
+            missing.append("seconds")
+        if p95_ms is None:
+            review.append("no_latency_acceptance")
+        review.append("explicit_get_load_budget")
+        recipe["load"] = dict(
+            url=origin + page,
+            marker=marker,
+            users=users,
+            seconds=seconds,
+            profile="steady" if objective == "load" else "soak",
+            p95_ms=p95_ms,
+        )
+    if objective in ("form", "verification"):
+        if not ref:
+            missing.append("registered_" + objective + "_reference")
+        elif objective == "form":
+            from .form_workflow import opened
+
+            opened(root, ref)
+            recipe["form"] = ref
+        else:
+            plan, fixture = professional.pinned(root, ref)
+            recipe.update(verification=plan.model_dump(mode="json"), fixture=fixture)
+        review.append("effects_independent_expectations_and_recovery")
+    if objective in ("data", "state"):
+        if not reference:
+            missing.append("reference")
+        if not candidate:
+            missing.append("candidate")
+    if objective == "data":
+        if not key:
+            missing.append("key")
+        if not missing:
+            recipe, _, _ = connection.csv_recipe(root, reference, candidate, key)
+        review.append("exact_csv_text_by_key")
+    if objective == "state":
+        from .state_check import Plan as StatePlan
+
+        if database and not table_key:
+            missing.append("table_key")
+        if table_key and not database:
+            missing.append("database")
+        keys: dict[str, list[str]] = {}
+        for pair in table_key or []:
+            table, _, column = pair.partition(".")
+            if not table or not column:
+                raise ValueError("Use table.column for each key")
+            keys.setdefault(table, []).append(column)
+        if not missing:
+            recipe = StatePlan.model_validate(
+                dict(
+                    format="state-check/2" if repeated else "state-check/1",
+                    reference=reference,
+                    candidate=candidate,
+                    repeated=repeated or None,
+                    database=database or None,
+                    keys=keys,
+                    workers=workers,
+                )
+            ).model_dump(exclude_none=True)
+        review.append("independent_reference_and_final_snapshots")
+    path = root / "testos.json"
+    exists = os.path.lexists(path)
+    if not missing and objective not in ("state", "data"):
+        parsed = Plan.model_validate(recipe)
+        parsed.order()
+        if parsed.load:
+            from .local_load import build
+
+            load = parsed.load
+            build(load.url, load.marker, load.profile, load.users, load.seconds, load.p95_ms)
+    if not missing and save:
+        write(path, recipe)
+    response: Row = dict(
+        status="NEEDS_INPUT" if missing else "DRAFT",
+        objective=objective,
+        candidates=choices,
+        missing=missing,
+        review=review,
+        existing_plan=exists,
+        execution="NOT_RUN",
+        release="UNDECIDED",
+        saved=save and not missing,
+        gets=[
+            dict(step=i, required_types=sorted(s["fields"].values()))
+            for i, s in enumerate(steps, 1)
+        ],
+        selected_get=get_step,
+        tests=inventory["tests"],
+        next_step="Review the existing local plan."
+        if exists
+        else "Ask the operator for missing inputs."
+        if missing
+        else "Review the local draft before approval.",
+    )
+    if save and not missing:
+        response.update(
+            plan=fingerprint(recipe), next_step="Review testos approve before authorizing once."
+        )
+    return response
+
+
+def draft_plan(
+    objective: str = typer.Argument("auto"),
+    connection_path: Path | None = typer.Option(None, "--connection"),
+    origin: str = "",
+    page: str = "/",
+    get_step: int | None = None,
+    spec: Path | None = None,
+    marker: str = "",
+    users: int | None = None,
+    seconds: int | None = None,
+    p95_ms: int | None = None,
+    ref: str = "",
+    reference: str = "",
+    candidate: str = "",
+    key: str = "",
+    repeated: str = "",
+    database: str = "",
+    table_key: list[str] | None = None,
+    workers: int | None = None,
+) -> None:
+    """Create testos.json from an objective and observed options. No execution or overwrite."""
+    try:
+        root = connection.operator(connection_path).bound_project()
+        result = propose(
+            root,
+            objective,
+            get_step,
+            origin=origin,
+            page=page,
+            spec=spec,
+            marker=marker,
+            users=users,
+            seconds=seconds,
+            p95_ms=p95_ms,
+            ref=ref,
+            reference=reference,
+            candidate=candidate,
+            key=key,
+            repeated=repeated,
+            database=database,
+            table_key=table_key,
+            workers=workers,
+            save=True,
+        )
+    except FileExistsError as exc:
+        raise typer.BadParameter(
+            "testos.json exists. Review it before creating another plan."
+        ) from exc
+    except (*agent_kit.ERRORS, csv.Error) as exc:
+        raise typer.BadParameter(
+            "Check the objective, local scope, GET index, driver limits or reference."
+        ) from exc
+    typer.echo(json.dumps(result))
+    if not result["saved"]:
+        raise typer.Exit(2)

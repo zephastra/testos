@@ -33,9 +33,10 @@ class Strict(BaseModel):
 
 
 class Plan(Strict):
-    format: Literal["state-check/1"]
+    format: Literal["state-check/1", "state-check/2"]
     reference: str
     candidate: str
+    repeated: str | None = None
     database: str | None = None
     keys: Fields = Field(default_factory=dict, max_length=32)
     workers: int | None = Field(default=None, ge=2, le=8)
@@ -43,6 +44,10 @@ class Plan(Strict):
     @model_validator(mode="after")
     def validate_plan(self) -> Self:
         names = [self.reference, self.candidate]
+        if (self.repeated is not None) != (self.format == "state-check/2"):
+            raise ValueError("Use state-check/2 for a distinct snapshot after replay")
+        if self.repeated is not None:
+            names.append(self.repeated)
         if self.database is not None:
             names.append(self.database)
         if (
@@ -239,6 +244,18 @@ def evaluate(facts: Row, plan: Plan) -> str:
             return "INCONCLUSIVE"
         if batch["completed"] != plan.workers:
             return "INCONCLUSIVE"
+    first = compare_state(facts, plan)
+    if not plan.repeated:
+        return first
+    if "replay" not in facts:
+        return "INCONCLUSIVE"
+    second = compare_state(facts["replay"], plan)
+    if "INCONCLUSIVE" in (first, second):
+        return "INCONCLUSIVE"
+    return "BLOCK" if "BLOCK" in (first, second) else "PASS"
+
+
+def compare_state(facts: Row, plan: Plan) -> str:
     checks = [facts["files"]]
     if plan.database:
         db = facts["database"]
@@ -261,7 +278,7 @@ def verified(folder: Path, pin: str) -> Row:
         or report["approval"] != fingerprint(record)
         or report["gate"] != evaluate(report["facts"], plan)
         or report["release"] != "UNDECIDED"
-        or record["format"] != "state-check/1"
+        or record["format"] != plan.format
     ):
         raise ValueError("Unverified result")
     return record
@@ -278,6 +295,11 @@ def perform(
     root = plan.parent
     cfg = Plan.model_validate(read(plan))
     ref, actual = root / cfg.reference, root / cfg.candidate
+    replay = root / cfg.repeated if cfg.repeated else None
+    if replay and (
+        folder.is_relative_to(replay) or replay.samefile(actual) or replay.samefile(ref)
+    ):
+        raise ValueError("Keep replay separate from the earlier snapshots and evidence")
     if (
         folder.resolve() != folder
         or folder.is_relative_to(ref)
@@ -288,8 +310,11 @@ def perform(
     before, after = snapshot(ref), snapshot(actual)
     if not before:
         raise ValueError("Empty reference snapshot")
+    repeat = snapshot(replay) if replay else None
     criteria = dict(
-        plan=cfg.model_dump(), reference=fingerprint(before), root=fingerprint(str(root))
+        plan=cfg.model_dump(exclude=set() if replay else {"repeated"}),
+        reference=fingerprint(before),
+        root=fingerprint(str(root)),
     )
     trace = read(root / "batch.json") if cfg.workers else None
     binding: Row = dict(
@@ -299,6 +324,8 @@ def perform(
         batch=fingerprint(trace) if trace else None,
         parent=previous_sha,
     )
+    if repeat is not None:
+        binding["repeated"] = fingerprint(repeat)
     if previous is not None or previous_sha is not None:
         if (
             not previous
@@ -314,12 +341,19 @@ def perform(
     folder.mkdir(mode=0o700)
     write(folder / "approval.json", binding)
     try:
-        facts = inspect_trees(root, cfg, before, after)
+        facts = inspect_trees(root, cfg, before.copy(), after.copy())
+        if repeat is not None:
+            # Compare the same approved baseline independently with both final states.
+            second = cfg.model_copy(update={"candidate": cfg.repeated})
+            facts["replay"] = inspect_trees(root, second, before, repeat)
         if cfg.workers:
-            facts["batch"] = overlap(Batch.model_validate(trace), cfg.workers, binding["subject"])
+            target = binding["repeated"] if replay else binding["subject"]
+            facts["batch"] = overlap(Batch.model_validate(trace), cfg.workers, target)
         if (
             fingerprint(snapshot(ref)) != criteria["reference"]
             or fingerprint(snapshot(actual)) != binding["subject"]
+            or (replay is not None and fingerprint(snapshot(replay)) != binding["repeated"])
+            or (trace is not None and fingerprint(read(root / "batch.json")) != binding["batch"])
         ):
             raise ValueError("Inputs changed")
     except ERRORS as exc:

@@ -1,0 +1,6 @@
+{
+  "kind": "json-lines",
+  "columns": {"event": "string", "amount": "number", "accepted": "boolean"},
+  "unique": ["event"],
+  "min_rows": 2
+}

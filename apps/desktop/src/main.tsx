@@ -19,6 +19,7 @@ import { DesktopHome } from "./DesktopHome";
 import { AssetsPage } from "./AssetsPage";
 import { DriversPage } from "./DriversPage";
 import { SettingsPage } from "./SettingsPage";
+import { useDesktopUpdates } from "./UpdateCenter";
 import { ProjectPage } from "./ProjectPage";
 import { TaskPage } from "./TaskPage";
 import { IntegrationPage } from "./IntegrationPage";
@@ -31,6 +32,7 @@ import "./desktop.css";
 import { useDesktop } from "./useDesktop";
 function App() {
   const ui = useDesktop();
+  const updates = useDesktopUpdates();
   const {
     t,
     p,
@@ -65,7 +67,8 @@ function App() {
           open:()=>h.result.root?void ui.run("report",h.result):ui.show(h.result)
         })),
         scope:"desktop:"+(root||"local"),root,manage:true,pick:()=>call("pick"),visit,page:remote||busy?"":Object.keys(local).find(k=>local[k]===tab)||""}}>
-      <Shell windowControls={<WindowControls/>}
+      <Shell windowControls={<>{updates.data?.notify && <button className={secondary}
+        disabled={!!busy} onClick={()=>visit("settings")}>{t("有新版本","Update available")}</button>}<WindowControls/></>}
         agent={remote?undefined:{
           scope:root||"local",page:String(tab),
           models:ui.models, pick:()=>call("pick"),
@@ -220,7 +223,7 @@ function App() {
           ) : tab === 7 ? (
             <DriversPage ui={ui} />
           ) : tab === 8 ? (
-            <SettingsPage ui={ui} />
+            <SettingsPage ui={ui} updates={updates} />
           ) : tab === 1 || (tab === 2 && !p) ? (
             <ProjectPage ui={ui} />
           ) : tab === 2 && p ? (

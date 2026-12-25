@@ -170,6 +170,20 @@ def test_composite_and_readback(project):
         assert hits and row["gate"] == "PASS", row
         args = dict(verification=row["id"], verification_sha=result["sha"])
         assert reader(project, "get_local_verification", **args) == row
+        from testos_cli import agent_proposal, connection
+
+        link_path = project.parent / "assistant"
+        connection.start(link_path, project)
+        link = connection.operator(link_path)
+        hits.clear()
+        draft = agent_proposal.propose(project, "verification", ref=saved["ref"], save=True)
+        assert draft["saved"]
+        pin = connection.publish(link, None, False, None, False)["approval_digest"]
+        connection.publish(link, None, False, pin, False)
+        assert not hits and link.inspect()["methods"] == ["verification"]
+        summary = link.run()
+        assert hits and summary["gate"] == "PASS" and summary == link.result()
+        assert summary["stages"][0]["recovery"] == "UNMANAGED"
         (home(project) / "reviewed-plans" / (saved["ref"] + ".json")).write_text("{}")
         with pytest.raises(ValueError):
             call("verify_preview", **saved)

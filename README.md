@@ -1,6 +1,6 @@
 # <img src="packages/ui/testos.svg" width="30" height="30" alt=""> TestOS
 
-**Windows x64 developer preview** · [Download v0.2.0-alpha.1](https://github.com/zephastra/testos/releases/tag/v0.2.0-alpha.1) · [Quick start](docs/alpha.md). Unpack to a fixed directory and run `TestOS-Connect.cmd` to verify a CSV mismatch with your assistant. Unsigned experimental build. Desktop team controls are hidden.
+**Windows x64 developer preview** · [Download v0.2.0-alpha.2](https://github.com/zephastra/testos/releases/tag/v0.2.0-alpha.2) · [Quick start](docs/alpha.md). Unpack to a fixed directory and run `TestOS-Connect.cmd` to verify a CSV mismatch with your assistant. Experimental build without Windows code signing. Desktop team controls are hidden.
 
 **AI builds. TestOS verifies.** Run browser and load tests locally, check the results against business rules you approve, and give your coding agent a failure it can reproduce.
 
@@ -44,7 +44,7 @@ Prefer a read-only first step on your own Git project? Run `uv run --locked test
 
 | Goal | Where to start |
 | --- | --- |
-| Run one approved check from Codex, WorkBuddy or OpenClaw | [Generate local MCP settings](docs/agent-kit.md) with `testos agent-kit`. Compare a CSV, a JSON API response, an isolated job, files or SQLite snapshots. Use `testos agent-retest` to preserve the original evidence. |
+| Run approved checks from Codex, WorkBuddy or OpenClaw | [Connect a local project](docs/agent-kit.md) with `testos setup`. Use `draft-plan` to review regression, API, browser, load or data checks. Approve one run and use `recheck` after a fix. The single-use `agent-kit` path remains available. |
 | Get feedback in Codex or WorkBuddy Code | Follow the [project hook exercise](docs/agent-quickstart.md) in a fresh directory. Substitute `--agent workbuddy` for WorkBuddy. Review the generated hook before enabling it. A `manual` report alone does not verify the hook. |
 | Call TestOS from an MCP client | [Configure scoped regression tools](docs/regressions-and-integrations.md) to list approved cases, submit a replay and read its result. |
 | Keep checks running while you edit | Run `uv run --locked testos watch ../my-project`. See [local check scope and exit codes](docs/local-checks.md). |

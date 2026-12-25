@@ -13,7 +13,9 @@ def include_agent(root: Path, out: Path, included: tuple[str, ...]) -> None:
     runtime = out / "runtime"
     site = runtime / "Lib" / "site-packages"
     site.mkdir()
-    pending = [Requirement(x) for x in ("mcp>=1.28,<2", "PyYAML", "packaging")]
+    pending = [
+        Requirement(x) for x in ("mcp>=1.28,<2", "cryptography>=51.0.1", "PyYAML", "packaging")
+    ]
     seen = {canonicalize_name(name) for name in included}
     seen.discard("packaging")
     while pending:
@@ -76,10 +78,8 @@ def include_agent(root: Path, out: Path, included: tuple[str, ...]) -> None:
     shutil.copy2(root / "docs/alpha.md", out / "START-HERE.md")
     for name, args in (("testos", "%*"), ("TestOS-Connect", "setup --wizard\npause")):
         (out / (name + ".cmd")).write_text(
-            '@echo off\nsetlocal\nchcp 65001 >nul\n'
-            '"%~dp0runtime\\python.exe" -I -B -m testos_cli.main '
-            + args
-            + "\n",
+            "@echo off\nsetlocal\nchcp 65001 >nul\n"
+            '"%~dp0runtime\\python.exe" -I -B -m testos_cli.main ' + args + "\n",
             encoding="ascii",
         )
     subprocess.run(

@@ -1,0 +1,369 @@
+"""Adapt existing local drivers to a single operator-approved agent kit."""
+
+import os
+import re
+import sys
+from pathlib import Path
+from typing import Any, Literal
+from urllib.parse import urlsplit
+
+from pydantic import BaseModel, ConfigDict, Field
+from testos_gui.tour import Tour
+
+from . import (
+    local_api,
+    local_load,
+    local_series,
+    local_verification,
+    professional,
+    response_records,
+    ui_report,
+    ui_tour,
+)
+from .local_retest import read, write
+from .project_scan import fingerprint
+
+Row = dict[str, Any]
+
+
+class Load(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    url: str
+    marker: str
+    profile: Literal["steady", "step", "stress", "spike", "soak"]
+    users: int
+    seconds: int
+    p95_ms: int | None = None
+    segments: int = Field(default=1, ge=1, le=4)
+
+    def measure(self, root: Path, pin: str) -> Row:
+        scenario = local_load.build(
+            self.url, self.marker, self.profile, self.users, self.seconds, self.p95_ms
+        )
+        if self.segments == 1:
+            return local_load.run(root, scenario, self.profile, pin)
+        if self.profile != "soak":
+            raise ValueError("Only soak supports segments")
+        return local_series.collect(root, scenario, self.segments, pin)
+
+
+class Plan(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    format: Literal["agent-plan/1"]
+    project: bool = False
+    api: local_api.ApiPlan | None = None
+    records: list[response_records.ResponseRecords] = Field(default_factory=list, max_length=8)
+    ui: Tour | None = None
+    load: Load | None = None
+    form: str | None = Field(default=None, pattern=r"^form:[0-9a-f]{64}$")
+    verification: local_verification.Verification | None = None
+    fixture: str = ""
+
+    def order(self) -> list[str]:
+        stages = []
+        origins = set()
+        if self.project:
+            stages.append("project")
+        if self.api:
+            stages.append("api")
+            origins.add(self.api.origin)
+        if self.ui:
+            ui = self.ui
+            if (
+                ui.engines != ["chromium"]
+                or ui.discover
+                or ui.explore
+                or ui.session
+                or not ui.pixels
+                or len(ui.pages) > 8
+            ):
+                raise ValueError("Use fixed public Chromium pages with screenshots")
+            stages.append("ui")
+            origins.add(ui.origin)
+        if self.load:
+            uri = urlsplit(self.load.url)
+            origins.add(f"{uri.scheme}://{uri.netloc}")
+            stages.append("series" if self.load.segments > 1 else "load")
+        if self.form:
+            stages.append("form")
+        if self.verification:
+            stages.append("verification")
+        if (
+            not stages
+            or len(origins) > 1
+            or (self.fixture and not self.verification)
+            or ((self.form or self.verification) and len(stages) != 1)
+        ):
+            raise ValueError("Use one origin or one isolated lifecycle")
+        return stages
+
+
+def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
+    order = plan.order()
+    bundled = Path(sys.executable).parent.parent / "modules" / "browsers"
+    if bundled.is_dir() and Path(sys.executable).parent.name == "runtime":
+        os.environ.setdefault("PLAYWRIGHT_BROWSERS_PATH", str(bundled))
+    pins: Row = {}
+    runtime: Row = {}
+    subject: Row = {}
+    if plan.project:
+        from . import project_center, project_suite
+
+        key = project_center.inspect(root)["suite"]["id"]
+        suite = project_suite.checked_suite(root, key)
+        if len(suite["cases"]) > 64:
+            raise ValueError("Narrow this project suite")
+        subject.update(suite=key, snapshot=suite.pop("snapshot"))
+        pins["project"] = dict(
+            suite=suite,
+            notice="Runs trusted project code twice in temporary copies. Use disposable data.",
+        )
+    if plan.api:
+        pins["api"] = fingerprint(local_api.binding(root, plan.api))
+    if plan.records:
+        pins["records"] = response_records.binding(plan.api, plan.records)
+    if plan.ui:
+        driver, runtime["browser"] = local_verification.browser_pin()
+        pins["ui"] = dict(driver=driver, signature=ui_tour.signature(plan.ui, False))
+    if plan.load:
+        preview = plan.load.measure(root, "")
+        pins[order[-1]] = dict(
+            digest=preview["digest"], engine=preview["engine"], stages=preview["stages"]
+        )
+    if plan.form:
+        from . import form_workflow
+
+        review = form_workflow.measure(root, dict(action="verify_preview", ref=plan.form))
+        runtime["form"] = review.pop("digest")
+        pins["form"] = review
+    if plan.verification:
+        preview = local_verification.verify(root, plan.verification, "", fixture=plan.fixture)
+        pins["verification"] = dict(digest=preview["digest"], scope=preview["scope"])
+    record = dict(
+        format=plan.format,
+        project=str(root),
+        spec=plan.model_dump(mode="json"),
+        order=order,
+        pins=pins,
+        subject=subject,
+        parent=parent,
+    )
+    return record, runtime
+
+
+def execute(root: Path, folder: Path, kind: str, plan: Plan, record: Row, runtime: Row) -> Row:
+    pin = record["pins"][kind]
+    if kind == "project":
+        from .project_suite import execute as run_suite
+
+        report, path = run_suite(root, record["subject"]["suite"])
+        return dict(id=path.name, sha=fingerprint(report))
+    if kind == "api" and plan.api:
+        observed = response_records.check(plan.api, plan.records, folder)
+        write(folder / "api.json", observed)
+        return dict(sha=fingerprint(observed))
+    if kind == "ui" and plan.ui:
+        if local_verification.browser_pin() != (pin["driver"], runtime["browser"]):
+            raise ValueError("Browser changed after approval")
+        path, _, sha = ui_tour.execute(plan.ui, folder, "", chromium_path=runtime["browser"])
+        return dict(id=path.name, sha=sha)
+    if kind in ("load", "series") and plan.load:
+        report = plan.load.measure(root, pin["digest"])
+        if kind == "series":
+            return dict(id=report["series"], sha=fingerprint(report))
+    elif kind == "form" and plan.form:
+        from . import form_workflow
+
+        report = form_workflow.measure(
+            root, dict(action="verify_run", ref=plan.form, approved=runtime["form"])
+        )
+        return dict(id=report["result"]["id"], sha=report["sha"])
+    elif kind == "verification" and plan.verification:
+        report = local_verification.verify(
+            root, plan.verification, pin["digest"], fixture=plan.fixture
+        )
+    else:
+        raise ValueError("No such driver")
+    return dict(id=report["id"], sha=report["sha"])
+
+
+def observed(root: Path, folder: Path, kind: str, plan: Plan, record: Row, ref: Row) -> Row:
+    pin = record["pins"][kind]
+    sha = ref["sha"]
+    if kind == "api":
+        data = read(folder / "api.json")
+        if fingerprint(data) != sha:
+            raise ValueError("API observations changed")
+        return data
+    rid = ref["id"]
+    if kind == "project":
+        from .project_center import read as read_suite
+        from .project_history import home
+        from .project_suite import checked_suite
+
+        key = record["subject"]["suite"]
+        if not re.fullmatch(r"run-[0-9a-f]{32}\.json", rid):
+            raise ValueError("Invalid run")
+        checked_suite(root, key)
+        data = read_suite(home(root) / "suites" / key / rid)
+        if fingerprint(data) != sha or data["plan"] != key or data["report"] != rid:
+            raise ValueError("Suite evidence changed")
+        return data
+    if kind == "ui" and plan.ui:
+        if not re.fullmatch(r"tour-[0-9a-f]{32}", rid):
+            raise ValueError("Invalid tour")
+        data = ui_report.validate_replay(folder / rid, sha, pin["signature"])
+        return dict(
+            gate="PASS" if local_verification.ui_complete(plan.ui, data) else "INCONCLUSIVE",
+            findings=len(data["findings"]),
+            gaps=len(data["gaps"]),
+            profiles=len(data["runs"]),
+        )
+    data = professional.evidence(root, kind, rid, sha)
+    expected = (
+        rid
+        + "."
+        + fingerprint(dict(id=rid, scope=pin["scope"], revision=pin["adapter_sha"], original=None))
+        if kind == "form"
+        else pin["digest"]
+    )
+    if data["plan"] != expected:
+        raise ValueError("Different approved scope")
+    return data
+
+
+def summarize(kind: str, data: Row, plan: Plan) -> Row:
+    out: Row = dict(kind=kind, gate=data["gate"])
+    if kind == "api":
+        if not plan.api:
+            raise ValueError("API not approved")
+        out["steps"] = []
+        for s, step in zip(data["steps"], plan.api.steps, strict=True):
+            rules = {
+                "type": sorted(step.fields),
+                "value": sorted(step.expect),
+                "previous": step.same,
+            }
+            failures = []
+            for failure in s.get("failures", []):
+                check, _, key = failure.partition(":")
+                failures.append(dict(check=check, position=rules[check].index(key) + 1))
+            out["steps"].append(
+                dict(
+                    step=s["step"],
+                    status=s["status"],
+                    http_status=s.get("http_status"),
+                    expected_status=step.status,
+                    reason=s.get("reason"),
+                    failures=failures,
+                )
+            )
+            if "records" in s:
+                out["steps"][-1]["records"] = s["records"]
+    elif kind == "project":
+        out.update(
+            counts=data["counts"],
+            changed=data["changed"],
+            gaps=len(data["gaps"]),
+            failed_cases=[i for i, c in enumerate(data["cases"], 1) if c["status"] == "BLOCK"],
+        )
+    else:
+        for key in (
+            "requests",
+            "performance",
+            "response",
+            "p95_ms",
+            "failure_rate",
+            "rps",
+            "validity",
+            "complete",
+            "measured_seconds",
+            "gaps",
+            "findings",
+            "profiles",
+            "recovery",
+            "observations",
+            "data_changed",
+        ):
+            if key in data:
+                out[key] = data[key]
+        if kind == "form":
+            out["discrepancies"] = len(data["discrepancies"])
+            out["steps"] = [
+                {k: s[k] for k in ("business", "api", "database", "page") if k in s}
+                for s in data["lifecycle"]
+            ]
+        if kind == "series":
+            out["segments"] = [
+                {k: s[k] for k in ("gate", "validity", "response", "performance")}
+                for s in data["segments"]
+            ]
+        if kind in ("series", "load") and plan.load:
+            out["p95_target_ms"] = plan.load.p95_ms
+    return out
+
+
+def collect(folder: Path, record: Row, plan: Plan, refs: Row, runtime: Row | None) -> Row:
+    gate = "PASS"
+    stages = []
+    root = Path(record["project"])
+    for kind in plan.order():
+        if gate != "PASS":
+            stages.append(dict(kind=kind, gate="NOT_RUN"))
+            continue
+        if runtime is not None:
+            refs[kind] = execute(root, folder, kind, plan, record, runtime)
+        data = observed(root, folder, kind, plan, record, refs[kind])
+        stages.append(summarize(kind, data, plan))
+        gate = data["gate"]
+        if gate not in ("PASS", "BLOCK", "INCONCLUSIVE"):
+            raise ValueError("Invalid outcome")
+    return dict(
+        approval=fingerprint(record),
+        gate=gate,
+        release="UNDECIDED",
+        facts=dict(stages=stages),
+        sources=refs,
+    )
+
+
+def verified(folder: Path, pin: str) -> Row:
+    record = read(folder / "approval.json")
+    report = read(folder / "receipt.json")
+    if fingerprint(report) != pin or report["approval"] != fingerprint(record):
+        raise ValueError("Changed receipt")
+    plan = Plan.model_validate(record["spec"])
+    if fingerprint(collect(folder, record, plan, report["sources"], None)) != pin:
+        raise ValueError("Changed driver evidence")
+    return record
+
+
+def perform(
+    plan: Path, folder: Path, approve: str | None, previous: Path | None, previous_sha: str | None
+) -> Row:
+    if bool(previous) != bool(previous_sha) or plan.resolve(strict=True) != plan:
+        raise ValueError("Missing original evidence or unsafe plan path")
+    spec = Plan.model_validate(read(plan))
+    record, runtime = prepare(plan.parent, spec, previous_sha)
+    if previous and previous_sha:
+        prior = verified(previous, previous_sha)
+        if any(
+            fingerprint(prior[k]) != fingerprint(record[k])
+            for k in ("format", "project", "spec", "order", "pins")
+        ):
+            raise ValueError("Retest requires unchanged criteria, tests and engines")
+        for stage in read(previous / "receipt.json")["facts"]["stages"]:
+            if stage.get("recovery") not in (None, "RESTORED", "UNCHANGED", "UNMANAGED"):
+                raise ValueError("Resolve recovery first")
+    digest = fingerprint(record)
+    if approve is None:
+        return dict(status="PREVIEW", digest=digest, **record)
+    if approve != digest:
+        raise ValueError("Approved test changed")
+    folder.mkdir(mode=0o700)
+    write(folder / "approval.json", record)
+    if fingerprint(read(folder / "approval.json")) != digest:
+        raise ValueError("Binding unavailable")
+    report = collect(folder, record, spec, {}, runtime)
+    write(folder / "receipt.json", report)
+    return dict(report, digest=fingerprint(report))

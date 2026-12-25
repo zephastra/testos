@@ -1,5 +1,38 @@
 # TestOS 实现状态
 
+<a id="w4-desktop-updates"></a>
+
+### 2026-12-25 · W4.UI / P7 · Windows 个人版更新
+
+alpha.2 候选版沿用现有安装器，[更新与回退](adr/0076-desktop-updates.md)只在安装版切换。alpha.1 首次需要手动安装。连接向导保留旧配置，提供固定入口片段。设置支持每日检查、手动检查、稍后提醒、可选后台下载与确认后安装。仅 Alpha。官网清单需要独立运维发布，GitHub 预发布清单为后备来源。
+
+Windows x64 下 `work/w107` 保存构建、离线更新测试、安装演练及 MCP 输出。更新用例覆盖签名、通道、文件篡改、忙时拒绝、断网、延后、配置迁移。便携包内一条实际 stdio 连接两次独立授权，CSV 首次 BLOCK，修正后 PASS。共享检查和 Web / 桌面模型检查通过。独立试用、干净机器、真实助手更新重连和后续新版本的在线安装仍需单独验证。
+
+<a id="w4-agent-plans"></a>
+
+### 2026-12-25 · W4.P3 / P4 / P5 / P7 / P9 与 W4.EXT · 本机助手计划
+
+本机源码限定验证。持续连接[使用说明](agent-kit.md)和[兼容与回退](adr/0052-local-recovery-and-retest.md)。
+
+1. 复用既有审批、单次领取、证据和复测机制，支持项目回归、回环 GET、固定 Chromium 页面、k6、分段稳定性、已登记表单与组合核验。单次连接保持三个工具，持续连接八个。未对客户端发放任意执行权限。
+2. 按 HEAD 变更、静态与运行时依赖和历史失败选择测试。隔离 Git 项目修改一个模块选中两份测试中的一份，删除依赖后扩大到两份。详情保留在本机。
+3. 助手只提议目标和匿名 GET 序号。操作员用 draft-plan 结合本地地址、接口文件、受管计划引用或独立快照生成草案，缺输入时不落盘。首次 CLI 检查发现目标被当作选项，已修复并复测。
+4. 接口值不符返回 BLOCK，改动判据被拒绝。保留原始凭据、修正候选后另行批准，复测 PASS。项目修改测试文件不能作为等价复测。原生截图或接口证据损坏后拒绝读取。浏览器和负载用真实本机 MCP 子进程核对，单用户 4 秒带目标样例通过，两段各 4 秒未指定延迟目标只作观测。受管表单执行后恢复；另一个未受管的组合核验显式报告 UNMANAGED。
+5. 复用记录插件对比两个 GET 的指定列，发现差异即停止后续请求。新增 JSON Lines 插件和 state-check/2。两名并发执行者重放时重复累加被拦下，按唯一键去重后同一预期复测通过。轨迹只证明调用时间重叠，快照仅证明所观察的最终状态。未证明所有重试均无副作用。
+
+Windows 11、Python 3.12.11、Playwright 1.65.3、MCP 1.30.0。默认回归 1032 通过、231 跳过、1 个第三方弃用警告。另开本机浏览器和负载开关运行 55 项相关检查全部通过，统计与默认集重叠。组合核验首次因缺少负载开关跳过，补开后通过。Ruff 通过，mypy 检查 306 个源文件通过。本机日志保留于 `work/w106/final-default.log`、`final-local.log`、`final-types.log`，示例凭据在同目录 `event-check.json`。
+
+以下专项命令需要已安装的 Chromium 和本机 k6，并设置 `PLAYWRIGHT_BROWSERS_PATH`、`K6_BIN`。使用自建隔离服务、虚构记录和临时目录。
+
+```powershell
+python -m pytest -q --tb=short
+$env:TESTOS_RUN_GUI_INTEGRATION="1"
+$env:TESTOS_LOCAL_LOAD_E2E="1"
+python -m pytest -q tests/unit/test_agent_plan.py tests/unit/test_agent_kit.py tests/unit/test_file_checks.py tests/integration/test_form_sequence.py::test_approved_agent_lifecycle tests/integration/test_professional_workflow.py::test_composite_and_readback
+```
+
+没有使用外部模型、客户数据或真实助手账号。未验收真实 Codex、WorkBuddy、OpenClaw 操作，未重新打包 Windows，未运行要求独立 PostgreSQL 或团队服务等环境的全部集成。下一项仍为 W4.P7 / P9，试用方提供独立首次接入时间、干预和失败复测记录后复核。
+
 <a id="w4-alpha"></a>
 
 ### 2026-12-25 · W4.P3 / P5 / P7、W4.UI · 个人实验版 v0.2.0-alpha.1

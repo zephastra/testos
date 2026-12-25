@@ -77,10 +77,11 @@ testos data-check sample/split-plan.json after --previous before --previous-sha 
 
 **可导入扩展中心的模板包**。 [Release Smoke](../examples/extensions/release-smoke.json) 组合代码样本、已授权本地 HTTP 检查、浏览器与失败计数。[Interaction Audit](../examples/extensions/interaction-audit.json) 提供移动端数据交互核验与暗色问题数提取。各有两个模板。按下方离线打包方法生成包后导入。沿用 SDK 1，安装后需选择测试输入和授权范围，测量值本身不能放行。尚未发布到官方目录。
 
-**命令行文件插件**。使用现有驱动 SDK 的独立本地注册表。仅接收用户指定的文件内容，安装扩展模板不会启用文件读取。保存的 JSON 接口响应和 CSV 导出均有正反例。无需部署服务，不会发起请求。
+**命令行文件插件**。使用现有驱动 SDK 的独立本地注册表。仅接收用户指定的文件内容，安装扩展模板不会启用文件读取。支持保存的 JSON 接口响应、CSV 导出和 JSON Lines。后者每行一个对象，不使用 path，拒绝空行、重复字段和非有限数值。无需部署服务，不会发起请求。
 
 ```text
 testos file-plugins
+testos file-check examples/file-checks/json-lines.json examples/file-checks/events.jsonl event-check.json
 testos file-check examples/file-checks/json-records.json examples/file-checks/response.json response-check.json
 testos file-check examples/file-checks/csv-export.json examples/file-checks/duplicate.csv duplicate-check.json
 testos file-check examples/file-checks/csv-export.json examples/file-checks/duplicate.csv duplicate-check.json --verify RECEIPT_DIGEST

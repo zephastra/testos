@@ -3,20 +3,22 @@ import { ModelPanel } from "./ModelPanel";
 import { translate as tr } from "@/lib/i18n";
 import { primary, secondary } from "./desktopRuntime";
 import type { DesktopContext } from "./useDesktop";
-export function SettingsPage({ ui }: { ui: DesktopContext }) {
+import { UpdateCenter, type useDesktopUpdates } from "./UpdateCenter";
+export function SettingsPage({ ui, updates }: { ui: DesktopContext; updates: ReturnType<typeof useDesktopUpdates> }) {
   const { t, models, setModels, form, team, visit, target, change, details } =
     ui;
   return (
     <section>
       <SectionHeader
         area="settings"
-        eyebrow="AI SETTINGS"
-        title={tr("AI 设置")}
+        eyebrow="SETTINGS"
+        title={tr("设置")}
         description={!ui.teams ? t("在本机配置 AI 模型。", "Configure AI models locally.") : t(
           "直接连接模型，无需登录 TestOS。团队服务可单独配置。",
           "Connect directly without a TestOS account, or configure a team service.",
         )}
       />
+      <UpdateCenter ui={ui} updates={updates} />
       <ModelPanel
         models={models}
         changed={(r) => {

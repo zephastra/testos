@@ -188,6 +188,7 @@ def check(
     *,
     observe: Callable[[int, Record], None] | None = None,
     observe_body: Callable[[int, bytes], None] | None = None,
+    check_body: Callable[[int, bytes], bool] | None = None,
 ) -> Record:
     rows: list[Record] = []
     previous: Record = {}
@@ -233,6 +234,10 @@ def check(
                     errors = mismatches(step, obj, previous)
                     gate = "BLOCK" if errors else "PASS"
                     row.update(status=gate, failures=errors)
+                    if check_body and not errors and not check_body(index, bytes(buf)):
+                        gate = "BLOCK"
+                        row.update(status=gate, reason="response_records")
+                        continue
                     if observe and not errors:
                         observe(index, obj)
                     if observe_body and not errors:

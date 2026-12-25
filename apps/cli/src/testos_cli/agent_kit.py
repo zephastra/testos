@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import threading
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -28,7 +29,11 @@ def request(ticket: Row) -> AgentActionRequest:
 
 
 def runner(kind: str) -> Any:
-    if kind == "state-check/1":
+    if kind == "agent-plan/1":
+        from . import agent_plan
+
+        return agent_plan
+    if kind in ("state-check/1", "state-check/2"):
         return state_check
     if kind == "data-check/1":
         return data_check
@@ -71,6 +76,8 @@ def issue(
             previous=str(previous) if previous else None,
             previous_sha=previous_sha,
         )
+        if preview["format"] == "agent-plan/1":
+            ticket["methods"] = preview["order"]
         pin = agent_request_hash(request(ticket))
         if approve is None:
             return dict(
@@ -149,18 +156,28 @@ def public(report: Row) -> Row:
         result["failed_checks"] = [
             i for i, check in enumerate(facts["checks"], 1) if check["passed"] is not True
         ]
+    result.update(state_counts(facts))
+    if "batch" in facts:
+        result["batch"] = facts["batch"]
+    if "replay" in facts:
+        result["replay"] = state_counts(facts["replay"])
+    if "stages" in facts:
+        result["stages"] = facts["stages"]
+    return result
+
+
+def state_counts(facts: Row) -> Row:
+    counts: Row = {}
     if "files" in facts:
-        result["files"] = {k: len(facts["files"][k]) for k in ("added", "removed", "changed")}
+        counts["files"] = {k: len(facts["files"][k]) for k in ("added", "removed", "changed")}
     if "database" in facts:
         db = facts["database"]
-        result["database"] = dict(
+        counts["database"] = dict(
             same_schema=db["same_schema"],
             foreign_key_violations=db["foreign_key_violations"],
             tables=list(db["tables"].values()),
         )
-    if "batch" in facts:
-        result["batch"] = facts["batch"]
-    return result
+    return counts
 
 
 class Session:
@@ -188,12 +205,15 @@ class Session:
             state=self.status()["state"],
             plan=self.ticket["plan_pin"],
             check=self.ticket["format"],
+            methods=self.ticket.get("methods", [self.ticket["format"]]),
             previous=self.ticket["previous_sha"],
             attempts=1,
             expires=self.auth.expires_at.isoformat(),
         )
 
     def verify(self, sha: str) -> Row:
+        if self.ticket["previous_sha"]:
+            self.engine.verified(Path(self.ticket["previous"]), self.ticket["previous_sha"])
         record = self.engine.verified(self.folder, sha)
         report = read(self.folder / "receipt.json")
         if fingerprint(record) != self.ticket["plan_pin"] or fingerprint(report) != sha:
@@ -237,19 +257,38 @@ async def serve(session: "Session | Connection") -> None:
         TOOL: "Run the one approved check. Further calls only retrieve saved evidence.",
         "test_result": "Read the verified result after running or reconnecting. Never executes.",
     }
+    schemas: dict[str, Row] = {}
     handlers = {"inspect_test": session.inspect, "test_result": session.result}
     if not isinstance(session, Session):
         descriptions["inspect_project"] = (
             "Read project capabilities and gaps. No files or inputs returned."
         )
         handlers["inspect_project"] = session.inspect_project
+        handlers["list_capabilities"] = session.list_capabilities
+        handlers["analyze_changes"] = session.analyze_changes
+        from .agent_proposal import PROPOSAL
+
+        schemas["propose_test_plan"] = PROPOSAL
+        handlers["propose_test_plan"] = session.propose_test_plan
+        handlers["propose_retest"] = session.propose_retest
+        descriptions["propose_retest"] = (
+            "Read original evidence and next steps for a separate operator-approved retest."
+        )
+        descriptions["propose_test_plan"] = (
+            "Choose an objective and optionally an observed GET number from the user's goal. "
+            "Read missing inputs and review rules for testos draft-plan. Cannot execute or approve."
+        )
+        descriptions["list_capabilities"] = "List local methods, detected dependencies and limits."
+        descriptions["analyze_changes"] = (
+            "Read the regression selection, dependency coverage and fallback reasons since HEAD."
+        )
         descriptions[TOOL] = (
             "Inspect the active test first. Run that one approval or return its receipt."
         )
     reads = (
         Reads(session.root, handlers, limit=8)
         if isinstance(session, Session)
-        else Reads(session.root, handlers, limit=32, per_tool=32)
+        else Reads(session.root, handlers, limit=32, per_tool=32, schemas=schemas)
     )
 
     @server.list_tools()  # type: ignore[no-untyped-call, untyped-decorator]
@@ -258,17 +297,26 @@ async def serve(session: "Session | Connection") -> None:
             types.Tool(
                 name=name,
                 description=note,
-                inputSchema=dict(type="object", properties={}, additionalProperties=False),
+                inputSchema=schemas.get(
+                    name, dict(type="object", properties={}, additionalProperties=False)
+                ),
             )
             for name, note in descriptions.items()
         ]
 
+    lock = threading.Lock()
+
+    def invoke(name: str, arguments: Row) -> Row:
+        # A cancelled stdio request must not unlock a still-running worker.
+        with lock:
+            return session.run() if name == TOOL else reads.read(name, arguments)
+
     @server.call_tool()  # type: ignore[untyped-decorator]
     async def call(name: str, arguments: Row) -> list[types.TextContent]:
         try:
-            if arguments or name not in descriptions:
+            if (arguments and name not in schemas) or name not in descriptions:
                 raise ValueError("No caller input allowed")
-            outcome = session.run() if name == TOOL else reads.read(name)
+            outcome = await asyncio.to_thread(invoke, name, arguments)
         except ERRORS:
             outcome = dict(state="UNVERIFIED", gate="INCONCLUSIVE", release="UNDECIDED")
         return [types.TextContent(type="text", text=json.dumps(outcome))]
