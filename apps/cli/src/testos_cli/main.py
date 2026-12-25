@@ -15,6 +15,7 @@ from .agent_memory import history as agent_history
 from .agent_memory import regression as agent_regression
 from .agent_proposal import draft_plan, review_plan
 from .agent_review import review_next
+from .async_observation import setup_redis
 from .autonomous import register_flow
 from .browser_case import (
     browser_history,
@@ -130,6 +131,7 @@ app.command("browser-history")(browser_history)
 app.command("form-check")(form_check)
 app.command("form-result")(form_result)
 app.command("confirm-recovery")(confirm_recovery)
+app.command("setup-redis")(setup_redis)
 app.command("setup-observer")(setup_observer)
 app.command("fixture-copy")(fixture_copy)
 app.command("fixture-reset")(fixture_reset)

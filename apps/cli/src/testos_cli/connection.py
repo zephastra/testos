@@ -68,7 +68,11 @@ def explain(report: Row) -> Row:
         if stage["gate"] in ("PASS", "NOT_RUN"):
             continue
         detail: Row = dict(method=kind, category="incomplete_evidence", unrun=unrun)
-        if kind == "flow":
+        if kind in ("queue", "eventual"):
+            detail.update(reason=stage["reason"], observations=stage["observations"])
+            if stage["gate"] == "BLOCK":
+                detail["category"] = "delivery_mismatch"
+        elif kind == "flow":
             if stage["recovery"] not in ("RESTORED", "UNCHANGED"):
                 detail["category"] = "recovery_required"
             for step in stage["steps"]:
@@ -77,6 +81,9 @@ def explain(report: Row) -> Row:
                     if "calls" in step:
                         detail["failed_tables"] = [
                             r["table"] for r in step.get("tables", []) if not r["matched"]
+                        ]
+                        detail["differences"] = [
+                            r for r in step.get("tables", []) if not r["matched"]
                         ]
                         if "batch" in step:
                             detail["concurrent_requests"] = step["batch"]["workers"]
@@ -213,50 +220,25 @@ class Connection:
         return changes
 
     def list_capabilities(self) -> Row:
+        from .capability_catalog import describe
         from .project_insights import capabilities
 
-        self.bound_project()
+        catalog = describe(self.bound_project())
         available = capabilities()
         return dict(
             formats=[
                 "agent-plan/1",
                 "agent-plan/2",
                 "agent-plan/3",
+                "agent-plan/4",
                 "data-check/1",
                 "state-check/1",
                 "state-check/2",
                 "state-check/3",
                 "trace-check/1",
             ],
-            methods=[
-                "project",
-                "api",
-                "managed_api_flow",
-                "concurrent_api_sequence",
-                "postgresql_live_projection",
-                "mysql_live_projection",
-                "browser_discovery",
-                "reversible_checks",
-                "ui",
-                "form",
-                "verification",
-                "load",
-                "series",
-                "json",
-                "csv",
-                "json-lines",
-                "files",
-                "sqlite",
-                "postgresql_projection",
-                "mysql_projection",
-                "latency_trace",
-                "queue_trace",
-                "sequence_trace",
-                "process_trace",
-                "overlap",
-                "repeated_state",
-                "response_records",
-            ],
+            methods=[item["id"] for item in catalog],
+            capabilities=catalog,
             detected={k: available[k] for k in ("git", "node", "pytest", "k6", "playwright")},
             runtime_verified=False,
             execution="NOT_RUN",
@@ -267,6 +249,8 @@ class Connection:
                 attempts=1,
                 api_gets=8,
                 managed_api_steps=8,
+                observation_samples=50,
+                observation_ms=10000,
                 sequence_workers=4,
                 sequence_requests=12,
                 fixed_ui_pages=8,
@@ -279,10 +263,15 @@ class Connection:
         from .agent_memory import review
 
         project = self.bound_project()
-        inventory = professional.inspect(project)
+        inventory = professional.inspect(project, include_signals=True)
+        from .capability_catalog import suggestions
+
         memory, _ = review(self)
+        inventory["recommended_checks"] = suggestions(project, inventory, memory)
         inventory["history"] = dict(
             verified=len(memory["runs"]),
+            failure_patterns=memory["failure_patterns"][:5],
+            total_patterns=len(memory["failure_patterns"]),
             unverified=memory["unverified"],
             recent=memory["runs"][-5:],
             regressions=memory["regressions"][-5:],

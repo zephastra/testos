@@ -12,6 +12,7 @@ from testos_gui.tour import Tour
 
 from . import (
     api_flow,
+    async_observation,
     flow_observer,
     local_api,
     local_load,
@@ -52,7 +53,8 @@ class Load(BaseModel):
 
 class Plan(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    format: Literal["agent-plan/1", "agent-plan/2", "agent-plan/3"]
+    format: Literal["agent-plan/1", "agent-plan/2", "agent-plan/3", "agent-plan/4"]
+    observation: async_observation.Mode | None = None
     project: bool = False
     flow: api_flow.Flow | None = None
     sequence: managed_sequence.Sequence | None = None
@@ -65,10 +67,12 @@ class Plan(BaseModel):
     fixture: str = ""
 
     def order(self) -> list[str]:
-        stages = []
+        stages: list[str] = []
         origins = set()
         if self.format == "agent-plan/1" and (self.flow or self.ui and self.ui.discover):
             raise ValueError("Legacy approvals exclude managed API writes and discovery")
+        if self.observation:
+            stages.append(self.observation)
         if self.sequence:
             stages.append("flow")
         if self.flow:
@@ -104,6 +108,8 @@ class Plan(BaseModel):
             stages.append("verification")
         if (
             not stages
+            or (self.format == "agent-plan/4") != bool(self.observation)
+            or (self.observation and (stages != [self.observation] or self.records))
             or (self.format == "agent-plan/3") != bool(self.sequence)
             or (self.sequence and (stages != ["flow"] or self.records))
             or (
@@ -125,6 +131,8 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
     pins: Row = {}
     runtime: Row = {}
     subject: Row = {}
+    if plan.observation:
+        pins[plan.observation] = async_observation.bind(root, plan.observation)
     if plan.sequence:
         pins["flow"] = managed_sequence.bind(root, plan.sequence)
     if plan.flow:
@@ -166,7 +174,8 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
         format=plan.format,
         project=str(root),
         spec=plan.model_dump(
-            mode="json", exclude={k for k in ("flow", "sequence") if getattr(plan, k) is None}
+            mode="json",
+            exclude={k for k in ("flow", "sequence", "observation") if getattr(plan, k) is None},
         ),
         order=order,
         pins=pins,
@@ -178,6 +187,10 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
 
 def execute(root: Path, folder: Path, kind: str, plan: Plan, record: Row, runtime: Row) -> Row:
     pin = record["pins"][kind]
+    if plan.observation and kind == plan.observation:
+        observed_batch = async_observation.run(root, plan.observation, pin)
+        write(folder / (kind + ".json"), observed_batch)
+        return dict(sha=fingerprint(observed_batch))
     if kind == "flow":
         if plan.sequence:
             flow_report = managed_sequence.run(root, plan.sequence, pin)
@@ -224,10 +237,10 @@ def execute(root: Path, folder: Path, kind: str, plan: Plan, record: Row, runtim
 def observed(root: Path, folder: Path, kind: str, plan: Plan, record: Row, ref: Row) -> Row:
     pin = record["pins"][kind]
     sha = ref["sha"]
-    if kind in {"flow", "api"}:
+    if kind in {"flow", "api", "queue", "eventual"}:
         data = read(folder / (kind + ".json"))
         if fingerprint(data) != sha:
-            raise ValueError("API observations changed")
+            raise ValueError("Stage observations changed")
         return data
     rid = ref["id"]
     if kind == "project":
@@ -284,7 +297,11 @@ def observed(root: Path, folder: Path, kind: str, plan: Plan, record: Row, ref: 
 
 def summarize(kind: str, data: Row, plan: Plan) -> Row:
     out: Row = dict(kind=kind, gate=data["gate"])
-    if kind == "flow":
+    if kind in ("eventual", "queue"):
+        out.update(
+            {k: data[k] for k in ("reason", "observations", "samples", "elapsed_ms") if k in data}
+        )
+    elif kind == "flow":
         out.update(steps=data["steps"], recovery=data["recovery"])
     elif kind == "api":
         if not plan.api:

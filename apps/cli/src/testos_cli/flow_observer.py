@@ -14,6 +14,7 @@ import typer
 from pydantic import Field
 
 from . import relational_snapshot as sql
+from .capability_catalog import registry
 from .local_fixture import regular
 from .local_retest import read, write
 from .project_history import home
@@ -133,91 +134,17 @@ def setup_observer(
         ) from exc
 
 
-def open_reader(cfg: Observer) -> Any:
-    secret = password(cfg)
-    if cfg.engine == "postgresql":
-        import psycopg
-
-        return psycopg.connect(
-            host="127.0.0.1",
-            hostaddr="127.0.0.1",
-            port=cfg.port,
-            dbname=cfg.database,
-            user=cfg.user,
-            password=secret,
-            connect_timeout=4,
-            autocommit=True,
-            options="-c default_transaction_read_only=on -c statement_timeout=4000 "
-            "-c search_path=pg_catalog,public -c timezone=UTC -c datestyle=ISO,YMD",
-        )
-    import pymysql
-
-    return pymysql.connect(
-        host="127.0.0.1",
-        port=cfg.port,
-        database=cfg.database,
-        user=cfg.user,
-        password=secret,
-        charset="utf8mb4",
-        connect_timeout=4,
-        read_timeout=6,
-        write_timeout=4,
-        local_infile=False,
-        autocommit=True,
-    )
-
-
-def transaction(cur: Any, cfg: Observer) -> str:
-    if cfg.engine == "postgresql":
-        cur.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-        cur.execute("""SELECT current_setting('server_version'), NOT
-            (rolsuper OR rolcreaterole OR rolcreatedb OR rolbypassrls)
-            AND current_setting('transaction_read_only')='on'
-            AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c
-              JOIN pg_catalog.pg_namespace n ON c.relnamespace=n.oid
-              WHERE n.nspname='public' AND c.relkind IN ('r','p','v','f')
-              AND (has_table_privilege(c.oid,'INSERT,UPDATE,DELETE,TRUNCATE')
-              OR has_any_column_privilege(c.oid,'INSERT,UPDATE')))
-            FROM pg_catalog.pg_roles WHERE rolname=current_user""")
-        version, safe = cur.fetchone()
-        if not safe:
-            raise ValueError("Dedicated read-only role required")
-    else:
-        cur.execute("SET SESSION max_execution_time=4000")
-        cur.execute("SET SESSION time_zone='+00:00'")
-        cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
-        cur.execute("START TRANSACTION READ ONLY")
-        cur.execute("SHOW GRANTS")
-        grants = [row[0] for row in cur.fetchall()]
-        if not grants or any(
-            not re.match(r"^GRANT (USAGE|SELECT) ON ", g) or "WITH GRANT OPTION" in g
-            for g in grants
-        ):
-            raise ValueError("Dedicated SELECT-only role required")
-        cur.execute("SELECT VERSION()")
-        version = cur.fetchone()[0]
-    return str(version)
+def reader(cfg: Observer) -> Any:
+    return registry().resolve(cfg.engine + "_live_projection", "observer")
 
 
 def metadata(cur: Any, cfg: Observer) -> tuple[Fields, Row]:
     keys: Fields = {}
     types: Row = {}
-    pg = cfg.engine == "postgresql"
-    schema = "public" if pg else cfg.database
+    plugin = reader(cfg)
+    schema = plugin.schema(cfg)
     for table in sorted(cfg.tables):
-        if pg:
-            cur.execute(
-                """SELECT c.relkind='r' AND NOT c.relrowsecurity AND NOT c.relhassubclass
-                FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-                WHERE n.nspname='public' AND c.relname=%s""",
-                (table,),
-            )
-        else:
-            cur.execute(
-                """SELECT ENGINE='InnoDB' FROM information_schema.tables
-                WHERE table_schema=DATABASE() AND table_name=%s""",
-                (table,),
-            )
+        plugin.check_table(cur, table)
         if not cur.fetchone()[0]:
             raise ValueError("Need ordinary transactional tables")
         cur.execute(
@@ -227,27 +154,7 @@ def metadata(cur: Any, cfg: Observer) -> tuple[Fields, Row]:
         )
         columns = dict(cur.fetchall())
         types[table] = {name: columns[name] for name in cfg.tables[table]}
-        if pg:
-            cur.execute(
-                """SELECT a.attname FROM pg_catalog.pg_index i
-                 JOIN pg_catalog.pg_class c ON c.oid=i.indrelid
-                 JOIN pg_catalog.pg_namespace n ON n.oid=c.relnamespace
-                 JOIN LATERAL unnest(i.indkey) WITH ORDINALITY k(attnum,ord) ON true
-                 JOIN pg_catalog.pg_attribute a ON a.attrelid=c.oid AND a.attnum=k.attnum
-                 WHERE n.nspname='public' AND c.relname=%s AND i.indisprimary
-                 AND k.ord<=i.indnkeyatts ORDER BY k.ord""",
-                (table,),
-            )
-        else:
-            cur.execute(
-                """SELECT k.column_name FROM information_schema.key_column_usage k
-            JOIN information_schema.table_constraints t
-              ON t.table_schema=k.table_schema AND t.table_name=k.table_name
-              AND t.constraint_name=k.constraint_name
-            WHERE k.table_schema=%s AND k.table_name=%s AND t.constraint_type='PRIMARY KEY'
-            ORDER BY k.ordinal_position""",
-                (schema, table),
-            )
+        plugin.primary_key(cur, table, schema)
         keys[table] = [r[0] for r in cur.fetchall()]
         if not keys[table] or not set(keys[table]) <= types[table].keys():
             raise ValueError("Include the complete primary key in the projection")
@@ -270,14 +177,11 @@ class Image:
 def capture(cfg: Observer) -> Image:
     query = cfg.query()
     try:
-        with closing(open_reader(cfg)) as db, db.cursor() as cur:
-            version = transaction(cur, cfg)
+        plugin = reader(cfg)
+        with closing(plugin.connect(cfg, password(cfg))) as db, db.cursor() as cur:
+            version = plugin.transaction(cur)
             keys, types = metadata(cur, cfg)
-            cur.execute(
-                "SELECT (" + query.removesuffix(";") + ")::text"
-                if cfg.engine == "postgresql"
-                else query
-            )
+            cur.execute(plugin.projection(query))
             raw = cur.fetchone()[0]
             if not isinstance(raw, str) or len(raw.encode()) > LIMIT:
                 raise ValueError("Invalid result")

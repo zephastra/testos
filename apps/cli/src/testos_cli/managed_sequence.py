@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import os
-from contextlib import ExitStack
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Literal, Self
@@ -14,6 +13,8 @@ from pydantic import Field, model_validator
 
 from . import api_flow, local_api, state_check
 from . import flow_observer as remote
+from .capability_catalog import registry
+from .consistency_method import identity
 from .local_fixture import Fixture, contents
 from .local_retest import write
 from .project_scan import fingerprint
@@ -67,26 +68,6 @@ class State:
                 raise ValueError("Key no longer resolves")
             return values
         return self.raw.values[effect.table][key]
-
-
-def matches(
-    old: State, new: State, e: api_flow.Effect, columns: list[str], key: tuple[object, ...]
-) -> bool:
-    image = old if e.change == "delete" else new
-    observed = image.values(e, columns, key)
-    if any(state_check.typed(observed[k]) != state_check.typed(v) for k, v in e.row.items()):
-        return False
-    if e.change == "update":
-        previous = old.values(e, columns, key)
-        return all(
-            state_check.typed(previous[k]) == state_check.typed(observed[k])
-            for k in observed.keys() - e.row.keys()
-        )
-    return True
-
-
-def identity(e: api_flow.Effect, fields: Fields, server: bool) -> tuple[object, ...]:
-    return tuple(e.row[k] if server else state_check.typed(e.row[k]) for k in fields[e.table])
 
 
 def validate(flow: Sequence, keys: Fields, types: Row) -> None:
@@ -156,96 +137,9 @@ def bind(root: Path, flow: Sequence) -> Row:
     return pin
 
 
-def compare(step: Action, keys: Fields, old: State, new: State) -> tuple[bool, list[Row]]:
-    # Check exact changed key sets as well as independently supplied field values.
-    results = []
-    ok = True
-    for i, table in enumerate(keys, 1):
-        left, right = old.rows[table], new.rows[table]
-        expected = {
-            identity(e, keys, isinstance(old.raw, remote.Image)): e
-            for e in step.effects
-            if e.table == table
-        }
-        changed = {k for k in left.keys() | right.keys() if left.get(k) != right.get(k)}
-        if not expected and not changed:
-            continue
-        passed = changed == expected.keys()
-        if passed:
-            for key, e in expected.items():
-                direction = (
-                    "insert" if key not in left else "delete" if key not in right else "update"
-                )
-                if direction != e.change or not matches(old, new, e, keys[table], key):
-                    passed = False
-        ok &= passed
-        results.append(dict(table=i, matched=passed, **state_check.differences(left, right)))
-    return ok, results
-
-
-def attempt(flow: Sequence, step: Action, path: str, prior: Row, row: Row) -> tuple[Row, bool]:
-    results: list[Row] = [{} for _ in range(step.workers)]
-    calls: list[Row] = [{} for _ in results]
-    row["calls"] = calls
-    with ExitStack() as stack:
-        clients = [
-            stack.enter_context(
-                httpx.Client(
-                    trust_env=False,
-                    follow_redirects=False,
-                    timeout=3,
-                    headers={"Accept-Encoding": "identity", "Accept": "application/json"},
-                )
-            )
-            for _ in results
-        ]
-
-        def invoke(i: int) -> None:
-            results[i] = api_flow.request(clients[i], flow.origin, path, step, calls[i])
-
-        if step.workers == 1:
-            invoke(0)
-        else:
-            events = state_check.measure_batch(step.workers, invoke)
-            subject = fingerprint(calls)
-            row["intervals"] = [event.model_dump() for event in events]
-            row["batch"] = state_check.overlap(
-                state_check.Batch(runs=events, snapshot=subject), step.workers, subject
-            )
-            if row["batch"]["completed"] != step.workers:
-                row["reason"] = "request_uncertain"
-                return {}, True
-    accepted = []
-    conflicts = 0
-    for call, response in zip(calls, results, strict=True):
-        if call["http_status"] == 409 and step.conflicts:
-            conflicts += 1
-            call.pop("reason", None)
-            call["status"] = "CONFLICT"
-        elif call["http_status"] != step.check.status:
-            row["reason"] = "http_status"
-        elif local_api.mismatches(step.check, response, prior):
-            call["status"] = "BLOCK"
-            row["reason"] = "response"
-        else:
-            call["status"] = "PASS"
-            accepted.append(response)
-    if conflicts != step.conflicts:
-        row["reason"] = "conflict_count"
-    if row.get("reason"):
-        row["status"] = "BLOCK"
-        return {}, False
-    # Data dependencies may consume only values shared by every successful worker.
-    common = {
-        k: v
-        for k, v in accepted[0].items()
-        if type(v) in (int, str, bool)
-        and all(type(r.get(k)) is type(v) and r[k] == v for r in accepted[1:])
-    }
-    return common, False
-
-
 def run(root: Path, flow: Sequence, pin: Row) -> Row:
+    attempt = registry().resolve("concurrent_api_sequence", "method")
+    compare = registry().resolve("row_consistency", "method")
     fx = Fixture(root, flow.fixture) if flow.fixture else None
     cfg = None if fx else configuration(root, flow)
     keys = pin["keys"]

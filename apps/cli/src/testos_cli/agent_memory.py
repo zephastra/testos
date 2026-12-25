@@ -24,7 +24,7 @@ def identity(record: Row) -> str:
     # The candidate and its receipt change after a fix. Criteria and environment stay fixed.
     fields = (
         ("format", "project", "spec", "order", "pins")
-        if record["format"] in {"agent-plan/1", "agent-plan/2", "agent-plan/3"}
+        if record["format"] in {"agent-plan/1", "agent-plan/2", "agent-plan/3", "agent-plan/4"}
         else ("format", "criteria")
     )
     return fingerprint({key: record[key] for key in fields})
@@ -80,6 +80,65 @@ def latency(stage: Row) -> float | None:
     return None
 
 
+def failure_patterns(runs: list[Row], assets: list[Row]) -> list[Row]:
+    """Group matching approved failures. Only a direct, verified retry can resolve one."""
+    verified = {a["failure"]: a["verified_retest"] for a in assets}
+    groups: dict[str, Row] = {}
+    for run in runs:
+        if run["gate"] != "BLOCK":
+            continue
+        signature = fingerprint([run["rules"], run["location"]])
+        item = groups.setdefault(
+            signature,
+            dict(
+                id=signature,
+                location=run["location"],
+                first=run["receipt"],
+                occurrences=0,
+                linked_passes=0,
+            ),
+        )
+        item.update(latest=run["receipt"], latest_verified_retest=verified.get(run["receipt"]))
+        item["occurrences"] += 1
+        item["linked_passes"] += int(run["receipt"] in verified)
+    return sorted(groups.values(), key=lambda item: item["occurrences"], reverse=True)
+
+
+def location(report: Row) -> Row:
+    from .connection import explain
+
+    detail = explain(report)
+    output: Row = {
+        k: detail[k]
+        for k in ("method", "category", "reason", "step", "failed_tables")
+        if k in detail
+    }
+    if "differences" in detail:
+        output["columns"] = [row.get("mismatched_columns", []) for row in detail["differences"]]
+        output["effect_errors"] = [
+            [k for k in ("missing_effects", "unexpected_effects", "wrong_operation") if row.get(k)]
+            for row in detail["differences"]
+        ]
+    if "observations" in detail:
+        output["delivery_failures"] = [
+            k
+            for k in ("duplicates", "late", "failed", "missing", "unexpected")
+            if detail["observations"].get(k)
+        ]
+    if "failed_checks" in report:
+        output["checks"] = report["failed_checks"][:32]
+    for stage in report.get("stages", []):
+        if stage["gate"] != "BLOCK":
+            continue
+        if stage["kind"] == "api" and "step" in detail:
+            output["assertions"] = next(
+                (s.get("failures", []) for s in stage["steps"] if s["step"] == detail["step"]), []
+            )
+        elif stage["kind"] == "project":
+            output["cases"] = stage["failed_cases"]
+    return output
+
+
 def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
     from .connection import explain
 
@@ -118,6 +177,8 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
             methods=session.ticket.get("methods", [record["format"]]),
             category=explain(report)["category"] if report["gate"] != "PASS" else "passed",
         )
+        if report["gate"] == "BLOCK":
+            item_report["location"] = location(report)
         if record["format"] == "agent-plan/3" and item_report["category"] == "recovery_required":
             from .flow_observer import confirmed
 
@@ -170,6 +231,7 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
         previous[report["receipt"]] = item_report
     return dict(
         runs=runs,
+        failure_patterns=failure_patterns(runs, list(assets.values())),
         regressions=list(assets.values()),
         unverified=skipped,
         not_run=missing,

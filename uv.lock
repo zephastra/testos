@@ -1797,6 +1797,15 @@ wheels = [
 ]
 
 [[package]]
+name = "redis"
+version = "6.4.0"
+source = { registry = "https://mirrors.aliyun.com/pypi/simple" }
+sdist = { url = "https://mirrors.aliyun.com/pypi/packages/0d/d6/e8b92798a5bd67d659d51a18170e91c16ac3b59738d91894651ee255ed49/redis-6.4.0.tar.gz", hash = "sha256:b01bc7282b8444e28ec36b261df5375183bb47a07eb9c603f284e89cbc5ef010" }
+wheels = [
+    { url = "https://mirrors.aliyun.com/pypi/packages/e8/02/89e2ed7e85db6c93dfa9e8f691c5087df4e3551ab39081a4d7c6d1f90e05/redis-6.4.0-py3-none-any.whl", hash = "sha256:f0544fa9604264e9464cdf4814e7d4830f74b165d52f2a330a760a88dd248b7f" },
+]
+
+[[package]]
 name = "referencing"
 version = "0.37.0"
 source = { registry = "https://mirrors.aliyun.com/pypi/simple" }
@@ -2113,6 +2122,7 @@ dev = [
     { name = "pymysql", extra = ["rsa"] },
     { name = "pytest" },
     { name = "pytest-asyncio" },
+    { name = "redis" },
     { name = "ruff" },
 ]
 
@@ -2134,6 +2144,7 @@ dev = [
     { name = "pymysql", extras = ["rsa"], specifier = ">=1.1.1" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
+    { name = "redis", specifier = ">=6.2,<7" },
     { name = "ruff", specifier = ">=0.8" },
 ]
 
@@ -2206,6 +2217,9 @@ mysql = [
 postgres = [
     { name = "psycopg", extra = ["binary"] },
 ]
+redis = [
+    { name = "redis" },
+]
 
 [package.metadata]
 requires-dist = [
@@ -2214,6 +2228,7 @@ requires-dist = [
     { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.2" },
     { name = "pymysql", extras = ["rsa"], marker = "extra == 'mysql'", specifier = ">=1.1.1" },
     { name = "pyyaml", specifier = ">=6.0" },
+    { name = "redis", marker = "extra == 'redis'", specifier = ">=6.2,<7" },
     { name = "testos-driver-sdk", editable = "packages/driver_sdk" },
     { name = "testos-evidence", editable = "packages/evidence" },
     { name = "testos-gui", editable = "drivers/gui" },
@@ -2221,7 +2236,7 @@ requires-dist = [
     { name = "testos-policy", editable = "packages/policy" },
     { name = "typer", specifier = ">=0.12" },
 ]
-provides-extras = ["postgres", "mcp", "mysql"]
+provides-extras = ["redis", "postgres", "mcp", "mysql"]
 
 [[package]]
 name = "testos-contracts"

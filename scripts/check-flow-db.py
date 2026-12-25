@@ -388,6 +388,7 @@ def scenario(cfg, root, sql, writer):
             race = stage["steps"][1]
             assert race["reason"] == "database" and race["batch"]["overlap_ns"] > 0, race
             assert [r["http_status"] for r in race["calls"]] == [200, 200]
+            assert any(row["mismatched_columns"] == [3] for row in race["tables"])
             assert counters == ["GET", "PATCH", "PATCH"] and sql("SELECT qty FROM stock;") == "9"
             assert link.propose_retest()["state"] == "RECOVERY_REQUIRED"
 

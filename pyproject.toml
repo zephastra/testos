@@ -14,6 +14,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "redis>=6.2,<7",
     "pymysql[rsa]>=1.1.1",
     "Pillow>=10",
     "pytest>=8.0",

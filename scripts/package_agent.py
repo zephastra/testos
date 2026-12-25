@@ -21,6 +21,7 @@ def include_agent(root: Path, out: Path, included: tuple[str, ...]) -> None:
             "PyYAML",
             "packaging",
             "psycopg[binary]>=3.2",
+            "redis>=6.2,<7",
             "pymysql[rsa]>=1.1.1",
         )
     ]
@@ -100,7 +101,8 @@ def include_agent(root: Path, out: Path, included: tuple[str, ...]) -> None:
             "-I",
             "-B",
             "-c",
-            "import mcp.server.stdio, testos_cli.main, testos_cli.connection, psycopg, pymysql",
+            "import mcp.server.stdio, testos_cli.main, testos_cli.connection, "
+            "psycopg, pymysql, redis",
         ],
         cwd=out,
         check=True,

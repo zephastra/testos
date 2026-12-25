@@ -10,6 +10,7 @@ import typer
 from testos_gui.tour import Tour
 
 from . import agent_kit, connection, local_plan, professional
+from .capability_catalog import registry
 from .local_retest import read, write
 from .project_scan import fingerprint
 
@@ -33,7 +34,21 @@ PROPOSAL = dict(
     properties=dict(
         objective=dict(
             type="string",
-            enum=[*CHOICES, "flow", "sequence", "regression", "discover", "expand", "interact"],
+            enum=[
+                *CHOICES,
+                *sorted(
+                    {
+                        entry.objective
+                        for entry in registry().entries()
+                        if entry.factory and entry.objective
+                    }
+                ),
+                "flow",
+                "regression",
+                "discover",
+                "expand",
+                "interact",
+            ],
         ),
         parallel_step=dict(type="integer", minimum=1, maximum=8),
         get_step=dict(type="integer", minimum=1, maximum=8),
@@ -323,6 +338,10 @@ def selection(
         or (step is not None and objective not in {"api", "web"})
     ):
         raise ValueError("Unrelated arguments")
+    if objective in ("queue", "eventual"):
+        from .async_observation import proposal as observation_proposal
+
+        return observation_proposal(root, "queue" if objective == "queue" else "eventual")
     if objective == "regression":
         from .agent_memory import review
 

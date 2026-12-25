@@ -97,6 +97,9 @@ def complete(link: connection.Connection, request: Row, reply: Row) -> Row:
         write(link.root / "target.json", dict(connection=link.pin, origin=origin))
         typer.echo("已绑定本机目标，请让助手重新提出计划。")
         raise typer.Exit()
+    if objective in ("queue", "eventual"):
+        typer.echo("请先配置本机只读观察，运行 testos setup-redis 后重新提出建议。")
+        raise typer.Exit(1)
     if objective in ("flow", "sequence"):
         from .flow_draft import complete_flow
 
@@ -132,7 +135,20 @@ def show_scope(review: Row, details: bool) -> None:
     spec = review.get("spec", {})
     flow = spec.get("flow") or spec.get("sequence")
     typer.echo("\n本次执行范围")
-    if flow:
+    if mode := spec.get("observation"):
+        from .async_observation import configured
+
+        cfg = configured(Path(review["project"]), mode)
+        if fingerprint(cfg.model_dump()) != review["pins"][mode]["profile"]:
+            raise ValueError("Observation changed")
+        typer.echo(
+            f"只读 Redis 127.0.0.1:{cfg.port} · {cfg.key} · 最多 50 次 · {cfg.deadline_ms} ms"
+        )
+        typer.echo(
+            json.dumps(cfg.model_dump(exclude={"user", "password_file"}), ensure_ascii=False)
+        )
+        typer.echo("仅观察。请在首次采样后由独立程序写入合成数据，重测前还原起点。")
+    elif flow:
         pin = review["pins"]["flow"]
         typer.echo(f"服务  {flow['origin']}")
         if flow.get("observer"):
@@ -217,7 +233,14 @@ def review_next(
             if path.resolve(strict=True) != path or fingerprint(read(path)) != fingerprint(plan):
                 raise ValueError("Plan changed")
         preview = connection.publish(link, path, retry, None, False, source=source)
-        show_scope(preview["verification"], details)
+        verification = preview["verification"]
+        if (
+            not retry
+            and reply["objective"] in ("eventual", "queue")
+            and verification["pins"][reply["objective"]] != reply["scope"]
+        ):
+            raise ValueError("Proposed observation changed")
+        show_scope(verification, details)
         typer.echo("助手可读取检查状态、差异位置和凭据摘要。")
         typer.confirm("仅批准本次执行，十分钟内有效？", default=False, abort=True)
         if current_request(link)[0] != item or (
