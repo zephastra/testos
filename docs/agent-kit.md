@@ -2,6 +2,57 @@
 
 操作员在客户端之外批准一次测试。使用可信的本地环境，保护配置和凭据目录，助手不应获得审批终端、测试基准或记录目录的写权限。另见[JSON、CSV、受限 GET 与隔离脚本](extensions.md#data-agent)。
 
+## 从助手建议到可复测的计划
+
+以下命令需要包含 `review-plan` 的开发版。alpha.2 保留原来的 `draft-plan`、`approve` 和 `recheck`。授权人先给本机服务地址。地址与项目连接绑定，换地址请新建连接。
+
+```powershell
+uv run --no-sync testos setup --project $project --connection $link --origin http://127.0.0.1:8765
+```
+
+在任一已配置的助手中，请它调用 `inspect_project` 和 `propose_test_plan`。助手根据用户目标选择 project、api、ui、web 及已观察到的 GET 序号。无歧义时可用 auto。条件足够时返回 `selection`，只包含选择和摘要。缺少预期、负载约束等输入时继续使用下方的 `draft-plan`。模型无需读取数据库连接、具体 URL 或响应数据。
+
+```powershell
+$selection = Read-Host "助手返回的 selection"
+uv run --no-sync testos review-plan $selection --connection $link
+uv run --no-sync testos review-plan $selection --connection $link --confirm
+```
+
+第一条预览命令无写入。第二条重新生成并核对选择，分别确认保存版本文件和一次执行授权。范围变化会拒绝旧选择。计划文件按内容摘要命名，不覆盖 testos.json。接口类型来自项目自己的 OpenAPI 声明，无法凭类型核对业务金额。需要精确判据时保留独立计划。
+
+助手先调用 `inspect_test`，再调用 `run_test`。修正后由操作员执行 `testos recheck --connection $link --confirm` 批准原计划复测。切换客户端时导入同一连接目录的配置。通过 `inspect_project.history` 查看近期结果，也可在本机使用下列命令。
+
+```powershell
+uv run --no-sync testos project-history --connection $link
+$id = Read-Host "从 regressions 选择一个 id"
+uv run --no-sync testos run-regression $id --connection $link
+uv run --no-sync testos run-regression $id --connection $link --confirm
+```
+
+历史由本机授权和证据重建。只有关联的 BLOCK 和同判据 PASS 才形成回归项。篡改、丢失、未完成或未恢复的记录不能产生可复用授权。历史中的负载变化率是观察值，明确的退化判据见下方独立记录检查。切换项目、删除旧计划或变更判据后必须重新审查。
+
+## 数据库、队列与资源记录
+
+`snapshot-sql` 只输出一条有范围限制的 SELECT。由项目方以只读角色在隔离副本中运行，保存查询返回的单个 JSON 值。请固定字符集、时区和列类型，限定无敏感内容的文本可逆列。该检查只验证指定列的文本值和空值，不声称覆盖数据库的所有表、类型、外键或事务。
+
+```powershell
+uv run --no-sync testos snapshot-sql postgresql --column orders.id --column orders.amount
+uv run --no-sync testos snapshot-sql mysql --column orders.id --column orders.amount
+uv run --no-sync testos draft-plan state --reference expected --candidate first --repeated replay --database rows.testos-db.json --table-key orders.id --connection $link
+```
+
+分别把同一种数据库的独立预期、操作后和重复操作后的导出放到三个对应目录。每个目录的文件名必须相同。相同键按值比较，行序不影响结论。缺列、重复键、无效投影或超过 5 万行不能通过。可选的 `--workers` 仍需本机重叠证据。用 `testos approve` 审查并授权一次，助手才能核验。
+
+`testos trace-plan <类型> <上限> --connection $link` 在新项目创建草案。默认文件是独立的 reference.json 与待核查的 trace.json。使用真实独立采集器提供的记录，勿让实现方自行声明通过。审批与复测方式相同。三种方法均离线检查，不操作宿主进程、不投递消息、不额外发压。
+
+| 类型与上限 | 独立预期 | 观测记录 |
+| --- | --- | --- |
+| queue 5000 | submitted 为不重复的匿名请求 ID 列表 | closed 表明观察期已结束。deliveries 各行有 id、elapsed_ms、success。检查超时、缺失、重复、额外和失败 |
+| process 268435456 | exit_code、max_gap_ms、min_duration_ms | samples 为从零开始的 elapsed_ms 与 rss_bytes，另有 complete、exit_code、survivors。核对采样峰值字节数、退出码与残留数量 |
+| latency 10 | profile 为独立场景摘要，requests、failed、p95_us、valid | 同结构。只在有效、同摘要、同请求数时比较。示例允许 P95 上升最多 10%，错误请求阻断 |
+
+以上均为示例阈值。缺失数据和不完整采集不能判定通过。
+
 ## 开发版持续连接
 
 本节对应 dev/next 源码。已发布的 v0.2.0-alpha.1 仍按[个人版说明](alpha.md)使用。下面的命令假设已在仓库执行 `uv sync --locked --all-packages --extra mcp`。先选一份可信、可丢弃的项目副本。所有示例只访问本机回环服务，服务启动、权限和业务预期由项目方提供。

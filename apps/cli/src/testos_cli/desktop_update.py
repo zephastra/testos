@@ -20,10 +20,8 @@ from packaging.version import Version
 VERSION = "0.2.0-alpha.2"
 PUBLIC = "a2d732f935f82ff2a35931f06e9ba61bb2984c13bb0e0913aad175bb1128e477"
 ALPHA = re.compile(r"0\.[0-9]{1,5}\.[0-9]{1,5}-alpha\.[1-9][0-9]{0,5}")
-FEED = "https://testos.zephastra.com/updates/alpha.json"
 REPO = "zephastra/testos"
 HOSTS = {
-    "testos.zephastra.com",
     "api.github.com",
     "github.com",
     "release-assets.githubusercontent.com",
@@ -100,26 +98,22 @@ def fetch(url: str, limit: int, dest: Path | None = None) -> bytes:
 
 
 def latest() -> Row:
-    try:
-        envelope: Row = json.loads(fetch(FEED, 65536))
-    except (httpx.HTTPError, json.JSONDecodeError) as failure:
-        releases = json.loads(
-            fetch(f"https://api.github.com/repos/{REPO}/releases?per_page=30", 2097152)
-        )
-        versions = [
-            r["tag_name"][1:]
-            for r in releases
-            if not r["draft"]
-            and r["prerelease"]
-            and r["tag_name"].startswith("v")
-            and ALPHA.fullmatch(r["tag_name"][1:])
-            and any(a["name"] == "alpha.json" for a in r["assets"])
-        ]
-        version = max(versions, key=Version)
-        envelope = json.loads(fetch(asset(version, "alpha.json"), 65536))
-        if verify(envelope)["version"] != version:
-            raise ValueError("Unexpected release version") from failure
-    verify(envelope)
+    releases = json.loads(
+        fetch(f"https://api.github.com/repos/{REPO}/releases?per_page=30", 2097152)
+    )
+    versions = [
+        r["tag_name"][1:]
+        for r in releases
+        if not r["draft"]
+        and r["prerelease"]
+        and r["tag_name"].startswith("v")
+        and ALPHA.fullmatch(r["tag_name"][1:])
+        and any(a["name"] == "alpha.json" for a in r["assets"])
+    ]
+    version = max(versions, key=Version)
+    envelope: Row = json.loads(fetch(asset(version, "alpha.json"), 65536))
+    if verify(envelope)["version"] != version:
+        raise ValueError("Unexpected release version")
     return envelope
 
 
