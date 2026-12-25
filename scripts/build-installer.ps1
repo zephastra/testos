@@ -4,10 +4,16 @@ $path = (Resolve-Path -LiteralPath $Folder).Path
 $name = Split-Path $path -Leaf
 if ($name -notmatch '^TestOS-Local-[0-9]+$') { throw "Expected packaged desktop" }
 $base = Join-Path (Split-Path $path) ($name.Replace('Local','Setup'))
-$required = @('TestOS.exe','modules','runtime','bridge.py','cloud.py','local_models.py',
-    'node-catalog.json','testos_cli.agent_hook.py')
+$required = @('TestOS.exe','modules','runtime','resources')
+$helpers = @('bridge.py','cloud.py','local_models.py','node-catalog.json','testos_cli.agent_hook.py')
+foreach ($item in $helpers) {
+    if (!(Test-Path -LiteralPath (Join-Path $path "resources/$item") -PathType Leaf)) {throw "Missing $item"}
+}
+foreach ($item in Get-ChildItem -LiteralPath (Join-Path $path 'resources') -Force) {
+    if ($item.Name -notin $helpers) {throw "Unexpected internal file $item"}
+}
 $required += @('version.txt','testos.cmd','TestOS-Connect.cmd','TestOS-Review.cmd','LICENSE','START-HERE.md')
-$allowed = $required + @('example','project-example','mutation-example')
+$allowed = $required
 foreach ($file in Get-ChildItem -LiteralPath $path -Force) {
     if ($file.Name -notin $allowed) {throw "Unexpected file in package $file"}
 }

@@ -17,8 +17,7 @@ class DesktopSetup {
     const string Manifest = ".testos-package";
     const string Manager = "TestOS-Manage.exe";
     static readonly string[] Required = {
-        "TestOS.exe","bridge.py","local_models.py","cloud.py","testos_cli.agent_hook.py",
-        "node-catalog.json",@"runtime\python.exe",@"runtime\python312.dll",
+        "TestOS.exe",@"runtime\python.exe",@"runtime\python312.dll",
         @"modules\testos_cli\project_suite.py"
     };
     static readonly string Self = Assembly.GetExecutingAssembly().Location;
@@ -135,6 +134,10 @@ class DesktopSetup {
         }
         foreach (string name in Required)
             if (!files.ContainsKey(name)) throw new InvalidDataException(name);
+        // Old installations keep their original layout for rollback and removal.
+        string prefix = files.ContainsKey(@"resources\bridge.py") ? @"resources\" : "";
+        foreach (string item in new[]{"bridge.py","local_models.py","cloud.py","testos_cli.agent_hook.py","node-catalog.json"})
+            if (!files.ContainsKey(prefix+item)) throw new InvalidDataException(item);
         return files;
     }
     static void CheckVersion(string dir) {
@@ -254,6 +257,8 @@ class DesktopSetup {
                 foreach (var entry in zip.Entries) {
                     if (entry.Name.Length==0) continue;
                     string relative = entry.FullName.Replace('/','\\');
+                    if (priorZip==null && new[]{"example","mutation-example","project-example"}.Contains(relative.Split('\\')[0],StringComparer.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Unexpected developer fixture");
                     string dest = Child(stage,relative);
                     Directory.CreateDirectory(Path.GetDirectoryName(dest));
                     entry.ExtractToFile(dest);
@@ -301,7 +306,7 @@ class DesktopSetup {
             if (!Same(Target(Link("TestOS Review")),Child(Path.GetDirectoryName(latest),"TestOS-Review.cmd"))) return 10;
             if (!OwnConnector(Child(root,Connector)) || HashFile(prior)!=priorHash ||
                 !File.Exists(Child(Path.GetDirectoryName(latest),"version.txt"))) return 9;
-            string edited = Path.Combine(Path.GetDirectoryName(prior),"bridge.py");
+            string edited = Path.Combine(Path.GetDirectoryName(prior),"version.txt");
             File.AppendAllText(edited,"# test marker");
             try { Rollback(); return 5; } catch(IOException) { }
             if (!Same(Target(Link("TestOS")),latest)) return 6;

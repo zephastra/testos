@@ -51,9 +51,10 @@ def command(agent: str, identifier: str) -> str:
     if os.name == "nt":
         if re.search(r'["%!\x00-\x1f\$\x60]', exe):
             raise ValueError("Unsupported Python installation path")
-        launcher = Path(exe).parent.parent / "testos_cli.agent_hook.py"
+        package = Path(exe).parent.parent
+        launcher = package / "resources" / "testos_cli.agent_hook.py"
         if launcher.is_file() and Path(__file__).resolve().is_relative_to(
-            launcher.parent / "modules"
+            package / "modules"
         ):
             return subprocess.list2cmdline([
                 Path(exe).as_posix(), "-I", "-S", "-B", launcher.as_posix(), agent, identifier

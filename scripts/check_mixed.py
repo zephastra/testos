@@ -20,7 +20,9 @@ def verify(url: str, init: bytes, root: Path, received: list[str]) -> None:
     env = {**os.environ, "LOCALAPPDATA": str(home), "TESTOS_PROJECT_HOME": str(home / "projects")}
     for name in ("TESTOS_NODE_CATALOG", "TESTOS_NODE_HOME", "TESTOS_FLOW_HOME"):
         env.pop(name, None)
-    command = [str(bundle / "runtime/python.exe"), "-I", "-B", "-X", "utf8", "-S", "bridge.py"]
+    command = [
+        str(bundle / "runtime/python.exe"), "-I", "-B", "-X", "utf8", "-S", "resources/bridge.py"
+    ]
     if os.name != "nt":
         # Use the same Python files without the Windows runtime, browser or native shell.
         import playwright

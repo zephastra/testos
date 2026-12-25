@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any, Literal
 from zipfile import ZIP_DEFLATED, ZipFile
 
+import desk_samples
 from playwright.sync_api import Locator, sync_playwright
 
 
@@ -23,6 +24,8 @@ if import_case:
     sys.argv.append("--typed-only")
 folder = Path(sys.argv[1]).resolve()
 with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
+    samples = Path(temp)/"samples"
+    desk_samples.create(samples,comparison=True)
     probe_pick = False
     operations: list[str] = []
     visual_calls: list[str] = []
@@ -180,15 +183,15 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             assert req["op"] not in ("pick", "inspect", "advice"), req["op"]
         if req["op"] == "pick":
             if probe_pick:
-                return str(folder / "mutation-example")
+                return str(samples / "mutation-example")
             if {"--framework-only","--professional","--sequence","--text-sequence"} & set(sys.argv):
                 return str(trial)
             if {"--ports-only", "--typed-only", "--no-suite-only", "--ux-only"} & set(sys.argv):
                 return str(trial)
-            return str(folder / "project-example")
+            return str(samples / "project-example")
         req["smoke"] = False
         done = subprocess.run(
-            [folder / "runtime/python.exe", "-I", "-B", "-X", "utf8", "-S", "bridge.py"],
+            [folder / "runtime/python.exe", "-I", "-B", "-X", "utf8", "-S", "resources/bridge.py"],
             cwd=folder,
             env={**os.environ, "LOCALAPPDATA": temp, "TESTOS_PROJECT_HOME": temp},
             input=json.dumps(req).encode(),
@@ -204,7 +207,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         return payload["data"]
 
     if "--site-only" not in sys.argv:
-        first = send(dict(op="inspect", root=str(folder / "example")))["comparison"]
+        first = send(dict(op="inspect", root=str(samples / "example")))["comparison"]
         assert first["gate"] == "BLOCK"
         assert send(dict(op="compare", **first["replay"]))["gate"] == "BLOCK"
     browser = pw.chromium.launch(channel="msedge")
@@ -1569,7 +1572,7 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
         directory.get_by_text("测试对象",exact=True).click()
         asset = board.locator(".pc-resources .pc-note").filter(has_text="Checkout")
         asset.wait_for()
-        assert str(folder / "project-example") in asset.inner_text()
+        assert str(samples / "project-example") in asset.inner_text()
         nav("新建测试")
         saved = page.locator(".wf-row").filter(has_text="Payment review").first
         assert first_id[:8] in saved.inner_text()

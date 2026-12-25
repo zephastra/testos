@@ -103,7 +103,7 @@ def test_closed_bridge_and_handoff(tmp_path, monkeypatch, paired):
 
     def send(device, **req):
         proc = subprocess.run(
-            [bundle / "runtime/python.exe", "-I", "-B", "-X", "utf8", "-S", "bridge.py"],
+            [bundle / "runtime/python.exe", "-I", "-B", "-X", "utf8", "-S", "resources/bridge.py"],
             env={
                 **os.environ,
                 "LOCALAPPDATA": str(tmp_path / device),

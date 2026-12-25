@@ -49,6 +49,8 @@ def include_agent(root: Path, out: Path, included: tuple[str, ...]) -> None:
                 part.is_absolute()
                 or {"..", "__pycache__", "tests", "test"} & set(part.parts)
                 or part.name in {"direct_url.json", "RECORD"}
+                # The runtime needs COM support but not the PythonWin IDE or help viewer.
+                or (name == "pywin32" and part.parts[0].lower() in {"pythonwin", "pywin32.chm"})
                 or part.suffix in {".log", ".dmp", ".db", ".pyc"}
             ):
                 continue
