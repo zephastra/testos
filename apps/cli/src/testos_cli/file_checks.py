@@ -27,7 +27,7 @@ from .local_fixture import regular
 from .local_retest import read, write
 from .project_scan import fingerprint
 
-Kind = Literal["json-records", "csv-export"]
+Kind = Literal["json-records", "csv-export", "json-lines"]
 Key = Annotated[str, Field(min_length=1, max_length=96, pattern=r"^[^\x00-\x1f]+$")]
 Scalar = Literal["integer", "string", "boolean", "number"]
 LIMIT = 1024 * 1024
@@ -80,6 +80,14 @@ def scalar(value: Any, expected: Scalar, text: bool) -> Any:
 
 
 def records(payload: bytes, rules: Rules) -> list[dict[str, Any]]:
+    if rules.kind == "json-lines":
+        rows: list[dict[str, Any]] = []
+        for line in payload.decode("utf-8-sig").removesuffix("\n").split("\n"):
+            if len(rows) >= MAX_ROWS:
+                raise ValueError("Row budget exceeded")
+            decode(line.encode())
+            rows.append(json.loads(line, parse_float=Decimal))
+        return rows
     if rules.kind == "json-records":
         # Validate duplicate keys and non-finite numbers before parsing exact decimal keys.
         decode(payload)
@@ -165,12 +173,16 @@ class FileDriver:
         csv_file = self.manifest.id == "csv-export"
         rules = Rules.model_validate(
             dict(
-                kind=self.manifest.id, path=[] if csv_file else ["items"], columns={"n": "integer"}
+                kind=self.manifest.id,
+                path=["items"] if self.manifest.id == "json-records" else [],
+                columns={"n": "integer"},
             )
         )
         ctx = DriverContext("self-test", Path("."), datetime.now(UTC) + timedelta(seconds=3))
         good = b"n\n1\n" if csv_file else b'{"items":[{"n":1}]}'
         bad = b"n\nfalse\n" if csv_file else b'{"items":[{"n":false}]}'
+        if self.manifest.id == "json-lines":
+            good, bad = b'{"n":1}\n{"n":2}\n', b'{"n":false}\n'
         results = [inspect_records(ctx, b, rules) for b in (good, bad)]
         ok = all(r.checks and not r.error for r in results) and [
             all(c.passed for c in r.checks) for r in results
@@ -200,7 +212,11 @@ class FileDriver:
 
 def catalog(payload: bytes) -> DriverRegistry:
     registry = DriverRegistry()
-    for kind, title in (("json-records", "JSON response records"), ("csv-export", "CSV export")):
+    for kind, title in (
+        ("json-records", "JSON response records"),
+        ("csv-export", "CSV export"),
+        ("json-lines", "JSON Lines event records"),
+    ):
         manifest = DriverManifest(
             id=kind,
             name=title,

@@ -35,6 +35,7 @@ def run(args, code):
     [
         ("csv-export", b'\xef\xbb\xbfid,name,ok\r\n1,"PRIVATE, one",true\r\n'),
         ("json-records", b'{"records":[{"id":1,"name":"PRIVATE","ok":true}]}'),
+        ("json-lines", b'{"id":1,"name":"PRIVATE","ok":true}\r\n{"id":2,"name":"B","ok":false}\n'),
     ],
 )
 def test_receipt_pins_sample_and_rules(tmp_path, kind, content):
@@ -74,6 +75,10 @@ def test_receipt_pins_sample_and_rules(tmp_path, kind, content):
         ("json-records", b'{"records":[{"id":NaN}]}'),
         ("json-records", b'{"items":[]}'),
         ("json-records", b'{"records":[]}'),
+        ("json-lines", b'{"id":1,"name":"PRIVATE","ok":true}\n\n'),
+        ("json-lines", b'{"id":1,"name":"A","ok":true}\n{"id":1,"name":"B","ok":false}'),
+        ("json-lines", b'{"id":1,"id":2,"name":"A","ok":true}'),
+        ("json-lines", b'[]'),
     ],
 )
 def test_block_and_reproduce(tmp_path, kind, content):
@@ -88,6 +93,7 @@ def test_file_driver_registry(tmp_path):
     assert info.exit_code == 0
     assert [p["id"] for p in json.loads(info.stdout) if p["available"]] == [
         "csv-export",
+        "json-lines",
         "json-records",
     ]
     registry = catalog(b'{"items":[{"n":1.00000000000000001},{"n":1.00000000000000002}]}')

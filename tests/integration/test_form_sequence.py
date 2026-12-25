@@ -81,6 +81,26 @@ def test_sequence(project, fault, gate, count):
             read_result(root, good["id"], good["sha"])
 
 
+def test_approved_agent_lifecycle(project):
+    from testos_cli import agent_kit
+    from testos_cli.form_workflow import register
+    from testos_cli.local_retest import read, write
+    from testos_cli.project_scan import fingerprint
+
+    root, adapter, key = project
+    adapter.write_text(APP, encoding="utf8")
+    reference = register(root, check(root, PLAN, adapter, key, ""))
+    plan = root / "testos.json"
+    target = root / "session"
+    write(plan, dict(format="agent-plan/1", form=reference))
+    preview = agent_kit.issue(plan, target, None, None, None)
+    agent_kit.issue(plan, target, preview["approval_digest"], None, None)
+    run = agent_kit.Session(target, fingerprint(read(target / "grant.json")))
+    result = run.run()
+    assert result == run.result() and result["gate"] == "PASS"
+    assert result["stages"][0]["recovery"] == "RESTORED" and Fixture(root, key).matches()
+
+
 def test_workflow_handoff_and_recheck(project):
     from testos_cli.form_workflow import register
     from testos_cli.professional import dispatch

@@ -11,6 +11,7 @@ import yaml
 from .accept import register_accept
 from .agent_commands import register_agent
 from .agent_kit import agent_kit, agent_retest, agent_serve
+from .agent_proposal import draft_plan
 from .autonomous import register_flow
 from .browser_case import (
     browser_history,
@@ -101,6 +102,7 @@ app.command("state-result")(state_result)
 app.command("agent-kit")(agent_kit)
 app.command("setup")(setup)
 app.command("draft-export")(draft_export)
+app.command("draft-plan")(draft_plan)
 app.command("approve")(approve)
 app.command("recheck")(recheck)
 app.command("agent-link-serve", hidden=True)(link_serve)

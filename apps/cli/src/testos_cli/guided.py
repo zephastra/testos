@@ -30,8 +30,13 @@ Row = dict[str, Any]
 
 class Reads:
     def __init__(
-        self, root: Path, tools: dict[str, Callable[[], Row]], *, limit: int = 2,
+        self,
+        root: Path,
+        tools: dict[str, Callable[..., Row]],
+        *,
+        limit: int = 2,
         per_tool: int = 1,
+        schemas: dict[str, Row] | None = None,
     ) -> None:
         self.id = uuid4().hex
         self.folder = root / "agent-audit" / self.id
@@ -70,25 +75,29 @@ class Reads:
                     max_calls_per_session=per_tool,
                     capability=AgentCapability.SCENARIO_READ,
                     required_permission=Permission.SCENARIO_READ,
-                    parameter_schema={
-                        "type": "object",
-                        "properties": {},
-                        "additionalProperties": False,
-                    },
+                    parameter_schema=(schemas or {}).get(
+                        name,
+                        {
+                            "type": "object",
+                            "properties": {},
+                            "additionalProperties": False,
+                        },
+                    ),
                 ),
                 self.handle,
             )
 
     def handle(self, invocation: ToolInvocation, context: AccessContext) -> Row:
-        self.result = self.tools[invocation.tool_name]()
+        self.result = self.tools[invocation.tool_name](**invocation.arguments)
         return self.result
 
-    def read(self, name: str) -> Row:
+    def read(self, name: str, arguments: Row | None = None) -> Row:
         ident = uuid4().hex
         self.result = {}
         record = self.executor.execute(
             ToolInvocation(
                 invocation_id=ident,
+                arguments=arguments or {},
                 tool_name=name if name in self.tools else "unsupported",
                 request=AgentActionRequest(
                     request_id=ident,

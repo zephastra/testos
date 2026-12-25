@@ -57,6 +57,64 @@ def start(root: Path, project: Path | None) -> None:
     profiles(root, ["agent-link-serve", str(root), fingerprint(info)])
 
 
+def explain(report: Row) -> Row:
+    """Only refer to approved stage and assertion positions, never raw input values."""
+    if report["gate"] == "PASS":
+        return dict(category="approved_checks_passed", unrun=[])
+    stages = report.get("stages", [])
+    unrun = [s["kind"] for s in stages if s["gate"] == "NOT_RUN"]
+    for stage in stages:
+        kind = stage["kind"]
+        if stage["gate"] in ("PASS", "NOT_RUN"):
+            continue
+        detail: Row = dict(method=kind, category="incomplete_evidence", unrun=unrun)
+        if kind == "api":
+            for step in stage["steps"]:
+                if step["status"] != "PASS":
+                    detail.update(
+                        step=step["step"],
+                        category="api_contract" if step["status"] == "BLOCK" else "api_observation",
+                    )
+                    break
+        elif kind == "project":
+            detail["category"] = "failed_test" if stage["failed_cases"] else "incomplete_suite"
+        elif kind == "ui":
+            detail["category"] = (
+                "review_findings" if stage["findings"] else "incomplete_page_observations"
+            )
+        elif kind in ("load", "series"):
+            if stage.get("response") == "FAIL":
+                detail["category"] = "response_check"
+            elif stage.get("performance") == "FAIL":
+                detail["category"] = "latency_objective"
+            elif stage["gate"] == "BLOCK":
+                detail["category"] = "segment_failure"
+            elif stage.get("p95_target_ms") is None and (
+                stage.get("response") == "PASS"
+                or (
+                    stage.get("complete")
+                    and all(s["response"] == "PASS" for s in stage["segments"])
+                )
+            ):
+                detail["category"] = "latency_not_assessed"
+        elif stage.get("recovery") not in ("RESTORED", "UNCHANGED", "UNMANAGED"):
+            detail["category"] = "recovery_required"
+        elif stage["gate"] == "BLOCK":
+            detail["category"] = "independent_check_failed"
+        return detail
+    category = "incomplete_evidence"
+    if report["gate"] == "BLOCK":
+        if "difference" in report:
+            category = "record_difference"
+        elif "database" in report or "files" in report:
+            category = "state_difference"
+        elif "job" in report:
+            category = "job_failure"
+        else:
+            category = "failed_check"
+    return dict(category=category, unrun=unrun)
+
+
 def guidance(report: Row) -> Row:
     if report.get("state") != "COMPLETED":
         return report
@@ -72,7 +130,13 @@ def guidance(report: Row) -> Row:
         action = "Only the approved check passed. Report the receipt and remaining gaps."
     else:
         action = "Evidence is incomplete. Review the local run before requesting another approval."
-    return dict(report, next_step=action)
+    diagnostic = explain(report)
+    if "method" in diagnostic and report["gate"] == "BLOCK":
+        action = (
+            f"Inspect {diagnostic['method']} evidence for {diagnostic['category']}. "
+            "Fix the implementation, preserve the checks, then ask for testos recheck --confirm."
+        )
+    return dict(report, diagnostic=diagnostic, next_step=action)
 
 
 class Connection:
@@ -93,6 +157,55 @@ class Connection:
             raise ValueError("Connection changed")
         return path
 
+    def propose_test_plan(self, objective: str = "auto", get_step: int | None = None) -> Row:
+        from .agent_proposal import propose
+
+        return propose(self.bound_project(), objective, get_step)
+
+    def analyze_changes(self) -> Row:
+        from .project_center import analyze
+
+        return analyze(self.bound_project())
+
+    def list_capabilities(self) -> Row:
+        from .project_insights import capabilities
+
+        self.bound_project()
+        available = capabilities()
+        return dict(
+            formats=["agent-plan/1", "data-check/1", "state-check/1", "state-check/2"],
+            methods=[
+                "project",
+                "api",
+                "ui",
+                "form",
+                "verification",
+                "load",
+                "series",
+                "json",
+                "csv",
+                "json-lines",
+                "files",
+                "sqlite",
+                "overlap",
+                "repeated_state",
+                "response_records",
+            ],
+            detected={k: available[k] for k in ("git", "node", "pytest", "k6", "playwright")},
+            runtime_verified=False,
+            execution="NOT_RUN",
+            release_authority=False,
+            limits=dict(
+                local_only=True,
+                operator_approval=True,
+                attempts=1,
+                api_gets=8,
+                fixed_ui_pages=8,
+                max_users=5,
+                max_soak_segments=4,
+            ),
+        )
+
     def inspect_project(self) -> Row:
         project = self.bound_project()
         inventory = professional.inspect(project)
@@ -106,7 +219,29 @@ class Connection:
         return dict(
             inventory,
             suggestions=candidates,
-            next_step="Call inspect_test first. Only data and state plans are supported.",
+            next_step="Review the proposed scope, then call inspect_test before running.",
+        )
+
+    def propose_retest(self) -> Row:
+        current = self.active()
+        if not current:
+            return dict(state="NEEDS_APPROVAL", execution="NOT_RUN")
+        report = current.result()
+        if report["state"] != "COMPLETED":
+            return dict(state=report["state"], execution="NOT_RUN")
+        diagnostic = explain(report)
+        recovery = diagnostic["category"] == "recovery_required"
+        return dict(
+            state="RECOVERY_REQUIRED" if recovery else "NEEDS_APPROVAL",
+            execution="NOT_RUN",
+            release="UNDECIDED",
+            original=report["receipt"],
+            prior_gate=report["gate"],
+            plan=current.ticket["plan_pin"],
+            diagnostic=diagnostic,
+            next_step="Resolve recovery before retrying."
+            if recovery
+            else "Keep the checks and evidence. Ask the operator to preview testos recheck.",
         )
 
     def active(self) -> agent_kit.Session | None:
@@ -152,35 +287,38 @@ def operator(connection: Path | None) -> Connection:
     return Connection(root, fingerprint(read(root / LINK)))
 
 
+def csv_recipe(root: Path, reference: str, actual: str, key: str) -> tuple[Row, int, int]:
+    for name in (reference, actual):
+        if name != Path(name).name or not name.lower().endswith(".csv"):
+            raise ValueError("Choose adjacent CSV files")
+    sample = data_check.sample(root, reference)
+    columns = next(csv.reader(io.StringIO(sample.decode("utf-8-sig")), strict=True), [])
+    config = data_check.DataPlan.model_validate(
+        dict(
+            reference=reference,
+            export=actual,
+            rules=dict(kind="csv-export", columns=dict.fromkeys(columns, "string"), unique=[key]),
+        )
+    )
+    _, baseline = data_check.observe(sample, config.rules, root)
+    if not baseline:
+        raise ValueError("Missing reference records")
+    data_check.sample(root, actual)
+    return config.model_dump(exclude_none=True), len(columns), len(baseline)
+
+
 def draft_export(reference: str, actual: str, key: str, connection: Path | None = None) -> None:
     """Draft an exact-text CSV comparison from a reference header and an explicit key."""
     try:
         link = operator(connection)
-        for name in (reference, actual):
-            if name != Path(name).name or not name.lower().endswith(".csv"):
-                raise ValueError("Choose adjacent CSV files")
-        sample = data_check.sample(link.project, reference)
-        columns = next(csv.reader(io.StringIO(sample.decode("utf-8-sig")), strict=True), [])
-        config = data_check.DataPlan.model_validate(
-            dict(
-                reference=reference,
-                export=actual,
-                rules=dict(
-                    kind="csv-export", columns=dict.fromkeys(columns, "string"), unique=[key]
-                ),
-            )
-        )
-        _, baseline = data_check.observe(sample, config.rules, link.root)
-        if not baseline:
-            raise ValueError("Missing reference records")
-        data_check.sample(link.project, actual)
-        write(link.project / "testos.json", config.model_dump(exclude_none=True))
+        config, columns, baseline = csv_recipe(link.project, reference, actual, key)
+        write(link.project / "testos.json", config)
         typer.echo(
             json.dumps(
                 dict(
                     status="DRAFT",
-                    columns=len(columns),
-                    records=len(baseline),
+                    columns=columns,
+                    records=baseline,
                     comparison="reference columns as text",
                     execution="NOT_RUN",
                 )

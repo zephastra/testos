@@ -109,18 +109,10 @@ def assets(root: Path, data: Record, files: dict[str, bytes]) -> tuple[list[Reco
     return records, errors
 
 
-def inspect(
-    root: Path,
-    base: str = "HEAD",
-    *,
-    python: str | None = None,
-    inventory: dict[str, bytes] | None = None,
-    data: Record | None = None,
-) -> Record:
-    root = root.resolve(strict=True)
-    files = {} if inventory is None else inventory
-    if data is None:
-        data = scan(root, inventory=files)
+def selection(
+    root: Path, files: dict[str, bytes], data: Record, base: str
+) -> tuple[Record, list[Record], int]:
+    """Shared by read-only agent analysis and the approved project suite."""
     edges, unknown = dependencies(files)
     impact = select(data, edges, unknown, *changes(root, files, base))
     records, errors = assets(root, data, files)
@@ -151,6 +143,61 @@ def inspect(
     impact["review_required"] = sorted(changed_tests | (priority - set(files)))
     impact["history_first"] = sorted(priority.intersection(files))
     impact["selected"] = sorted(set(impact["selected"]).union(impact["history_first"]))
+    return impact, records, errors
+
+
+def analyze(root: Path) -> Record:
+    files: dict[str, bytes] = {}
+    data = scan(root, inventory=files)
+    impact, _, errors = selection(root, files, data, "HEAD")
+    # Keep source and test names local. The indexes match sorted inventory order.
+    priority = set(impact["history_first"])
+    observed = set(impact["observed_tests"])
+    selected = set(impact["selected"])
+    rows = []
+    for index, name in enumerate(sorted(data["tests"]), 1):
+        if name not in selected:
+            continue
+        chain = impact["chains"].get(name, [])
+        rows.append(
+            dict(
+                test=index,
+                dependency_edges=len(chain) - 1 if chain else None,
+                prior_failure=name in priority,
+                runtime_dependency=name in observed,
+            )
+        )
+    return dict(
+        mode=impact["mode"],
+        reasons=impact["reasons"],
+        changed=len(impact["changed"]),
+        tests=len(data["tests"]),
+        selected=len(selected),
+        invalid_history=errors,
+        previous_failures=len(priority),
+        observed=len(observed),
+        review_required=len(impact["review_required"]),
+        unresolved=len(impact["unknown"]),
+        selected_tests=rows[:64],
+        omitted=max(0, len(rows) - 64),
+        execution="NOT_RUN",
+        release="UNDECIDED",
+    )
+
+
+def inspect(
+    root: Path,
+    base: str = "HEAD",
+    *,
+    python: str | None = None,
+    inventory: dict[str, bytes] | None = None,
+    data: Record | None = None,
+) -> Record:
+    root = root.resolve(strict=True)
+    files = {} if inventory is None else inventory
+    if data is None:
+        data = scan(root, inventory=files)
+    impact, records, errors = selection(root, files, data, base)
     mutants = [m for g in data["mutation"] for m in g["mutants"]]
     report = dict(
         python_override=python,
