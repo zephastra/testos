@@ -1,5 +1,15 @@
 # TestOS 实现状态
 
+<a id="w4-alpha"></a>
+
+### 2026-12-25 · W4.P3 / P5 / P7、W4.UI · 个人实验版 v0.2.0-alpha.1
+
+[下载及试用流程](alpha.md) · [持续连接与回退](adr/0052-local-recovery-and-retest.md) · [客户端测试](../tests/unit/test_agent_kit.py)。Windows x64、Python 3.12.11。桌面默认隐藏团队登录、同步、服务、授权场景和相应模板，Web 团队服务及旧计划保留。运行两端 build、`node scripts/check-shared-ui.cjs` 和 `python apps/desktop/check_web_models.py`，两个主题的页面与本机入口检查通过。首轮仍出现团队性能说明，已在节点库修复。打包自检曾发现缺少 site_forms，已补入表单依赖和导入检查。
+
+本机 `setup` 生成三种客户端配置，可选 `draft-export` 从独立 CSV 表头与用户指定的键生成草案，`approve` 和 `recheck` 分别授权。连接只提供项目统计和数据、状态计划的核验。16 项 agent-kit 测试通过。初次检测发现重复查询受一次读取限制，已为持续连接单独限定查询预算。打包运行时通过同一 MCP 连接完成两次独立授权，先检出两条错误数据，再复测通过，原凭据保留。未调用外部模型，未修改现有助手设置。协议通过不代表三款真实客户端已完成独立验收。
+
+发布定位为开发者试用。真实 WorkBuddy、OpenClaw 自主决策、干净 Windows、独立用户和第三个陌生项目冷启动计时仍待复核。下一步由独立试用者记录首次接入、复测和遇到的阻碍，继续 W4.P7 / P9。
+
 <a id="w4-agent-kit"></a>
 
 ### 2026-12-25 · W4.P3 / P5 / P7、W4.EXT · 共用的本机测试与复测

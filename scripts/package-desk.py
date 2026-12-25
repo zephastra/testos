@@ -10,6 +10,7 @@ import time
 from importlib import metadata
 from pathlib import Path
 
+from package_agent import include_agent
 from testos_cli.model_lab import fixture, implementation
 
 root = Path(__file__).resolve().parents[1]
@@ -41,7 +42,7 @@ for folder in ("Lib", "DLLs"):
         ),
     )
 # Include the local pytest runtime and distribution license files for offline replay.
-for dependency in (
+included = (
     "pillow", "httpx", "httpcore", "h11", "anyio", "idna", "certifi",
     "typer", "click", "shellingham", "annotated-doc", "rich", "markdown-it-py", "mdurl",
     "psutil",
@@ -58,10 +59,12 @@ for dependency in (
     "iniconfig",
     "colorama",
     "pygments",
-):
+)
+for dependency in included:
     dist = metadata.distribution(dependency)
     for part in dist.files or []:
-        if ".." in part.parts or part.is_absolute() or "__pycache__" in part.parts:
+        if (".." in part.parts or part.is_absolute() or "__pycache__" in part.parts
+                or part.name in {"direct_url.json", "RECORD"}):
             continue
         target = runtime / "Lib" / str(part)
         target.parent.mkdir(exist_ok=True, parents=True)
@@ -97,6 +100,10 @@ for origin, package, tool in [
     ("packages/kernel", "testos_kernel", "form"),
     ("packages/kernel", "testos_kernel", "browser_case"),
     ("drivers/gui", "testos_gui", "browser_case"),
+    ("drivers/gui", "testos_gui", "site_forms"),
+    ("apps/cli", "testos_cli", "browser_site"),
+    ("apps/cli", "testos_cli", "browser_binding"),
+    ("apps/cli", "testos_cli", "browser_setup"),
     ("packages/kernel", "testos_kernel", "assistant"),
     ("packages/kernel", "testos_kernel", "strength"),
     ("apps/cli", "testos_cli", "ui_report"),
@@ -168,11 +175,19 @@ helper = runtime / "Lib" / "testos_cli"
 helper.mkdir()
 shutil.copy2(out / "modules/testos_cli/form_adapter.py", helper)
 desktop = root / "apps/desktop"
+include_agent(root, out, included)
+if os.environ.get("TESTOS_TEAM_UI") == "1":
+    raise ValueError("Personal Alpha must be built with team UI disabled")
 tauri = desktop / "src-tauri"
 subprocess.run(["node", "build.cjs"], cwd=desktop, check=True, stdout=sys.stderr)
+build_env = os.environ.copy()
+flags = build_env.get("CARGO_ENCODED_RUSTFLAGS", "").split("\x1f")
+flags.extend([f"--remap-path-prefix={Path.home()}=/builder", f"--remap-path-prefix={root}=/src"])
+build_env["CARGO_ENCODED_RUSTFLAGS"] = "\x1f".join(filter(None, flags))
 subprocess.run(
     ["cargo", "build", "--release", "--locked", "--quiet", "-j", "6"],
     cwd=tauri,
+    env=build_env,
     check=True,
     stdout=sys.stderr,
 )
@@ -252,7 +267,7 @@ subprocess.run(
         runtime / "python.exe", "-I", "-B", "-S", "-c",
         "import sys;sys.path.insert(0,sys.argv[1]);"
         "from testos_cli import professional, form_planner, form_workflow, form_suggest, ui_map;"
-        "from testos_cli import browser_workflow;"
+        "from testos_cli import browser_workflow, browser_setup;"
         "from testos_cli.form_generate import review, samples",
         str(out / "modules"),
     ],

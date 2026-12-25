@@ -6,6 +6,9 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7、W4.UI [个人实验版与本机连接](docs/implementation-status.md#w4-alpha)。保留团队数据，隐藏桌面团队入口。项目发现、CSV 计划草案、独立授权和复测在同一条连接核对。
+- [ ] W4.P7 / P9 [独立试用](docs/alpha.md)。请未参与开发的试用者记录下载版本、接入总时长、人工干预、首次失败与复测结果。待干净 Windows 和真实客户端用户复核，保留未测项。
+
 - [x] W4.P3 / P5 / P7、W4.EXT [共用授权、三种客户端配置与状态核验](docs/implementation-status.md#w4-agent-kit)。可保留原始失败、审核补丁、复用计划复测。已核对真实 Codex、受控响应驱动的 OpenClaw、WorkBuddy 配置的协议调用及本机并发写入对照。
 - [ ] W4.P7 [客户端实机复核](docs/agent-kit.md)。待 WorkBuddy 操作者在自己的客户端启用本机配置，跑通示例并核对凭据。保留 Codex 附加事件 REVIEW，OpenClaw 真实模型决策未验。
 
