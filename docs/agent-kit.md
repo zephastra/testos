@@ -2,9 +2,48 @@
 
 操作员在客户端之外批准一次测试。使用可信的本地环境，保护配置和凭据目录，助手不应获得审批终端、测试基准或记录目录的写权限。另见[JSON、CSV、受限 GET 与隔离脚本](extensions.md#data-agent)。
 
-## 开发分支 · 多步业务与并发一致性
+## alpha.4 本机候选 · 能力发现和 Redis 异步检查
 
-适用于已在本机运行的可恢复副本。一个连接可供三款助手共用。已打包的 alpha.4 候选只支持旧版 flow，以下命令需要更新后的开发环境。首次准备在仓库根目录执行 `uv sync --all-packages --dev --extra mcp --extra postgres --extra mysql --locked --inexact`。测试服务及其读写账号由项目方管理。服务必须同步完成写入，只操作可恢复的合成数据，没有外部副作用或其他写入者。
+在已经连接的项目里，可以直接对助手说「先列出 TestOS 能做的检查，结合项目和上次的失败告诉我值得跑什么，等我审核」。`list_capabilities` 按注册记录列出能力、对应的提案目标和依赖。依赖可见、项目已绑定、实际运行成功是三个不同状态。空值表示这项元数据未提供或不适用。清单不会连接数据库、启动服务或执行项目代码。
+
+`inspect_project` 结合语言、模块、工具线索、项目测试、接口契约和本地绑定给出 `recommended_checks`，同时列出推荐依据。扫描不完整时检查 `signals.partial`。历史按已核对的计划和失败位置归组。每组保留首次、最近一次失败的凭据、出现次数和已关联的通过次数。另一个计划偶然通过不会覆盖原失败。完整历史可用 `testos project-history` 查看。接口查询按表序号定位，差异列从 1 开始，按所选列名排序。缺失、额外、方向错误的行变化单列。助手看不到行键、列名或值。
+
+### 观察准备
+
+源码安装使用 `uv sync --all-packages --dev --extra mcp --extra redis --locked --inexact`。Windows 便携目录中可将下面的 `testos` 替换为 `.\testos.cmd`。仅连接可恢复的本机隔离副本。准备专用非默认只读账号，限制为指定键和所需命令。TestOS 只会读取，不会检查或修改服务器角色权限。不要在对话中粘贴凭据。
+
+先在项目外创建私有配置。下面的 `port`、用户名、密码文件路径和预期由操作者提供，示例仅含虚构数据。键名以 `testos:` 开头。密码单独放在项目外的普通文件中。配置也保留在本机项目历史目录，须防止不受信任的进程读写。
+
+```json
+{
+  "mode": "queue",
+  "port": 16379,
+  "user": "reader",
+  "key": "testos:batch01",
+  "password_file": "D:/TestOS-private/reader.txt",
+  "submitted": ["job-A", "job-B"],
+  "limit_ms": 500,
+  "deadline_ms": 5000
+}
+```
+
+```powershell
+testos setup-redis D:\TestOS-private\queue.json --connection D:\TestOS-private\link
+```
+
+每个项目的每种模式保留一份绑定。重新绑定不授权读取。配置变化需要重新审核。首次连接使用下节的 setup 命令，单独做 Redis 检查可省略 --origin。
+
+### 操作与判定
+
+1. 要求助手用 `propose_test_plan` 的 `queue` 目标检查已登记的合成消息。运行 `testos review-next --connection D:\TestOS-private\link`，确认键、预期、时限并批准一次。助手先检查授权，再调用 `run_test`。接入前由操作者准备好独立生产者及记录器，确保在第一次读取之后开始写入。
+2. `queue` 只用 LRANGE 读取指定 Redis 列表，要求首次为空。独立记录器将每次完成的回执作为一条 JSON 字符串追加到列表。每条形如 `{"id":"job-A","success":true,"elapsed_ms":80}`。本批所有工作结束后追加唯一的 `{"closed":true}`，其后不得再追加。最多 64 个不同预期编号、128 条回执，每条不超过 1024 字节。不要连接包含真实业务载荷的队列。
+3. 在闭合批次里，漏发、重复、意外编号、失败或超过 `limit_ms` 均为 BLOCK。耗时来自独立记录器。缺失与重复按预期编号顺序定位，失败与超时按回执顺序定位。缺少结束标记、初始状态过期、观察中断或数据异常为 INCONCLUSIVE。通过仅证明本批可见回执符合要求，不证明端到端业务正确或消息系统提供恰好一次投递。
+4. 检查状态变化可另用 `eventual`。改为独立键，将上面的 `submitted` 和 `limit_ms` 换成 `"initial":"pending","expected":"done"`，重新绑定并请求该目标。只用 GETRANGE 核对初始值和后续期望值，单值上限 128 字节。首次就处于终态不能通过。两种模式都在 250–10000 毫秒窗口内最多采样 50 次，超出观察窗口的结果不计为成功。
+5. 由外部生产者停止并清理合成数据、恢复起点。让助手通过 `propose_retest` 申请原计划复测，另行审批。读取历史凭据不会再次访问 Redis。观察器不会投递、消费、确认、删除或恢复消息。
+
+## alpha.4 本机候选 · 多步业务与并发一致性
+
+适用于已在本机运行的可恢复副本。一个连接可供三款助手共用。本轮含插件的 alpha.4 本机候选支持 sequence。源码安装在仓库根目录执行 `uv sync --all-packages --dev --extra mcp --extra postgres --extra mysql --locked --inexact`。测试服务及其读写账号由项目方管理。服务必须同步完成写入，只操作可恢复的合成数据，没有外部副作用或其他写入者。
 
 ### 1. 绑定本机服务与只读观察范围
 

@@ -1,5 +1,18 @@
 # TestOS 实现状态
 
+<a id="w4-observer-plugins"></a>
+
+### 2026-12-25 · W4.P3 / P5 / P7 / P9、W4.EXT · 内置能力与异步回执
+
+[接入与边界](agent-kit.md) · [决策与回退](adr/0080-observer-plugins.md) · [关系库演练](../scripts/check-flow-db.py) · [Redis 演练](../scripts/check-redis.py) · [回归](../tests/unit/test_capability_plugins.py)
+
+- 在 Windows x64 固定改造前的 dd20776 和改造后的 8c9c59d 两份本机 alpha.4 候选。供本轮试用的是后者，文件在 `work/w112/plugins/candidate`。两份均已做安装器隔离验证及用原 alpha.3 压缩包的升级回退检查。安装器检查快捷入口、回切、拒绝被改写的版本、卸载和保留额外用户文件。未验证真实用户配置迁移或在线更新。安装包及便携 ZIP 已逐一复核 SHA-256。
+- 内置能力目录列出 31 条记录，包括旧方法说明和 3 个既有文件驱动，不能解读为 31 个可独立安装的插件。观察器和方法由受信工厂提供。助手读取已注册能力、本地依赖和项目绑定，保留原 8 项工具。语言、模块和工具提示来自已有静态扫描，结合契约、绑定和历史提出检查建议。位置证据保留表序号、列序号和变化类别，历史仅从可复核的记录派生。
+- Podman 的本机一次性 PostgreSQL 18 和 MySQL 8.4 均拒绝写账号作为观察者，检出高精度变化。两条并发请求均成功但库存预期 8、实得 9，两库均 BLOCK，差异定位到排序后第 3 列。恢复、确认及原计划复测 PASS。原有 CSV 失败、修正、历史重跑也在打包环境通过。
+- 本机 Redis 7 独立写入合成完成记录。测试观察器只读指定键。第 1 个编号重复，第 2 个遗漏，第 2 条回执失败且超时。首次 BLOCK，确认记忆中的关联复测 PASS，恢复后状态变化另测 PASS。读取历史不重读 Redis。未闭合、过期起点、畸形和缺失证据等负例见单测。此处无 Kafka、RabbitMQ、交易提交、实际业务消费或通用队列清理的验收结论。
+- 用改造前的包分别生成 agent-plan/1、/2、/3 失败凭据，由最终候选按原指纹复核并关联复测 PASS。三套配置均使用本机 stdio 协议客户端，未启动真实 Codex、WorkBuddy、OpenClaw 模型决策。未更改桌面画布或网站，未发布、未签发公开更新。
+- 本机证据在 `work/w112/plugins` 的 package、pg、mysql、redis、compat、installer、upgrade、default 日志。默认回归 1107 通过、232 跳过、1 条 Starlette 弃用警告。另启用 Chromium 和 k6，专项 84 通过，和默认集合有重叠。类型检查 327 个文件，代码规则及离线依赖锁检查通过。初次 Podman 启动尚未就绪，Docker Hub 拉取超时，服务就绪后使用镜像源重试。复现时准备好本机镜像，运行 `python scripts/check-flow-db.py postgresql <镜像>`、`python scripts/check-flow-db.py mysql <镜像>` 和 `python scripts/check-redis.py <镜像>`。
+
 <a id="w4-live-sequence"></a>
 
 ### 2026-12-25 · W4.P3 / P5 / P7、W4.EXT · 接口并发与关系库只读核验
