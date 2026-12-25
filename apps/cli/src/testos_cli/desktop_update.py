@@ -17,7 +17,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from packaging.version import Version
 
-VERSION = "0.2.0-alpha.2"
+VERSION = "0.2.0-alpha.3"
 PUBLIC = "a2d732f935f82ff2a35931f06e9ba61bb2984c13bb0e0913aad175bb1128e477"
 ALPHA = re.compile(r"0\.[0-9]{1,5}\.[0-9]{1,5}-alpha\.[1-9][0-9]{0,5}")
 REPO = "zephastra/testos"

@@ -4,13 +4,15 @@
 
 ## 升级与恢复
 
-安装版 alpha.1 需要手动下载新版安装器，先结束测试、恢复环境并断开助手，退出后安装，无需卸载。安装 alpha.2 后运行一次新版 TestOS-Connect.cmd，按提示替换助手配置中的 testos 条目。固定入口为 `%LOCALAPPDATA%\Programs\TestOS\TestOS-MCP.exe`，后续切换后只需重连。请保留原连接目录与历史配置。
+安装版 alpha.1 需要手动下载新版安装器，先结束测试、恢复环境并断开助手，退出后安装，无需卸载。从 alpha.1 升级后运行一次新版 TestOS-Connect.cmd，按提示替换助手配置中的 testos 条目。固定入口为 `%LOCALAPPDATA%\Programs\TestOS\TestOS-MCP.exe`，后续切换后只需重连。请保留原连接目录与历史配置。
 
 安装版从 alpha.2 开始，可在设置的「关于与更新」查看 Alpha 更新。自动检查默认每天一次，可关闭，自动下载默认关闭。请求仅获取公开清单与安装包，不上传项目内容。手动确认前不会切换。更新清单使用独立的发布签名，安装包仍未做 Windows Authenticode 签名。开始菜单 TestOS Rollback 可在应用打不开时切回上一版。回退仅切换应用，保留本机设置、项目、连接和历史证据。便携版请解压到新目录，重建客户端启动路径，保留原目录。
 
+已安装 alpha.2 的用户可在「关于与更新」手动检查，完成下载后断开助手，确认安装。重启后核对版本和历史记录，再重连助手。已使用固定入口的用户保留原配置。
+
 ## 开始
 
-1. 从 [GitHub 预发布页](https://github.com/zephastra/testos/releases/tag/v0.2.0-alpha.2) 下载 Windows x64 压缩包或安装程序，使用同页的 SHA256SUMS.txt 核对文件。预发布文件未做代码签名。压缩包请完整解压到固定短目录，例如 `D:\TestOS`。安装版可从开始菜单的 TestOS 快捷方式打开文件所在位置，进入快捷方式目标目录。桌面窗口使用 WebView2。
+1. 从 [GitHub 预发布页](https://github.com/zephastra/testos/releases/tag/v0.2.0-alpha.3) 下载 Windows x64 压缩包或安装程序，使用同页的 SHA256SUMS.txt 核对文件。预发布文件未做代码签名。压缩包请完整解压到固定短目录，例如 `D:\TestOS`。安装版可从开始菜单的 TestOS 快捷方式打开文件所在位置，进入快捷方式目标目录。桌面窗口使用 WebView2。
 2. 双击 `TestOS-Connect.cmd`。它列出本机客户端线索，创建独立样例并显示所选助手的连接配置。默认目录为 `%USERPROFILE%\.testos\alpha`。它不会自动改动客户端设置。直接打开 `TestOS.exe` 可试用本地桌面功能。
 3. 在助手中只添加一个名为 testos 的 MCP 服务，保留其他设置。Codex 用户把 `codex.toml` 的段落合入用户配置，WorkBuddy 用户导入 `workbuddy.json` 或逐项填写 stdio 的 command 和 args，OpenClaw 用户把 `openclaw.json` 的 testos 项合入 mcp.servers。已有同名条目时先备份，避免重复键。重载助手。客户端是否可用以实际连接为准。
 4. 回到连接窗口检查计划。核对 expected.csv 是独立预期、actual.csv 是待测输出，按 Y 确认一次。首次调用需在批准后十分钟内开始。取消或过期后可重新打开向导。授权操作由人完成，请勿把授权目录或修改基准的权限交给助手。
@@ -42,7 +44,7 @@ B,30
 .\testos.cmd recheck --connection D:\approvals\demo --confirm
 ```
 
-项目根目录提供一份 `testos.json`，可复制样例的结构，或使用[数据与状态检查示例](https://github.com/zephastra/testos/tree/v0.2.0-alpha.2/examples/data-checks)。第二条命令批准首次核验，第三条在收到结果并修正之后运行。切换项目时重配客户端连接。复测同一项目不必重配。按计划授权指定步骤，负载需单独确认范围与上限。容器任务等另需外部运行环境。
+项目根目录提供一份 `testos.json`，可复制样例的结构，或使用[数据与状态检查示例](https://github.com/zephastra/testos/tree/v0.2.0-alpha.3/examples/data-checks)。第二条命令批准首次核验，第三条在收到结果并修正之后运行。切换项目时重配客户端连接。复测同一项目不必重配。按计划授权指定步骤，负载需单独确认范围与上限。容器任务等另需外部运行环境。
 
 ## 停用与反馈
 
