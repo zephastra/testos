@@ -124,7 +124,9 @@ def compare(
     )
 
 
-def run_source(plan: DataPlan, program: bytes, source: bytes) -> tuple[Row, bytes | None]:
+def run_source(
+    plan: DataPlan, program: bytes, source: bytes, files: dict[str, bytes]
+) -> tuple[Row, bytes | None]:
     if plan.api:
         bodies = []
 
@@ -135,7 +137,7 @@ def run_source(plan: DataPlan, program: bytes, source: bytes) -> tuple[Row, byte
         report = local_api.check(plan.api, observe_body=collect)
         return dict(api=report), bodies[0] if len(bodies) == 1 else None
     if plan.job:
-        job, data = data_job.execute(plan.job, program, source)
+        job, data = data_job.execute(plan.job, program, source, files)
         return dict(job=job), data
     return {}, source
 
@@ -161,7 +163,8 @@ def evaluate(facts: Row) -> str:
             return "INCONCLUSIVE"
         if (
             job["exit"] != 0
-            or job["entries"] != 3
+            or job["entries"] != job.get("expected_entries", 3)
+            or ("expected_entries" in job and job.get("sources_unchanged") is not True)
             or not job["input_unchanged"]
             or not job["script_unchanged"]
             or not job["output_present"]
@@ -215,11 +218,18 @@ def data_check(
         if not expected:
             raise ValueError("Invalid reference")
         source = program = b""
+        files: dict[str, bytes] = {}
         mode = "api" if config.api else "export"
         if config.job:
             mode = "job"
             source = sample(root, config.job.input)
             program = sample(root, config.job.script)
+            total = 0
+            for name in config.job.sources:
+                files[name] = sample(root / "app", name)
+                total += len(files[name])
+                if total > LIMIT:
+                    raise ValueError("Source bundle too large")
         elif config.export:
             source = sample(root, config.export)
         criteria: Row = dict(
@@ -229,7 +239,7 @@ def data_check(
             reference=digest(reference),
             plugin=catalog(b"").manifest(rules.kind).version,
         )
-        subject = None
+        subject: str | dict[str, str] | None = None
         if config.api:
             criteria["api"] = local_api.binding(root, config.api)
         elif config.job:
@@ -237,9 +247,13 @@ def data_check(
                 image=config.job.image,
                 wsl=config.job.wsl,
                 input=digest(source),
-                supervisor=digest(data_job.SUPERVISOR.encode()),
+                supervisor=digest((data_job.BUNDLED if files else data_job.SUPERVISOR).encode()),
             )
-            subject = digest(program)
+            if files:
+                criteria.update(launcher=digest(program), sources=list(files))
+                subject = {name: digest(body) for name, body in files.items()}
+            else:
+                subject = digest(program)
         else:
             subject = digest(source)
         if previous is not None and previous_sha:
@@ -254,7 +268,9 @@ def data_check(
             subject=subject,
             parent=previous_sha,
             project=fingerprint(str(root.resolve())),
-            source_files=config.model_dump(exclude={"api", "rules"}),
+            source_files=config.model_dump(exclude={"api", "rules"})
+            if files
+            else config.model_dump(exclude={"api": True, "rules": True, "job": {"sources"}}),
         )
         if previous and parent["project"] != binding["project"]:
             raise ValueError("Changed project")
@@ -273,7 +289,7 @@ def data_check(
 
     facts: Row = {}
     try:
-        facts, data = run_source(config, program, source)
+        facts, data = run_source(config, program, source, files)
         if data is not None:
             facts["output_sha"] = digest(data)
             checks, actual = observe(data, rules, folder)

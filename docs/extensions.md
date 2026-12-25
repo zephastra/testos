@@ -33,6 +33,46 @@ python scripts/check-data-jobs.py trial-api-export
 python scripts/check-data-jobs.py trial-with-jobs --approved-job
 ```
 
+<a id="data-agent"></a>
+
+## 多文件命令行程序与 Codex 复测
+
+如果任务依赖多个代码文件，在计划旁建 `app` 子目录。向 `job` 增加显式清单，如 `"sources": ["bin/main.js", "lib/transform.js"]`。启动脚本仍与计划同级，在容器内可通过 `app/bin/main.js` 访问程序。只传送声明的普通文件，最多 64 个，总计 1 MiB。不安装依赖，运行时和工具须提前装入受信任的本地镜像。不要使用生产配置、密钥或未审查的包。
+
+多文件模式在原有检查之外核对源文件指纹及目录条目数，脚本改了源码或留下额外文件也会阻断。审批绑定每个源文件。复测锁定启动脚本、源码清单、输入、镜像和判据，仅允许候选源码内容变化。旧的单文件模式沿用原指纹。
+
+### 在开源命令行程序上复现
+
+从 npm 获取 [jsonexport 3.2.0 的发布包](https://registry.npmjs.org/jsonexport/-/jsonexport-3.2.0.tgz)，保留压缩文件，不用安装。准备已审核的本地镜像，需提供 /usr/local/bin/node、/bin/sh 及 BusyBox 常用命令。实测 Node 18.16.0。Linux 原生环境省略 `--wsl Ubuntu`。准备命令校验固定的包 SHA-512，只复制所需源码和许可证，生成虚构输入及独立 CSV 预期，不能替代执行授权。
+
+```text
+python scripts/prepare-jsonexport.py jsonexport-3.2.0.tgz sample IMAGE_ID --wsl Ubuntu
+testos data-check sample/split-plan.json before
+testos data-check sample/split-plan.json before --approve FIRST_DIGEST
+testos data-result before RECEIPT_DIGEST
+```
+
+每个用例使用独立的新目录。将 split 替换为 two、four 可测其他多字节字符，control、plain、aligned 是对照。原版在本机文件读取块边界上会静默损坏字符，退出码仍是 0。分块取决于运行环境，其他版本需重新验证。源码清单与数据构造只用于这个独立样例。
+
+### 只公开必要文件，先看提案再复测
+
+对已验证的多文件 BLOCK，先预览待披露内容。下面只选两个文件，按需追加 `--share`。最多 12 个文件或总计 32 KiB。除非确认每个文件可以完整披露，否则不要启动 MCP。模型能看到所选**全文**、失败统计和摘要。输入样本、原始导出、宿主路径及连接配置不进入工具结果。禁止在所选代码中包含秘密。
+
+```text
+testos data-agent sample before RECEIPT_DIGEST session --share bin/jsonexport.js --share lib/core/stream.js
+testos data-agent sample before RECEIPT_DIGEST session --share bin/jsonexport.js --share lib/core/stream.js --offer OFFER_DIGEST
+testos data-agent sample before RECEIPT_DIGEST session --share bin/jsonexport.js --share lib/core/stream.js --patch DRAFT_DIGEST
+```
+
+第二行作为编程助手的 MCP 标准输入输出启动命令，需安装 testos-cli 的 mcp 依赖并使用绝对目录。请助手依次调用 `inspect_data_failure` 与 `propose_data_fix`。后者提交 offer 和 edits，每项为 source、old、new，必须在原始文本中唯一匹配且不重叠。客户端只能留下提案。关闭会话，检查 session/proposal.json，第三行使用提案返回的 digest 导出 session/candidate.patch，不执行补丁。
+
+保留原件，在一次性工作副本的 app 目录内检查并应用认可的改动。使用同一计划重新预览与批准，两个摘要不可混用。将结果和首次失败分开保留。
+
+```text
+testos data-check sample/split-plan.json after --previous before --previous-sha RECEIPT_DIGEST
+testos data-check sample/split-plan.json after --previous before --previous-sha RECEIPT_DIGEST --approve NEW_DIGEST
+```
+
 ## 新增的本地测试插件
 
 **可导入扩展中心的模板包**。 [Release Smoke](../examples/extensions/release-smoke.json) 组合代码样本、已授权本地 HTTP 检查、浏览器与失败计数。[Interaction Audit](../examples/extensions/interaction-audit.json) 提供移动端数据交互核验与暗色问题数提取。各有两个模板。按下方离线打包方法生成包后导入。沿用 SDK 1，安装后需选择测试输入和授权范围，测量值本身不能放行。尚未发布到官方目录。

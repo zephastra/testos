@@ -114,6 +114,24 @@ def exercise(root: Path, jobs: bool):
                 assert facts["difference"]["changed"] == 2
             if stage == "job-extra":
                 assert facts["job"]["entries"] == 4 and facts["difference"]["changed"] == 0
+        # Keep the output and file count identical while changing a bundled file in place.
+        module = root / "app" / "lib" / "transform.sh"
+        module.parent.mkdir(parents=True)
+        clean = (root / "summary.sh").read_bytes()
+        (root / "launch.sh").write_bytes(b'exec /bin/sh app/lib/transform.sh "$1" "$2"\n')
+        base["job"].update(script="launch.sh", sources=["lib/transform.sh"])
+        write(root / "bundle.json", base)
+        for stage, content, gate, parent in (
+            ("bundle-mutated", clean + b"\nprintf changed > app/lib/transform.sh\n", "BLOCK", None),
+            ("bundle-retest", clean, "PASS", "bundle-mutated"),
+        ):
+            module.write_bytes(content)
+            facts = run("bundle.json", stage, gate, parent)
+            job = facts["job"]
+            assert job["cleanup"] == "VERIFIED" and job["exit"] == 0
+            assert job["expected_entries"] == job["entries"] == 6
+            assert job["sources_unchanged"] == (gate == "PASS")
+            assert module.read_bytes() == content and facts["difference"]["changed"] == 0
     write(root / "summary.json", summary)
 
 

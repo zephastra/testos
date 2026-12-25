@@ -20,6 +20,7 @@ from .browser_case import (
     browser_survey,
 )
 from .browser_setup import browser_bind, browser_setup
+from .data_agent import data_agent
 from .data_check import data_check, data_result
 from .file_checks import file_check, file_plugins
 from .form_check import form_check, form_result
@@ -90,6 +91,7 @@ app.command("spa-start")(spa_start)
 app.command("spa-agent")(spa_agent)
 app.command("file-plugins")(file_plugins)
 app.command("data-check")(data_check)
+app.command("data-agent")(data_agent)
 app.command("data-result")(data_result)
 app.command("file-check")(file_check)
 app.command("spa-config")(spa_config)

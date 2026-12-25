@@ -7,10 +7,11 @@ import re
 import shutil
 import subprocess
 import time
+from pathlib import PurePosixPath
 from typing import Any
 from uuid import uuid4
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from .file_checks import LIMIT
 
@@ -23,6 +24,32 @@ class Job(BaseModel):
     input: str
     image: str = Field(pattern=r"^[a-f0-9]{64}$")
     wsl: str | None = Field(default=None, pattern=r"^[A-Za-z][A-Za-z0-9_.-]{0,47}$")
+    sources: list[str] = Field(default_factory=list, max_length=64)
+
+    @field_validator("sources")
+    @classmethod
+    def source_paths(cls, names: list[str]) -> list[str]:
+        seen = {n.lower() for n in names}
+        if len(seen) != len(names):
+            raise ValueError("Duplicate source")
+        for name in names:
+            parts = name.split("/")
+            if (
+                len(name) > 160
+                or len(parts) > 8
+                or any(
+                    not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}", p)
+                    or p.endswith(".")
+                    or p.partition(".")[0].upper() in DEVICES
+                    for p in parts
+                )
+                or any(str(p).lower() in seen for p in PurePosixPath(name).parents)
+            ):
+                raise ValueError("Invalid source")
+        return names
+
+
+DEVICES = {"CON", "AUX", "NUL", "PRN", *(f"{s}{i}" for s in ("COM", "LPT") for i in range(10))}
 
 
 # No executable text, arguments, paths or image tags come from response data.
@@ -52,6 +79,32 @@ if [ -f output ] && [ ! -L output ] && [ "$(stat -c %s output)" -le 1048576 ]; t
     cat output
 fi
 """
+
+
+# Source bytes and validated relative names travel over stdin, never as shell code.
+_LOAD = r"""
+mkdir app
+paths=""
+while IFS= read -r path && [ -n "$path" ]; do
+    IFS= read -r content
+    mkdir -p "app/$(dirname "$path")"
+    printf '%s' "$content" | base64 -d > "app/$path"
+    paths="$paths app/$path"
+done
+unset content
+manifest() {
+    for path in $paths; do
+        if [ -f "$path" ] && [ ! -L "$path" ] && [ "$(stat -c %h "$path")" = 1 ]; then
+            sha256sum "$path"
+        else
+            echo absent
+        fi
+    done
+}
+"""
+BUNDLED = SUPERVISOR.replace("rc=0", _LOAD + "\nrc=0").replace(
+    "for file in program", "manifest | sha256sum | cut -d ' ' -f 1\nfor file in program"
+)
 
 
 def digest(payload: bytes) -> str:
@@ -108,7 +161,24 @@ def parse_output(output: bytes, program: bytes, sample: bytes) -> tuple[Row, byt
     return observed, data
 
 
-def execute(job: Job, program: bytes, sample: bytes) -> tuple[Row, bytes | None]:
+def source_facts(output: bytes, files: dict[str, bytes]) -> tuple[Row, bytes]:
+    banner, count, observed, body = output.split(b"\n", 3)
+    if not re.fullmatch(rb"[0-9a-f]{64}", observed):
+        raise ValueError("Missing source manifest")
+    manifest = "".join(f"{digest(data)}  app/{name}\n" for name, data in files.items())
+    directories = {parent for name in files for parent in PurePosixPath(name).parents}
+    facts = dict(
+        sources_unchanged=digest(manifest.encode()).encode() == observed,
+        expected_entries=3 + len(files) + len(directories),
+    )
+    return facts, b"\n".join([banner, count, body])
+
+
+def execute(
+    job: Job, program: bytes, sample: bytes, files: dict[str, bytes] | None = None
+) -> tuple[Row, bytes | None]:
+    if job.sources != list(files or {}) or sum(map(len, (files or {}).values())) > LIMIT:
+        raise ValueError("Source bundle mismatch")
     cmd = podman(job)
     rootless = run_pod(cmd, "info", "--format", "{{.Host.Security.Rootless}}")
     image = run_pod(cmd, "image", "inspect", "--format", "{{.Id}}", job.image)
@@ -121,6 +191,14 @@ def execute(job: Job, program: bytes, sample: bytes) -> tuple[Row, bytes | None]
         raise ValueError("Need an existing pinned image in a rootless store")
     name = "testos-file-" + uuid4().hex
     payload = base64.b64encode(program) + b"\n" + base64.b64encode(sample) + b"\n"
+    if files:
+        payload += (
+            b"".join(
+                name.encode() + b"\n" + base64.b64encode(body) + b"\n"
+                for name, body in files.items()
+            )
+            + b"\n"
+        )
     result: Row = dict(cleanup="UNKNOWN")
     actual = None
     try:
@@ -148,14 +226,18 @@ def execute(job: Job, program: bytes, sample: bytes) -> tuple[Row, bytes | None]
             "--entrypoint=/bin/sh",
             job.image,
             "-c",
-            SUPERVISOR,
+            BUNDLED if files else SUPERVISOR,
             data=payload,
             seconds=35,
         )
         if proc.returncode:
             result["error"] = "OBSERVER_UNAVAILABLE"
         else:
-            observed, actual = parse_output(proc.stdout, program, sample)
+            raw = proc.stdout
+            if files:
+                changes, raw = source_facts(raw, files)
+                result.update(changes)
+            observed, actual = parse_output(raw, program, sample)
             result.update(observed)
     except (OSError, ValueError, subprocess.TimeoutExpired):
         result["error"] = "MISSING_OBSERVATION"

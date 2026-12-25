@@ -22,7 +22,7 @@ def capture():
                 entry("/signin", kind="document"),
                 entry("/signin", "POST"),
                 entry("/view", kind="document"),
-                entry("/static/t.css"),
+                entry("/static/t.css", kind="stylesheet"),
                 entry("/records/1"),
                 entry("/fields"),
                 entry("/fields"),
@@ -109,3 +109,49 @@ def test_one_observed_signin_and_read_before_edit_required(owner, capture):
     rows.pop(4)
     with pytest.raises(ValueError):
         derive(owner, TARGET, capture)
+
+
+def test_browser_projection_drops_content_and_suggests_only_static_tree(owner, capture, tmp_path):
+    rows = capture["log"]["entries"]
+    rows.extend([entry("/static/f/f.woff", kind="font"), entry("/static/alert.svg", kind="fetch")])
+    rows[4]["request"]["url"] += "?q=private-marker"
+    for row in rows:
+        row.update(response={"content": {"text": "private-marker"}})
+        row["request"].update(headers=[dict(name="X-Test", value="private-marker")])
+    config = tmp_path / "owner.json"
+    path = tmp_path / "raw.har"
+    out = tmp_path / "grant.json"
+    write(config, owner.model_dump(mode="json", exclude={"assets"}))
+    write(path, capture)
+    args = ["spa-scope", str(config), str(path), TARGET, str(out)]
+    runner = CliRunner()
+    assert runner.invoke(app, args).exit_code == 2
+    args.append("--browser-har")
+    result = runner.invoke(app, args)
+    assert result.exit_code == 0, result.output
+    assert "private-marker" not in result.output and not out.exists()
+    proposal = json.loads(result.stdout)
+    assert proposal["review_static_prefix"] == "/static/"
+    assert proposal["review_path_scope"] == {"queries_removed": 1, "query_values_bound": False}
+    assert proposal["grant"]["reads"] == ["/fields", "/records/1"]
+    approve = [*args, "--approve", proposal["digest"]]
+    original = path.read_bytes()
+    for extra in [
+        entry("/static/dynamic"),
+        entry("/static/drop", "POST"),
+        entry("/action?details", "POST"),
+        entry("/token/private-marker"),
+        entry("/another", kind="document"),
+    ]:
+        path.write_text(json.dumps({"log": {"entries": [*rows, extra]}}))
+        result = runner.invoke(app, approve)
+        assert result.exit_code == 2 and not out.exists() and "private-marker" not in result.output
+    path.write_bytes(original)
+    assert runner.invoke(app, approve).exit_code == 0
+    assert read(out) == proposal["grant"] and "private-marker" not in out.read_text()
+
+
+def test_unrelated_tree_does_not_suggest_root(owner, capture):
+    capture["log"]["entries"].append(entry("/elsewhere/font.woff", kind="font"))
+    with pytest.raises(ValueError):
+        derive(owner.model_copy(update={"assets": None}), TARGET, capture)

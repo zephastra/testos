@@ -6,6 +6,9 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7、W4.EXT [多文件命令行任务、助手修复提议及原计划复测](docs/implementation-status.md#w4-cli-repair)。一个未经故障注入的公开发布包在三组输入上发生同一种静默文本损坏。真实 Codex 提案经复核仅应用到本机一次性副本，六项复测通过。客户端附带事件归因仍为 REVIEW。
+- [x] W4.P4 / P9 [本机浏览器请求记录投影与静态目录建议](docs/implementation-status.md#w4-cli-repair)。无需手工删除每条记录中的额外字段。两套已有副本的环境声明各少一项，权限和独立判据仍需审核。首次接入总量仍待实测。
+
 - [x] W4.P4 / P9 [从受审请求记录生成单页权限草案](docs/implementation-status.md#w4-scope-data)。两组已有副本各跑通原版、注入故障、复测和恢复。仍依赖环境方预先授权的采集和独立基线，首次接入总量待验。
 - [x] W4.P3 / P5 / P7、W4.EXT [接口、导出数据和受限命令行任务](docs/implementation-status.md#w4-scope-data)。验证按键错配、额外文件、凭据复核和更正后的重跑。仅限本机受审样本，不含宿主进程、端口、注册表或工业设备。
 

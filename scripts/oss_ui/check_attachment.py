@@ -259,7 +259,8 @@ def from_goal(env, path, case, policy, settings, replay, recording=None):
         owner = {
             k: v
             for k, v in ceiling.items()
-            if k not in {"page", "reads", "suppress", "login_path", "sign_in", "connection"}
+            if k
+            not in {"page", "reads", "suppress", "login_path", "sign_in", "connection", "assets"}
         }
         write(recording / "owner.json", owner)
         args = [
