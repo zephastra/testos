@@ -17,6 +17,50 @@ testos project-profile --project .
 - 安装版沿用稳定启动器。便携版移动或更换解释器后请检查配置。启动失败请检查路径和依赖。已有连接内的片段不匹配时保留记录，使用 setup 复查安装目录。握手只说明本机可以列出工具。真实客户端须在重载后调用 inspect_project 验证。
 - 默认按项目绝对路径分配 ~/.testos/links 下的独立目录。连接目录在命令结果的 connection 中。下文其他命令使用 `--connection <该目录>`。若在 link-client 手动指定了该选项，后续请始终使用相同目录，省略 `--project`。
 
+### 从一句需求到多步业务核对
+
+仅在已经运行的可恢复本机服务中使用。先让服务连接到已准备的受管 SQLite 副本，或配置只读 PostgreSQL / MySQL 观察范围。先确认项目存在一份受支持的 OpenAPI 3 内联 JSON 描述。开发助手必须获准读取相关公开文档和字段定义。
+
+可以对助手说“请用 TestOS 验证 spec.md 第一条行为。先检查 guide.journey。按需求提出一条有写入、回读和独立数据库核对的最短流程，预期不明确就先问我。不要从现有实现抄答案，等我审核后再运行。”
+
+1. 助手用自己的文件工具在项目根生成 `testos-journey.json`，调用 `propose_test_plan`，参数为 `{"objective":"journey"}`。仅返回步骤数量、缺口和摘要。没有绑定本机地址时先由操作员用 `testos review-next --project .` 绑定，再重新提案。
+2. 操作员在相同命令中选择副本和可选目录，核实需求原文、方法、每个参数、记录 ID、期望响应和数据变化。可拒绝草案并要求重提。单副本且已绑定时的四次输入为目录选项、保存草案、确认独立预期、授权一次。它们不代表只需审核四个业务事实。
+3. 助手调用 inspect_test、run_test、test_result。遇到 BLOCK 可由操作员用 `testos repair-context --project .` 核对失败步骤、期望、差异位置、未运行步骤及恢复情况。修复后由助手请求 propose_retest，重新审批。文档或接口变化时重新提案。已核验失败及复测可在 analyze_changes 中用于回归。
+4. 需要跨组件观察时，在某步添加 `"observe":"websocket"`、`"mongodb"` 或 `"docker"`。须先安装对应内置观察器并通过 setup-monitor 审核本机配置。只读取该步之后的状态。WebSocket 仅检查接入后的第一条消息，不能推断之前的事件。附加源必须只读且独立，外部数据和目录不会自动恢复。
+
+以下仅说明草稿结构。假设 spec.md 第一行独立规定创建样本后读取数量 3，允许写入编号 7，且项目确有对应的受管测试副本、接口和表。不要把示例规则套到其他项目。
+
+```json
+{
+  "document": "spec.md",
+  "line": 1,
+  "steps": [
+    {
+      "method": "POST", "path": "/things", "body": {"qty": 3},
+      "expect": {"id": 7},
+      "effects": [{"table": "things", "change": "insert", "row": {"num": 7, "qty": 3}}]
+    },
+    {
+      "method": "GET", "path": "/things/{id}",
+      "source": 1, "id_field": "id", "allowed_id": 7,
+      "expect": {"id": 7, "qty": 3}
+    }
+  ]
+}
+```
+
+可加顶层 `sources` 数组，填写已获准的项目内源码相对路径，最多 16 个。代码改变后历史回归会优先提示。服务端数据库列沿用数据库文本表示。只支持已观察的公开成功操作和已知 ID，不支持任意写入脚本、身份凭据或跨系统自动回滚。
+
+### 缩小浏览器检查范围
+
+discover 成功后，助手调用 expand 或 interact 获取匿名 catalog。可将其 source 作为 asset，再传入 operations 指定 1–8 个不重复编号。expand 只添加选中的新页面并保留先前页面，interact 只核对选中可恢复的控件。旧观测和额外路径不被接受。新计划仍需单独审核。
+
+### 可选样本生成与 CI
+
+- 在 TestOS 开发仓库中运行 `uv run --no-sync --with "schemathesis==4.36.5" testos schema-samples --project <项目路径> --operation 1 --limit 4`。编号来自 sequence 的 catalog。只生成正向整数、布尔或短字符串输入，最多 12 个候选。先核对本机输出的方法和路径，再选用样本。不会直接向服务发请求，不产生 PASS。
+- `testos ci-check --connection <连接目录> --plan-pin <已审批计划摘要> --junit` 将单次授权结果以 XML 写入标准输出。只输出判定和回执摘要。可复制 [GitHub Actions 模板](../examples/ci/approved.github.yml) 或 [GitLab CI 模板](../examples/ci/approved.gitlab.yml)。只绑定受保护分支、可信操作员和专用隔离 Linux Bash 执行器。预装 TestOS，在执行器本地固定 TESTOS_CONNECTION。GitHub 配置受保护的 testos-reviewed 环境和 testos-isolated 标签。GitLab 仅向可信维护者开放手动流水线并设置 TESTOS_PLAN_PIN。禁止公开 PR 使用该执行器或传入任意连接目录。
+- 模板不检出仓库，不部署服务，不创建批准。操作员须先核对执行器、已部署版本和副本，针对该版本审批。超时、授权已消费或证据不完整均不能放行。测试通过不代表当前提交已经部署或可以发布。
+
 ### 让助手从一条明确需求提出测试
 
 先连接可信项目副本。可以告诉助手“只读我指定的公开说明，找出一个值得验证的边界。语义不清先问我。按 inspect_project 返回的 guide.contract 生成草稿并提出计划，等我核对。” 使用助手已有的文件权限。不要覆盖已有草稿，不要用实现推导应该返回什么。TestOS 不会为此另调一个模型。

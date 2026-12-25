@@ -1,5 +1,17 @@
 # TestOS 实现状态
 
+<a id="w4-journeys"></a>
+
+### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT · 多步业务提案
+
+Windows 本机开发分支。见 [ADR 0084](adr/0084-cited-journeys.md)、[接入示例](agent-kit.md) 和 [可复查用例](../tests/unit/test_journey.py)。证据在本机 work/w116，不提交原始会话和运行目录。
+
+- 使用授权的两次 Codex CLI 独立只读会话。第一份 JSON 未经手改，依照合成需求提出新增、修改、查询、删除。隔离 HTTP 返回 200，SQLite 在第二步记录了错误数值，后两步未执行，已恢复。第二次会话根据虚构函数与脱敏差异给出修复，人工核对后本地应用。原判据复测四步通过，副本恢复。见 plan.json、redacted.json、repair.json、before.json、after.json、clienttest.log。两个会话各有一个未归因的 error 事件，均返回可用答案。运行由测试脚本衔接，未证明客户端独立找出真实缺陷或自行完成审核。
+- 另用本机 MCP 子进程测试提案、一次审核、运行、结果、复测。首次未向进程传递隔离历史目录，导致无法核验，修正测试环境后通过（mcp-initial.log、mcp.log）。实际 HTTP、SQLite、WebSocket 串联检查分别验证额外观察不符、通过和缺证。仅使用合成第一条消息，无业务因果保证。新流程未重验远程数据库、MongoDB 与 Docker 组合。
+- Chromium 根据匿名编号选择发现的页面和控件，拒绝旧摘要和重复编号。更换需求需重新提案，已声明源码变更可提升历史回归优先级。Schemathesis 4.36.5 仅离线生成有限正向输入。JUnit 覆盖通过、失败和未授权。两种 CI 模板已解析，未实际部署到用户执行器。
+- 本机最终组合检查 110 项通过，包含可选 Schemathesis、Chromium 和 k6 环境，见 work/w116/final.log。Ruff 和 341 个 Python 源文件的类型检查通过。
+- 首次接入耗时、审核负担和零项目定制目标仍待独立项目实测。未发布新包。
+
 <a id="w4-cited-rules"></a>
 
 ### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT、W4.UI · 可追溯的提案与首次使用

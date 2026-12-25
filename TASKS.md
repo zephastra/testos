@@ -6,6 +6,9 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [有出处的业务流程、跨组件检查和原计划复测](docs/implementation-status.md#w4-journeys)。本机测试副本和独立 stdio 验证，另用两次真实 Codex 会话获得草案与修复建议。浏览器按观测缩小范围，离线生成样本，回归优先级、JUnit 和两种 CI 模板完成本地核对。
+- [ ] W4.P7 / P9 · 项目方提供已有可恢复副本、可用角色、授权和独立预期后，在陌生应用计时，分别记录人工必填、实际审核、定制代码、未覆盖项和恢复证据。真实客户端自主调用与 GitLab 执行器实跑另验。不得以合成用例计作独立验收。
+
 - [x] W4.P3 / P5 / P7 / P9、W4.EXT · [助手引用原文提案与独立核对](docs/implementation-status.md#w4-cited-rules)。完成本机样本、GET 与 MongoDB 计数、失败上下文、增量排序、一次授权 CI 和观察插件预览。真实客户端自主提案与外部 CI 待验。
 - [x] W4.UI · [设置分区和无模型引导](docs/implementation-status.md#w4-cited-rules)。桌面构建产物隔离验证两种主题、回到草稿和更新入口。新装 EXE 原生流程仍待用户试用反馈。
 
