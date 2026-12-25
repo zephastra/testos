@@ -6,6 +6,8 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P4 / P5 / P7 / P9、W4.EXT [alpha.4 本机候选](docs/implementation-status.md#w4-alpha4)。助手提案与独立审核、受管 API 序列与状态采集、历史回归选择、浏览器发现和可逆检查。已完成隔离开发验证及 Windows 候选整理，未公开发布。独立试用沿用下方 P7 / P9 条目。
+
 - [x] W4.UI / P7 [Windows alpha.3](docs/implementation-status.md#w4-alpha3) 已发布，核对公开文件、签名、安装器切换和回退。独立试用单列。
 - [x] W4.P7 / W4.EXT [连接自检、备用更新路径和分组事件顺序](docs/implementation-status.md#w4-alpha3) 已完成开发分支的限定验证。实际客户端和首批用户反馈仍按下方 P7 / P9 接收。
 

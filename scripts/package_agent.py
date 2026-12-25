@@ -76,7 +76,11 @@ def include_agent(root: Path, out: Path, included: tuple[str, ...]) -> None:
             shutil.copy2(source, destination)
     shutil.copy2(root / "LICENSE", out)
     shutil.copy2(root / "docs/alpha.md", out / "START-HERE.md")
-    for name, args in (("testos", "%*"), ("TestOS-Connect", "setup --wizard\npause")):
+    for name, args in (
+        ("testos", "%*"),
+        ("TestOS-Connect", "setup --wizard\npause"),
+        ("TestOS-Review", "review-next\npause"),
+    ):
         (out / (name + ".cmd")).write_text(
             "@echo off\nsetlocal\nchcp 65001 >nul\n"
             '"%~dp0runtime\\python.exe" -I -B -m testos_cli.main ' + args + "\n",

@@ -1,5 +1,18 @@
 # TestOS 实现状态
 
+<a id="w4-alpha4"></a>
+
+### 2026-12-25 · W4.P3 / P4 / P5 / P7 / P9 / EXT · alpha.4 本机候选
+
+[使用步骤](agent-kit.md) · [兼容和恢复](adr/0078-agent-handoff.md)
+
+- 复用原有 8 个助手工具。建议与执行分开，操作员通过 review-next 或 TestOS Review 核对最新审计建议，无需手抄选择摘要。版本计划、一次审批、复测与历史凭据仍分别绑定。变更分析按已验证规则去重并推荐历史回归项，未知依赖不据此排除检查。
+- agent-plan/2 支持 2–8 步受管回环接口序列。按 OpenAPI 3 的有限内联声明提议操作，提供基本合成值并约束上一步数字编号。发请求之前须由项目方核对独立预期、受管 SQLite 工作副本和无其他写入。逐步核对 HTTP、表数据、主键及可选目录变动。演练中第 3 步返回成功但写错数值，记录 BLOCK、未运行删除并自动恢复。修正隔离服务后按原判据复测 PASS，从历史回归重跑 PASS。拒绝额外编号、变更的文件基线和伪造的审计摘要。文件仅观测，无自动恢复。未扩展至任意数据库、异步服务或外部写入。
+- Chromium 在合成站点完成发现、基于已见链接扩页和受审可逆操作。每轮独立审批，最多 8 页或 10 项操作。早期实现放开 v1 发现导致既有拒绝用例失败，改为新版本显式选择，保留 v1 限制。早期合成预期将数字写为文本，已改按声明的 SQLite 整数列解析。不会由浏览成功推断业务通过。
+- Windows x64。开发机默认回归 1070 通过、232 跳过、1 条第三方弃用警告。另启用本地 Chromium 和 k6 后专项 43 通过，和默认集有重叠。Ruff 全仓检查及 mypy 315 个源文件通过。打包运行时用 Codex、WorkBuddy、OpenClaw 三份配置建立本机 stdio 连接并三次单独授权，复现合成 CSV 错误、修正复测和历史回归。上述过程没有使用外部助手账号或收费模型，未代替试用者验收。
+
+本机记录在 `work/w110`，包括 focus.log、focus2.log、default.log、types-final.log、lint.log、package.log、installer.log、upgrade.log、candidate/SHA256SUMS.txt。复查方式见 tests/unit/test_agent_review.py，浏览器检查须启用 TESTOS_RUN_GUI_INTEGRATION 并提供本机 Chromium。安装器演练使用 --verify 与 --verify-upgrade 及本机 alpha.3 归档。两项本机安装演练均通过，覆盖升级、回退、再次切换、审核入口、改动保护与卸载保留。安装包与便携包的 SHA-256 均已逐项核对。仅本地候选，未签名发布，未改官网或推送。在线升级须等正式发布，实际客户端接入与外部试用由用户另行组织。
+
 <a id="w4-alpha3"></a>
 
 ### 2026-12-25 · W4.UI / P7 / P9 / EXT · alpha.3 与连接自检

@@ -112,6 +112,14 @@ class DesktopSetup {
             if (File.Exists(path) && VersionOf(Target(path))=="")
                 throw new IOException("同名开始菜单项属于其他程序，未覆盖。");
         }
+        string review = Link("TestOS Review");
+        if (File.Exists(review)) {
+            string target = Target(review);
+            if (String.IsNullOrEmpty(target) || !Path.IsPathRooted(target) ||
+                !Same(Path.GetFileName(target),"TestOS-Review.cmd") ||
+                VersionOf(Path.Combine(Path.GetDirectoryName(target),"TestOS.exe"))=="")
+                throw new IOException("开始菜单中的审核入口属于其他程序，未覆盖。");
+        }
         string rollback = Link("TestOS Rollback");
         if (File.Exists(rollback) && !Same(Target(rollback),Child(root,Manager)))
             throw new IOException("回退快捷方式冲突，未覆盖。");
@@ -158,6 +166,9 @@ class DesktopSetup {
             Shortcut(previous,prior,"");
             Shortcut(Link("TestOS Rollback"),Child(root,Manager),"--rollback");
         }
+        string review = Child(Path.GetDirectoryName(exe),"TestOS-Review.cmd");
+        if (File.Exists(review)) Shortcut(Link("TestOS Review"),review,"");
+        else if (File.Exists(Link("TestOS Review"))) File.Delete(Link("TestOS Review"));
         Shortcut(current,exe,"");
         Register(exe);
     }
@@ -210,7 +221,7 @@ class DesktopSetup {
             File.Delete(Child(item.Key,Manifest));
             if (!Directory.EnumerateFileSystemEntries(item.Key).Any()) Directory.Delete(item.Key);
         }
-        foreach (string name in new[]{"TestOS","TestOS Previous","TestOS Rollback"}) File.Delete(Link(name));
+        foreach (string name in new[]{"TestOS","TestOS Previous","TestOS Rollback","TestOS Review"}) File.Delete(Link(name));
         string connector = Child(root,Connector);
         if (OwnConnector(connector)) {
             string stamp = Child(root,Connector+".sha256");
@@ -287,6 +298,7 @@ class DesktopSetup {
             if (!Same(Target(Link("TestOS")),prior) || !Same(Target(Link("TestOS Previous")),latest)) return 3;
             Rollback();
             if (!Same(Target(Link("TestOS")),latest)) return 4;
+            if (!Same(Target(Link("TestOS Review")),Child(Path.GetDirectoryName(latest),"TestOS-Review.cmd"))) return 10;
             if (!OwnConnector(Child(root,Connector)) || HashFile(prior)!=priorHash ||
                 !File.Exists(Child(Path.GetDirectoryName(latest),"version.txt"))) return 9;
             string edited = Path.Combine(Path.GetDirectoryName(prior),"bridge.py");
@@ -295,7 +307,7 @@ class DesktopSetup {
             if (!Same(Target(Link("TestOS")),latest)) return 6;
             string note = Child(root,"notes.txt");
             File.WriteAllText(note,"preserve");
-            if (!Uninstall() || File.Exists(prior) || File.Exists(latest) || !File.Exists(edited) ||
+            if (!Uninstall() || File.Exists(Link("TestOS Review")) || File.Exists(prior) || File.Exists(latest) || !File.Exists(edited) ||
                 File.ReadAllText(note)!="preserve" || Directory.EnumerateFiles(menu).Any()) return 7;
             return 0;
         } finally {

@@ -6,7 +6,7 @@ if ($name -notmatch '^TestOS-Local-[0-9]+$') { throw "Expected packaged desktop"
 $base = Join-Path (Split-Path $path) ($name.Replace('Local','Setup'))
 $required = @('TestOS.exe','modules','runtime','bridge.py','cloud.py','local_models.py',
     'node-catalog.json','testos_cli.agent_hook.py')
-$required += @('version.txt','testos.cmd','TestOS-Connect.cmd','LICENSE','START-HERE.md')
+$required += @('version.txt','testos.cmd','TestOS-Connect.cmd','TestOS-Review.cmd','LICENSE','START-HERE.md')
 $allowed = $required + @('example','project-example','mutation-example')
 foreach ($file in Get-ChildItem -LiteralPath $path -Force) {
     if ($file.Name -notin $allowed) {throw "Unexpected file in package $file"}
