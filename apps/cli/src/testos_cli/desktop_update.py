@@ -67,8 +67,12 @@ def verify(envelope: Row) -> Row:
 
 def fetch(url: str, limit: int, dest: Path | None = None) -> bytes:
     result = bytearray()
-    deadline = time.monotonic() + (900 if dest else 20)
-    with httpx.Client(timeout=15, headers={"Accept-Encoding": "identity"}) as client:
+    # A desktop installer can exceed 200 MB. Still bound stalled connections separately.
+    deadline = time.monotonic() + (3600 if dest else 30)
+    headers = {"Accept-Encoding": "identity"}
+    if url.startswith(f"https://api.github.com/repos/{REPO}/releases/assets/"):
+        headers["Accept"] = "application/octet-stream"
+    with httpx.Client(timeout=15, headers=headers) as client:
         target = httpx.URL(url)
         for _ in range(5):
             if (
@@ -97,6 +101,22 @@ def fetch(url: str, limit: int, dest: Path | None = None) -> bytes:
     raise ValueError("Too many update redirects")
 
 
+def asset_fallback(version: str, name: str, limit: int, dest: Path | None = None) -> bytes:
+    """One alternate GitHub route after a transport error, with identical verification."""
+    if not ALPHA.fullmatch(version) or name not in {"alpha.json", filename(version)}:
+        raise ValueError("Unexpected asset")
+    tag = "v" + version
+    api = f"https://api.github.com/repos/{REPO}/releases"
+    entry = json.loads(fetch(f"{api}/tags/{tag}", 2097152))
+    if entry["tag_name"] != tag or entry["draft"] is not False or entry["prerelease"] is not True:
+        raise ValueError("Unexpected release")
+    [item] = [a for a in entry["assets"] if a["name"] == name]
+    asset_id = item["id"]
+    if type(asset_id) is not int or asset_id <= 0 or item["state"] != "uploaded":
+        raise ValueError("Unexpected release asset")
+    return fetch(f"{api}/assets/{asset_id}", limit, dest)
+
+
 def latest() -> Row:
     releases = json.loads(
         fetch(f"https://api.github.com/repos/{REPO}/releases?per_page=30", 2097152)
@@ -111,7 +131,11 @@ def latest() -> Row:
         and any(a["name"] == "alpha.json" for a in r["assets"])
     ]
     version = max(versions, key=Version)
-    envelope: Row = json.loads(fetch(asset(version, "alpha.json"), 65536))
+    try:
+        body = fetch(asset(version, "alpha.json"), 65536)
+    except httpx.TransportError:
+        body = asset_fallback(version, "alpha.json", 65536)
+    envelope: Row = json.loads(body)
     if verify(envelope)["version"] != version:
         raise ValueError("Unexpected release version")
     return envelope
@@ -135,7 +159,12 @@ def download(cache: Path, p: Row) -> Path:
     target = cache / filename(p["version"])
     with tempfile.TemporaryDirectory(dir=cache) as stage:
         temp = Path(stage) / target.name
-        fetch(asset(p["version"], target.name), p["size"], temp)
+        try:
+            fetch(asset(p["version"], target.name), p["size"], temp)
+        except httpx.TransportError:
+            # Discard the partial download. No unverified bytes are carried across requests.
+            temp.unlink(missing_ok=True)
+            asset_fallback(p["version"], target.name, p["size"], temp)
         check_file(temp, p)
         os.replace(temp, target)
     return target

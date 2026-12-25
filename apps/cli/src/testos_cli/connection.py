@@ -107,7 +107,11 @@ def explain(report: Row) -> Row:
         if "difference" in report:
             category = "record_difference"
         elif "trace" in report:
-            category = "trace_limit_or_delivery_failure"
+            category = (
+                "out_of_order_delivery"
+                if report["trace"].get("reordered_streams")
+                else "trace_limit_or_delivery_failure"
+            )
         elif "database" in report or "files" in report:
             category = "state_difference"
         elif "job" in report:
@@ -200,6 +204,7 @@ class Connection:
                 "mysql_projection",
                 "latency_trace",
                 "queue_trace",
+                "sequence_trace",
                 "process_trace",
                 "overlap",
                 "repeated_state",
@@ -354,13 +359,27 @@ def draft_export(reference: str, actual: str, key: str, connection: Path | None 
         ) from exc
 
 
+def profile_folder(link: Connection) -> Path:
+    if installed_launcher():
+        from .agent_profiles import server_spec
+        from .link_check import matches
+
+        spec = server_spec(["agent-link-serve", str(link.root), link.pin])
+        if not matches(link.root / CLIENTS["codex"], "codex", spec):
+            return link.root / "stable-connector"
+    return link.root
+
+
 def setup(
     project: Path | None = None,
     connection: Path | None = None,
     wizard: bool = False,
     origin: str = "",
+    client: str = "",
 ) -> None:
     """Create a reusable connection outside PROJECT. Omit --project for a local CSV demo."""
+    if client and (not wizard or client.lower() not in CLIENTS):
+        raise typer.BadParameter("Use --wizard --client codex, workbuddy or openclaw")
     try:
         root = directory(connection)
         if not root.exists():
@@ -380,14 +399,10 @@ def setup(
                 write(target, entry)
             elif read(target) != entry:
                 raise ValueError("Create a new link to change origins")
-        snippets = root
-        if installed_launcher() and "TestOS-MCP.exe" not in (root / CLIENTS["codex"]).read_text(
-            "utf8"
-        ):
-            snippets = root / "stable-connector"
-            if not snippets.exists():
-                snippets.mkdir(mode=0o700)
-                profiles(snippets, ["agent-link-serve", str(root), fingerprint(read(root / LINK))])
+        snippets = profile_folder(link)
+        if snippets != root and not snippets.exists():
+            snippets.mkdir(mode=0o700)
+            profiles(snippets, ["agent-link-serve", str(root), link.pin])
         hints = [
             name for name in CLIENTS if shutil.which(name) or (Path.home() / ("." + name)).is_dir()
         ]
@@ -411,21 +426,43 @@ def setup(
     typer.echo(
         f"本机项目  {link.project}\n配置目录  {root}\n客户端线索  {', '.join(hints) or '无'}"
     )
-    name = typer.prompt(
+    name = client.lower() or typer.prompt(
         "选择客户端 (codex / workbuddy / openclaw)", default=next(iter(hints), "codex")
     ).lower()
     if name not in CLIENTS:
         raise typer.BadParameter("Choose codex, workbuddy or openclaw")
+    from .link_check import diagnose
+
+    result = diagnose(link, snippets, name)
+    if result["status"] != "READY":
+        reason = {
+            "PROFILE_MISMATCH": "配置与当前连接不一致。请保留旧文件，核对项目和安装位置。",
+            "START_FAILED": "启动超时或失败。请核对安装路径和开始菜单快捷方式。",
+            "TOOLS_MISSING": "连接缺少必需工具。请核对 TestOS 版本。",
+            "MCP_MISSING": "缺少 MCP 依赖。请使用完整安装包或安装 mcp 依赖。",
+        }
+        typer.echo("连接自检未通过。" + reason[result["status"]])
+        raise typer.Exit(1)
+    typer.echo(f"本机连接正常 · {result['tool_count']} 个工具。未执行测试，请在助手中连接。")
     if snippets != root:
         typer.echo("升级后请一次性替换客户端的 testos 条目并重新连接。旧配置已保留。")
     typer.echo(f"请合并至客户端 MCP 配置并保留其他设置。文件为 {snippets / CLIENTS[name]}")
     typer.echo((snippets / CLIENTS[name]).read_text(encoding="utf8"))
     if info["state"] in {"NEEDS_APPROVAL", "EXPIRED"}:
+        if not (link.project / "testos.json").is_file():
+            typer.echo("尚无默认测试计划，未授权执行。重载助手后发送这句话")
+            typer.echo(
+                "请用 TestOS 调用 inspect_project 和 propose_test_plan，"
+                "列出缺少的条件和需要我确认的测试范围。先不要执行。"
+            )
+            return
         approve(None, connection, None, True)
     elif info["state"] == "COMPLETED":
         typer.echo(json.dumps(link.result()))
-        if typer.confirm("修正候选结果后，是否预览复测计划", default=False):
-            recheck(connection, None, True)
+        if not typer.confirm("修正候选结果后，是否预览复测计划", default=False):
+            typer.echo("已保留上次结果。可以让助手调用 test_result 查看。")
+            return
+        recheck(connection, None, True)
     elif info["state"] != "AVAILABLE":
         typer.echo("上一次执行状态需要核实，请先检查本地记录。")
         return

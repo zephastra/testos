@@ -30,6 +30,7 @@ from .data_check import data_check, data_result
 from .file_checks import file_check, file_plugins
 from .form_check import form_check, form_result
 from .form_planner import form_discover, form_plan
+from .link_check import check_connection
 from .load_history import performance_result
 from .local_api import api_check
 from .local_check import register
@@ -107,6 +108,7 @@ app.command("trace-plan")(trace_plan)
 app.command("state-result")(state_result)
 app.command("agent-kit")(agent_kit)
 app.command("setup")(setup)
+app.command("check-connection")(check_connection)
 app.command("draft-export")(draft_export)
 app.command("draft-plan")(draft_plan)
 app.command("review-plan")(review_plan)

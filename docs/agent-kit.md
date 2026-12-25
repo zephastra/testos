@@ -2,9 +2,24 @@
 
 操作员在客户端之外批准一次测试。使用可信的本地环境，保护配置和凭据目录，助手不应获得审批终端、测试基准或记录目录的写权限。另见[JSON、CSV、受限 GET 与隔离脚本](extensions.md#data-agent)。
 
+## 连接自检（dev/next）
+
+已发布的 alpha.3 可用 `setup` 和 `TestOS-Connect.cmd`。下列自检和指定助手选项在开发分支提供。先把 `$project` 指向本机项目副本，`$link` 指向项目之外的专用新目录。把 `codex` 换成 `workbuddy` 或 `openclaw` 即可切换客户端。
+
+```powershell
+uv run --no-sync testos setup --wizard --client codex --project $project --connection $link
+uv run --no-sync testos check-connection --connection $link
+```
+
+向导先核对生成的配置并通过本机连接列出必需工具。项目还没有默认计划时，会提供向助手请求草案的提示。已有计划仍需另行确认执行。自检默认核对三份配置，可添加 `--client codex` 只检查一份。它只启动 TestOS 自己计算的命令，不执行配置文件中提供的任意命令，不读取客户端个人设置，不调用付费模型，不消耗执行授权。
+
+- `READY` 表示本机接口可用。客户端登录和模型操作仍为 `NOT_RUN`，请导入配置并在客户端调用 `inspect_project`。
+- `PROFILE_MISMATCH` 或 `CHECK_SETUP` 时先核对项目、安装位置和连接目录，保留旧凭据。安装版从旧路径迁移时，请重新运行向导获取固定入口。
+- `START_FAILED`、`TOOLS_MISSING` 或 `MCP_MISSING` 时检查当前版本、快捷方式和 MCP 依赖。请勿将完整配置粘贴到聊天中。
+
 ## 从助手建议到可复测的计划
 
-以下命令需要包含 `review-plan` 的开发版。alpha.2 保留原来的 `draft-plan`、`approve` 和 `recheck`。授权人先给本机服务地址。地址与项目连接绑定，换地址请新建连接。
+以下命令从 alpha.3 开始提供。alpha.2 保留原来的 `draft-plan`、`approve` 和 `recheck`。授权人先给本机服务地址。地址与项目连接绑定，换地址请新建连接。
 
 ```powershell
 uv run --no-sync testos setup --project $project --connection $link --origin http://127.0.0.1:8765
@@ -43,7 +58,7 @@ uv run --no-sync testos draft-plan state --reference expected --candidate first 
 
 分别把同一种数据库的独立预期、操作后和重复操作后的导出放到三个对应目录。每个目录的文件名必须相同。相同键按值比较，行序不影响结论。缺列、重复键、无效投影或超过 5 万行不能通过。可选的 `--workers` 仍需本机重叠证据。用 `testos approve` 审查并授权一次，助手才能核验。
 
-`testos trace-plan <类型> <上限> --connection $link` 在新项目创建草案。默认文件是独立的 reference.json 与待核查的 trace.json。使用真实独立采集器提供的记录，勿让实现方自行声明通过。审批与复测方式相同。三种方法均离线检查，不操作宿主进程、不投递消息、不额外发压。
+`testos trace-plan <类型> <上限> --connection $link` 在新项目创建草案。默认文件是独立的 reference.json 与待核查的 trace.json。使用真实独立采集器提供的记录，勿让实现方自行声明通过。审批与复测方式相同。以下方法均离线检查，不操作宿主进程、不投递消息、不额外发压。
 
 | 类型与上限 | 独立预期 | 观测记录 |
 | --- | --- | --- |
@@ -51,11 +66,32 @@ uv run --no-sync testos draft-plan state --reference expected --candidate first 
 | process 268435456 | exit_code、max_gap_ms、min_duration_ms | samples 为从零开始的 elapsed_ms 与 rss_bytes，另有 complete、exit_code、survivors。核对采样峰值字节数、退出码与残留数量 |
 | latency 10 | profile 为独立场景摘要，requests、failed、p95_us、valid | 同结构。只在有效、同摘要、同请求数时比较。示例允许 P95 上升最多 10%，错误请求阻断 |
 
+### 分组顺序核验（dev/next）
+
+使用 `testos trace-plan sequence 500 --connection $link` 建立顺序草案。两个文件位于同一项目目录下，随后仍需独立批准。以下例子允许不同组相互交错，每条事件的时限是 500 毫秒。reference.json 由独立预期提供，最多 2000 个非空且全局唯一的匿名事件 ID，每组非空且至少一组有两个事件。
+
+```json
+{"streams":[["a1","a2"],["b1","b2"]]}
+```
+
+trace.json 按独立采集器记录的实际交付顺序排列。elapsed_ms 仅表示该事件耗时。只有能够确认顺序且观测期结束时才填写两个 true。
+
+```json
+{"closed":true,"ordered":true,"deliveries":[
+  {"id":"a1","elapsed_ms":40,"success":true},
+  {"id":"b1","elapsed_ms":15,"success":true},
+  {"id":"b2","elapsed_ms":45,"success":true},
+  {"id":"a2","elapsed_ms":23,"success":true}
+]}
+```
+
+交换 a1 与 a2 会使一组乱序，结果为 BLOCK。缺少可靠顺序或观察尚未完成时为 INCONCLUSIVE。普通 queue 计划保留原有无序语义。旧客户端不能执行 sequence，回退前请保留原计划和凭据，重回支持版本后再复查。
+
 以上均为示例阈值。缺失数据和不完整采集不能判定通过。
 
-## 开发版持续连接
+## 持续连接
 
-本节对应 dev/next 源码。已发布的 v0.2.0-alpha.1 仍按[个人版说明](alpha.md)使用。下面的命令假设已在仓库执行 `uv sync --locked --all-packages --extra mcp`。先选一份可信、可丢弃的项目副本。所有示例只访问本机回环服务，服务启动、权限和业务预期由项目方提供。
+本节对应 dev/next 源码。Windows 安装版按[个人版说明](alpha.md)使用。下面的命令假设已在仓库执行 `uv sync --locked --all-packages --extra mcp`。先选一份可信、可丢弃的项目副本。所有示例只访问本机回环服务，服务启动、权限和业务预期由项目方提供。
 
 ```powershell
 $project = "D:\sample"

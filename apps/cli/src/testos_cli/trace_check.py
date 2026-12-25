@@ -21,7 +21,7 @@ class Strict(BaseModel):
 
 class Limits(Strict):
     format: Literal["trace-check/1"]
-    kind: Literal["queue", "process", "latency"]
+    kind: Literal["queue", "process", "latency", "sequence"]
     reference: str
     candidate: str
     limit: int = Field(ge=0, le=10**9)
@@ -51,6 +51,37 @@ class QueueTrace(Strict):
     deliveries: list[Delivery] = Field(max_length=4000)
 
 
+class SequenceReference(Strict):
+    streams: list[list[str]] = Field(min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_streams(self) -> "SequenceReference":
+        if any(not stream for stream in self.streams) or not any(
+            len(stream) > 1 for stream in self.streams
+        ):
+            raise ValueError("Declare nonempty streams and at least one ordered pair")
+        if sum(map(len, self.streams)) > 2000:
+            raise ValueError("Too many events")
+        return self
+
+
+class SequenceTrace(QueueTrace):
+    ordered: bool
+
+
+def reordered(streams: list[list[str]], deliveries: list[Delivery]) -> int:
+    # The recorder provides the order. Durations are not timestamps.
+    position: dict[str, int] = {}
+    for index, event in enumerate(deliveries):
+        position.setdefault(event.id, index)
+    count = 0
+    for stream in streams:
+        observed = [position[key] for key in stream if key in position]
+        if observed != sorted(observed):
+            count += 1
+    return count
+
+
 class Sample(Strict):
     elapsed_ms: int = Field(ge=0)
     rss_bytes: int = Field(gt=0)
@@ -78,15 +109,28 @@ class Latency(Strict):
 
 
 def observe(plan: Limits, reference: Row, candidate: Row) -> Row:
-    if plan.kind == "queue":
-        source = QueueReference.model_validate(reference).submitted
+    if plan.kind in ("queue", "sequence"):
+        order: Row = {}
+        if plan.kind == "sequence":
+            streams = SequenceReference.model_validate(reference).streams
+            source = [key for stream in streams for key in stream]
+            ordered = SequenceTrace.model_validate(candidate)
+            if not ordered.ordered:
+                return {"complete": False}
+            order = dict(
+                streams=len(streams), reordered_streams=reordered(streams, ordered.deliveries)
+            )
+            trace: QueueTrace = ordered
+        else:
+            source = QueueReference.model_validate(reference).submitted
+            trace = QueueTrace.model_validate(candidate)
         if len(set(source)) != len(source) or any(not i or len(i) > 128 for i in source):
             raise ValueError("Require distinct independent request IDs")
-        trace = QueueTrace.model_validate(candidate)
         expected = set(source)
         actual = Counter(item.id for item in trace.deliveries)
         return dict(
             complete=trace.closed,
+            **order,
             expected=len(source),
             missing=len(expected - actual.keys()),
             unexpected=len(actual.keys() - expected),
@@ -130,7 +174,9 @@ def observe(plan: Limits, reference: Row, candidate: Row) -> Row:
 def verdict(plan: Limits, facts: Row) -> str:
     if facts["complete"] is not True:
         return "INCONCLUSIVE"
-    if plan.kind == "queue":
+    if plan.kind in ("queue", "sequence"):
+        if plan.kind == "sequence" and facts["reordered_streams"] != 0:
+            return "BLOCK"
         ok = all(
             facts[name] == 0 for name in ("missing", "unexpected", "duplicates", "failed", "late")
         )
@@ -211,7 +257,7 @@ def trace_plan(
     reference: str = "reference.json",
     candidate: str = "trace.json",
 ) -> None:
-    """Draft queue (deadline ms), process (RSS bytes) or latency (max increase %) checks."""
+    """Draft queue/sequence (ms), process (RSS bytes) or latency (max increase %) checks."""
     from .connection import operator
 
     try:

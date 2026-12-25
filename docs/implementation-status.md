@@ -1,5 +1,17 @@
 # TestOS 实现状态
 
+<a id="w4-alpha3"></a>
+
+### 2026-12-25 · W4.UI / P7 / P9 / EXT · alpha.3 与连接自检
+
+Windows x64 个人版 [alpha.3](https://github.com/zephastra/testos/releases/tag/v0.2.0-alpha.3) 在 [PR #6 检查](https://github.com/zephastra/testos/actions/runs/51768103732)和[主分支检查](https://github.com/zephastra/testos/actions/runs/51768684966)各 7 项通过后发布。候选 79813e5 与发布提交 5e5b3bd 的文件树一致。四项公开附件的大小和摘要与本地一致。开发机用 alpha.2 原更新模块从公开地址下载 217660416 字节并验签。旧包隔离演练完成升级、回退、再次升级、改动文件保护和卸载保留。官网未改，签名范围仍见 [ADR 0076](adr/0076-desktop-updates.md)。
+
+**发布后仅在 dev/next** 的[连接自检及分组事件](agent-kit.md)。连接向导和 `check-connection` 核对三种配置的结构和本机命令，只请求 MCP 工具清单，未消费执行授权。空项目先提示请求草案。配置信息有改动时自检不会执行其中的命令。三种标准输入输出配置分别连到 8 个工具，使用两组交错的合成记录，在三次单独批准下复现组内乱序 BLOCK、修复后 PASS 和证据不足 INCONCLUSIVE。未连接外部队列或第三方助手账号。
+
+隔离机对 github.com 出现连接和读取超时。开发版在原下载地址发生传输异常时可另试一次相同发布的 GitHub 附件 API。清单已实际回读验签。备用安装包路径使用受控响应测试。签名异常与摘要不符仍拒绝。未获得独立试用反馈，实际客户端、首次接入计时和外部项目仍待试用者提供脱敏记录。
+
+本机记录在 `work/w109`，包括 `upgrade-result.txt`、`public.log`、`package.log`、`real-link.log`、`fallback.log`、`final-target.log` 和 `guest/out`。复测命令见 [Windows 试用](alpha.md) 和 [Agent 接入](agent-kit.md)。
+
 <a id="w4-project-history"></a>
 
 ### 2026-12-25 · W4.P3 / P5 / P7 / P9 与 W4.EXT · 受审选择和历史复用
