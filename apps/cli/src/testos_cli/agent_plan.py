@@ -188,7 +188,9 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
                 inventory: dict[str, bytes] = {}
                 scan(root, inventory=inventory)
                 subject["journey"] = journeys.implementation(inventory, plan.journey)
-        pins["flow"] = managed_sequence.bind(root, plan.sequence)
+        pins["flow"] = managed_sequence.bind(
+            root, plan.sequence, pins.get("journey", {}).get("correlation")
+        )
     if plan.flow:
         pins["flow"] = api_flow.bind(root, plan.flow)
     if plan.project:
@@ -293,7 +295,13 @@ def execute(root: Path, folder: Path, kind: str, plan: Plan, record: Row, runtim
                     for i, s in enumerate(plan.journey.steps, 1)
                     if s.observe
                 }
-            flow_report = managed_sequence.run(root, plan.sequence, pin, checkpoints=checkpoints)
+            flow_report = managed_sequence.run(
+                root,
+                plan.sequence,
+                pin,
+                checkpoints=checkpoints,
+                linked=record["pins"].get("journey", {}).get("correlation"),
+            )
         elif plan.flow:
             flow_report = api_flow.run(root, plan.flow, pin)
         else:
@@ -516,11 +524,28 @@ def collect(folder: Path, record: Row, plan: Plan, refs: Row, runtime: Row | Non
         gate = data["gate"]
         if gate not in ("PASS", "BLOCK", "INCONCLUSIVE"):
             raise ValueError("Invalid outcome")
+    facts: Row = dict(stages=stages)
+    if plan.journey and record["pins"]["journey"].get("proof"):
+        from .journey_history import criteria
+
+        linked = record["pins"]["journey"].get("correlation", {})
+        tracked = record["subject"].get("journey")
+        facts["journey"] = dict(
+            format=record["pins"]["journey"]["proof"],
+            rules=criteria(record),
+            parent=record["parent"],
+            revision=fingerprint(tracked) if tracked else None,
+            steps=len(plan.journey.steps),
+            linked=linked.get("step"),
+            cache="eventual" in linked.get("profiles", {}),
+            monitors={str(i): s.observe for i, s in enumerate(plan.journey.steps, 1) if s.observe},
+            managed="fixture" in record["pins"]["flow"],
+        )
     return dict(
         approval=fingerprint(record),
         gate=gate,
         release="UNDECIDED",
-        facts=dict(stages=stages),
+        facts=facts,
         sources=refs,
     )
 
@@ -554,7 +579,7 @@ def perform(
             if stage.get("recovery") not in (None, "RESTORED", "UNCHANGED", "UNMANAGED"):
                 if not (
                     spec.sequence
-                    and spec.sequence.observer
+                    and (spec.sequence.observer or "guard" in record["pins"]["flow"])
                     and flow_observer.confirmed(
                         plan.parent, record["pins"]["flow"], read(previous / "flow.json")["run"]
                     )

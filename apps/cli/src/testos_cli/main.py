@@ -37,6 +37,7 @@ from .file_checks import file_check, file_plugins
 from .flow_observer import confirm_recovery, setup_observer
 from .form_check import form_check, form_result
 from .form_planner import form_discover, form_plan
+from .journey_bundle import export_journey, verify_journey
 from .link_check import check_connection
 from .load_history import performance_result
 from .local_api import api_check
@@ -127,6 +128,8 @@ app.command("draft-export")(draft_export)
 app.command("draft-plan")(draft_plan)
 app.command("plan-project")(plan_project)
 app.command("repair-context")(repair_context)
+app.command("export-journey")(export_journey)
+app.command("verify-journey")(verify_journey)
 app.command("review-plan")(review_plan)
 app.command("review-next")(review_next)
 app.command("project-profile")(project_profile)

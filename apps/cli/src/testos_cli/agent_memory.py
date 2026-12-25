@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import typer
 
-from . import agent_kit
+from . import agent_kit, journey_history
 from .local_retest import read
 from .project_scan import fingerprint
 
@@ -22,12 +22,9 @@ Row = dict[str, Any]
 
 def identity(record: Row) -> str:
     # The candidate and its receipt change after a fix. Criteria and environment stay fixed.
-    fields = (
-        ("format", "project", "spec", "order", "pins")
-        if record["format"] in agent_kit.PLAN_FORMATS
-        else ("format", "criteria")
-    )
-    return fingerprint({key: record[key] for key in fields})
+    if record["format"] in agent_kit.PLAN_FORMATS:
+        return journey_history.criteria(record)
+    return fingerprint({key: record[key] for key in ("format", "criteria")})
 
 
 def load_entry(link: Connection, folder: Path) -> tuple[agent_kit.Session, Row, Row]:
@@ -96,8 +93,11 @@ def failure_patterns(runs: list[Row], assets: list[Row]) -> list[Row]:
                 first=run["receipt"],
                 occurrences=0,
                 linked_passes=0,
+                reopened=0,
             ),
         )
+        if item.get("latest_verified_retest"):
+            item["reopened"] += 1
         item.update(latest=run["receipt"], latest_verified_retest=verified.get(run["receipt"]))
         item["occurrences"] += 1
         item["linked_passes"] += int(run["receipt"] in verified)
@@ -194,6 +194,8 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
     templates: dict[str, Row] = {}
     baseline: dict[str, tuple[float, str]] = {}
     previous: dict[str, Row] = {}
+    journeys: dict[str, Row] = {}
+    passing: dict[str, Row] = {}
     for session, report, record in completed:
         key = identity(record)
         stages = report.get("stages", [])
@@ -206,6 +208,18 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
             methods=session.ticket.get("methods", [record["format"]]),
             category=explain(report)["category"] if report["gate"] != "PASS" else "passed",
         )
+        if record["format"] == "agent-plan/10":
+            point = journey_history.point(record, report)
+            item_report["revision"] = point["revision"]
+            if key in passing:
+                item_report["behavior"] = journey_history.compare(passing[key], point)
+            if record["parent"] in journeys:
+                item_report["retest_delta"] = journey_history.compare(
+                    journeys[record["parent"]], point
+                )
+            if report["gate"] == "PASS" and point["recovery"] in ("UNCHANGED", "RESTORED"):
+                passing.setdefault(key, point)
+            journeys[report["receipt"]] = point
         if report["gate"] == "BLOCK":
             item_report["location"] = location(report)
             if record["format"] == "agent-plan/5":
@@ -226,7 +240,7 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
 
             pin = record["pins"]["flow"]
             try:
-                if "observer" in pin and confirmed(
+                if ("observer" in pin or "guard" in pin) and confirmed(
                     link.project, pin, read(session.folder / "flow.json")["run"]
                 ):
                     item_report["external_recovery_confirmed"] = True
@@ -280,6 +294,9 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
         previous[report["receipt"]] = item_report
     return dict(
         runs=runs,
+        behavior_baselines=[
+            dict(rules=k, receipt=v["receipt"], revision=v["revision"]) for k, v in passing.items()
+        ],
         templates=list(templates.values()),
         project_defects=defect_history(runs, list(assets.values())),
         failure_patterns=failure_patterns(runs, list(assets.values())),

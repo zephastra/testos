@@ -58,7 +58,8 @@ def service(tmp_path, monkeypatch):
                     data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 with closing(sqlite3.connect(fx.work)) as db:
                     if self.command == "POST":
-                        db.execute("INSERT INTO things(num,qty) VALUES (7,?)", (data["qty"],))
+                        if not state.get("omit"):
+                            db.execute("INSERT INTO things(num,qty) VALUES (7,?)", (data["qty"],))
                         if state["spill"]:
                             (project / "outputs" / "unexpected").write_text("residue")
                         if state["unexpected"]:
@@ -72,6 +73,8 @@ def service(tmp_path, monkeypatch):
                     if self.command == "DELETE":
                         db.execute("DELETE FROM things")
                     db.commit()
+                if publish := state.get("publish"):
+                    publish(self.command)
             page = (
                 b'<!DOCTYPE html><html lang="en"><title>Example</title>'
                 b'<main><h1>Demo</h1><a href="/two">next</a>'

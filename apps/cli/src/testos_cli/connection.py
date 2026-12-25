@@ -103,6 +103,8 @@ def explain(report: Row) -> Row:
             for step in stage["steps"]:
                 if step["status"] != "PASS":
                     detail.update(step=step["step"], reason=step.get("reason", "incomplete"))
+                    if "correlation" in step:
+                        detail.update(action=step["action"], observations=step["correlation"])
                     if "observer" in step:
                         detail.update(
                             observer=step["observer"]["mode"],
@@ -231,6 +233,13 @@ def guidance(report: Row) -> Row:
                 "Stop. Ask the operator to restore the approved environment and verify "
                 "its baseline before proposing a retest."
             )
+        elif diagnostic.get("observations") is not None:
+            action = (
+                "Inspect the indicated action and the closed batch counts. Keep the reviewed "
+                "ID, deadlines and expected effects fixed. After a fix call propose_retest."
+                if report["gate"] == "BLOCK"
+                else "Restore the observer and confirm a complete batch before retrying."
+            )
         elif diagnostic.get("reason") == "no_overlap":
             action = "No overlapping requests were measured. No concurrency claim is supported."
         elif report["gate"] == "BLOCK":
@@ -333,6 +342,7 @@ class Connection:
 
         inventory["guide"] = guide(self, inventory, memory)
         inventory["history"] = dict(
+            behavior_baselines=memory["behavior_baselines"][-6:],
             templates=memory["templates"][-6:],
             verified=len(memory["runs"]),
             project_defects=memory["project_defects"][:5],
@@ -369,7 +379,7 @@ class Connection:
             from .flow_observer import confirmed
 
             pin = read(current.folder / "approval.json")["pins"]["flow"]
-            if "observer" in pin and confirmed(
+            if ("observer" in pin or "guard" in pin) and confirmed(
                 self.project, pin, read(current.folder / "flow.json")["run"]
             ):
                 recovery = False
@@ -412,9 +422,24 @@ class Connection:
         self.seen = current.grant
         return report
 
+    def feedback(self, current: agent_kit.Session, report: Row) -> Row:
+        result = guidance(report)
+        if current.ticket["format"] == "agent-plan/10" and report.get("receipt"):
+            from .agent_memory import review
+
+            history, _ = review(self)
+            entry = next((r for r in history["runs"] if r["receipt"] == report["receipt"]), None)
+            if entry:
+                for key in ("behavior", "retest_delta", "external_recovery_confirmed"):
+                    if key in entry:
+                        result[key] = entry[key]
+                if entry.get("external_recovery_confirmed"):
+                    result["next_step"] = "Recovery verified. Call propose_retest after a fix."
+        return result
+
     def result(self) -> Row:
         current = self.active()
-        return guidance(current.result()) if current else dict(state="NEEDS_APPROVAL")
+        return self.feedback(current, current.result()) if current else dict(state="NEEDS_APPROVAL")
 
     def run(self) -> Row:
         current = self.active()
@@ -422,7 +447,7 @@ class Connection:
             return dict(
                 state="INSPECT_FIRST", next_step="Call inspect_test to review the current approval."
             )
-        return guidance(current.run())
+        return self.feedback(current, current.run())
 
 
 def operator(connection: Path | None) -> Connection:

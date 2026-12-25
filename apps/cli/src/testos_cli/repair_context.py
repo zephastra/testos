@@ -120,6 +120,9 @@ def evidence(link: connection.Connection, receipt: str = "") -> Row:
             differences=failed.get("tables", []),
             calls=failed.get("calls", []),
             observer=failed.get("observer"),
+            correlation=failed.get("correlation"),
+            action=failed.get("action"),
+            behavior=entry.get("behavior") if entry else None,
             recovery=report["stages"][0]["recovery"],
             unrun_steps=[
                 r["step"] for r in report["stages"][0]["steps"] if r["status"] == "NOT_RUN"

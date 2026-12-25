@@ -278,7 +278,7 @@ async def serve(session: "Session | Connection") -> None:
     descriptions = {
         "inspect_test": "Check the authorized scope, expiry and previous test fingerprint.",
         TOOL: "Run the one approved check. Further calls only retrieve saved evidence.",
-        "test_result": "Read the verified result after running or reconnecting. Never executes.",
+        "test_result": "Read verified results and same-rule retest differences.",
     }
     schemas: dict[str, Row] = {}
     handlers = {"inspect_test": session.inspect, "test_result": session.result}

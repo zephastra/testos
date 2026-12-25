@@ -136,7 +136,8 @@ def setup_observer(
 
 def reader(cfg: Observer) -> Any:
     from .observer_plugins import require
-    require(Path(cfg.project),cfg.engine+"_live_projection")
+
+    require(Path(cfg.project), cfg.engine + "_live_projection")
     return registry().resolve(cfg.engine + "_live_projection", "observer")
 
 
@@ -247,6 +248,19 @@ def evidence(pin: Row, run: str) -> Row:
 def confirmed(root: Path, pin: Row, run: str) -> bool:
     if not re.fullmatch("[0-9a-f]{32}", run):
         return False
+    if "guard" in pin:
+        from .local_fixture import Fixture
+
+        fx = Fixture(root, pin["fixture"]["id"])
+        proof = fx.folder / (run + ".confirmed.json")
+        if not proof.exists():
+            return False
+        local = read(proof)
+        return bool(
+            local["interrupted_run"] == "linked:" + run + ":" + fingerprint(pin["guard"])
+            and local["fixture"] == fx.binding == pin["fixture"]
+            and local["guard"] == pin["guard"]
+        )
     folder = location(root)
     proof = folder / (run + ".json")
     return proof.exists() and read(proof) == evidence(pin, run)

@@ -8,9 +8,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import typer
-from pydantic import Field
+from pydantic import Field, SerializerFunctionWrapHandler, model_serializer
 
-from . import api_flow, flow_draft, flow_observer, local_api, managed_sequence, monitors
+from . import (
+    api_flow,
+    correlation,
+    flow_draft,
+    flow_observer,
+    local_api,
+    managed_sequence,
+    monitors,
+)
 from .local_retest import read
 from .project_scan import LANG, PRIVATE, fingerprint, scan
 from .rule_check import citation
@@ -33,6 +41,14 @@ class Suggestion(Strict):
     id_field: local_api.Key | None = None
     allowed_id: int | None = None
     observe: monitors.Mode | None = None
+    correlate: correlation.Correlation | None = None
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler: SerializerFunctionWrapHandler) -> Row:
+        result: Row = handler(self)
+        if self.correlate is None:
+            result.pop("correlate", None)
+        return result
 
 
 class Draft(Strict):
@@ -64,6 +80,11 @@ def guide(root: Path) -> Row:
         "Optional sources: project-relative public code paths relevant to future reruns. "
         "Optional observe: mongodb/websocket/docker uses a preconfigured independent "
         "read-only observer. "
+        "On one write optionally add correlate: {response, effect (1-based), column, "
+        "cache_column (optional)}. Match an approved response ID to a persisted field, "
+        "a single-column primary key, a dedicated Redis receipt batch and optionally "
+        "a cache at batch close. Requires "
+        "a managed SQLite copy and local operator profiles. Never guess a mapping. "
         "No addresses, credentials or grants. Call propose_test_plan with objective "
         "journey. Await local review.",
     )
@@ -154,7 +175,15 @@ def reference(root: Path, draft: Draft) -> Basis:
 
 
 def scope(root: Path, basis: Basis) -> Row:
-    from . import concurrent_method, consistency_method
+    from . import (
+        async_observation,
+        concurrent_method,
+        consistency_method,
+        local_fixture,
+        queue_method,
+        redis_reader,
+        trace_check,
+    )
 
     return dict(
         engine=fingerprint(
@@ -168,9 +197,17 @@ def scope(root: Path, basis: Basis) -> Row:
                     local_api.__file__,
                     concurrent_method.__file__,
                     consistency_method.__file__,
+                    correlation.__file__,
+                    async_observation.__file__,
+                    redis_reader.__file__,
+                    queue_method.__file__,
+                    trace_check.__file__,
+                    local_fixture.__file__,
                 )
             ]
         ),
+        proof="journey-evidence/1",
+        correlation=correlation.bind(root, basis.steps),
         observations={s.observe: monitors.bind(root, s.observe) for s in basis.steps if s.observe},
     )
 
@@ -178,9 +215,17 @@ def scope(root: Path, basis: Basis) -> Row:
 def bind(root: Path, basis: Basis, flow: managed_sequence.Sequence) -> Row:
     expected = reference(root, Draft.model_validate(basis.model_dump(exclude={"quote", "sha"})))
     doc, steps = compile_steps(root, expected)
-    if basis != expected or flow.contract != doc or steps != flow.steps:
+    if (
+        basis != expected
+        or flow.contract != doc
+        or fingerprint([s.model_dump() for s in steps])
+        != fingerprint([s.model_dump() for s in flow.steps])
+    ):
         raise ValueError("Plan must match the original source and observed interface")
-    return scope(root, basis)
+    result = scope(root, basis)
+    if result["correlation"] and not flow.fixture:
+        raise ValueError("Correlated checks require managed SQLite")
+    return result
 
 
 def proposed(link: Connection) -> tuple[Row, Basis | None]:
@@ -199,6 +244,8 @@ def proposed(link: Connection) -> tuple[Row, Basis | None]:
         doc, steps = compile_steps(root, basis)
         missing = "reviewed_observer_profile"
         pins = scope(root, basis)
+        if pins["correlation"] and flow_observer.registered(root):
+            raise ValueError("Use a managed SQLite connection")
         missing = "loopback_origin"
         entry = read(link.root / "target.json")
         if entry["connection"] != link.pin:
@@ -216,7 +263,7 @@ def proposed(link: Connection) -> tuple[Row, Basis | None]:
         status="DRAFT",
         steps=len(steps),
         writes=sum(s.method != "GET" for s in steps),
-        observations=list(pins["observations"]),
+        observations=list(pins["observations"]) + list(pins["correlation"].get("profiles", {})),
         scope=fingerprint([basis.model_dump(), doc, entry, pins]),
         next_step="Review the cited behavior, isolated target, permitted writes and independent "
         "expectations locally.",

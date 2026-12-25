@@ -203,6 +203,22 @@ def show_scope(review: Row, details: bool) -> None:
             typer.echo(basis["quote"])
             if basis["sources"]:
                 typer.echo("回归关联文件  " + ", ".join(basis["sources"]))
+            if linked := review["pins"]["journey"].get("correlation"):
+                from .correlation import configs
+
+                index = linked["step"]
+                rule = basis["steps"][index - 1]["correlate"]
+                typer.echo(f"第 {index} 步 · 关联响应与数据库 {rule}")
+                for cfg in configs(Path(review["project"]), linked["profiles"]).values():
+                    typer.echo(
+                        "只读 Redis 127.0.0.1 "
+                        + cfg.model_dump_json(exclude={"user", "password_file"})
+                    )
+                typer.echo(
+                    "独占合成批次，到结束标记核对回执和缓存。最多 50 轮，另核对起点和恢复。"
+                    "单列主键与回执编号必须一致，漏发、重复、多余、失败或确认超时均拦截。"
+                    "从发起步骤计时。服务须清理外部状态，否则暂停复测。"
+                )
             for mode, frozen in review["pins"]["journey"]["observations"].items():
                 from . import monitors
 

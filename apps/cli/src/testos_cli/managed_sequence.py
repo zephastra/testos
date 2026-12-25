@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import os
+import time
+from contextlib import nullcontext
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, ClassVar, Literal, Self
@@ -11,10 +13,11 @@ from uuid import uuid4
 import httpx
 from pydantic import Field, model_validator
 
-from . import api_flow, local_api, monitors, state_check
+from . import api_flow, correlation, local_api, monitors, state_check
 from . import flow_observer as remote
 from .capability_catalog import registry
 from .consistency_method import identity
+from .data_job import digest
 from .local_fixture import Fixture, contents
 from .local_retest import write
 from .project_scan import fingerprint
@@ -106,7 +109,7 @@ def files(root: Path, flow: Sequence) -> dict[str, str]:
     return state_check.snapshot(root / flow.watch) if flow.watch else {}
 
 
-def bind(root: Path, flow: Sequence) -> Row:
+def bind(root: Path, flow: Sequence, linked: Row | None = None) -> Row:
     if flow.contract:
         from .flow_draft import contract
 
@@ -137,6 +140,14 @@ def bind(root: Path, flow: Sequence) -> Row:
             warning="Read-only projection. Restore all external state before retrying.",
         )
     pin.update(files=fingerprint(files(root, flow)), requests=sum(s.workers for s in flow.steps))
+    if linked:
+        if not flow.fixture:
+            raise ValueError("Require a managed fixture")
+        rule = linked["rule"]
+        effect = flow.steps[linked["step"] - 1].effects[rule["effect"] - 1]
+        if keys[effect.table] != [rule["column"]]:
+            raise ValueError("Use a single-column primary key for receipt identity")
+        pin["guard"] = dict(profiles=linked["profiles"], files=pin["files"], watch=flow.watch)
     return pin
 
 
@@ -145,6 +156,7 @@ def run(
     flow: Sequence,
     pin: Row,
     *,
+    linked: Row | None = None,
     checkpoints: dict[int, tuple[monitors.Mode, Row]] | None = None,
 ) -> Row:
     attempt = registry().resolve("concurrent_api_sequence", "method")
@@ -155,8 +167,12 @@ def run(
 
     def capture() -> State:
         if fx:
-            sha, rows = api_flow.capture(fx, keys)
-            return State(sha, rows, contents(fx.work))
+            fx.check()
+            payload = contents(fx.work)
+            sha, violations, rows = state_check.database(fx.work, digest(payload), keys)
+            if violations:
+                raise ValueError("Foreign key violation")
+            return State(sha, rows, payload)
         if cfg is None:
             raise ValueError("Missing observer")
         image = remote.capture(cfg)
@@ -164,13 +180,19 @@ def run(
 
     run_id = uuid4().hex
     rows: list[Row] = [dict(step=i, status="NOT_RUN") for i in range(1, len(flow.steps) + 1)]
+    snapshots: Row = {}
+
+    def snapshot(state: State) -> str:
+        return fingerprint([state.schema, {k: sorted(v.values()) for k, v in state.rows.items()}])
+
     responses: list[Row] = []
     gate = "INCONCLUSIVE"
     recovery = "REQUIRED"
     uncertain = False
+    awaiting_close = False
     lease = fx.exclusive() if fx else remote.exclusive(root)
-    with lease:
-        if bind(root, flow) != pin:
+    with lease, remote.exclusive(root) if linked else nullcontext():
+        if bind(root, flow, linked) != pin:
             raise ValueError("Changed scope")
         old = capture()
         tree = files(root, flow)
@@ -178,7 +200,17 @@ def run(
             raise ValueError("Baseline moved")
         marker: Row = {}
         if fx:
-            fx.begin(run_id)
+            if linked:
+                row = rows[0]
+                try:
+                    if not correlation.baseline(root, linked["profiles"]):
+                        raise ValueError("Stale batch")
+                except (*state_check.ERRORS, ImportError, RuntimeError):
+                    row.update(status="INCONCLUSIVE", reason="baseline_unavailable")
+                    return dict(gate="INCONCLUSIVE", steps=rows, recovery="UNCHANGED", run=run_id)
+                write(fx.folder / (run_id + ".guard.json"), pin["guard"])
+            fx.begin("linked:" + run_id + ":" + fingerprint(pin["guard"]) if linked else run_id)
+            snapshots["before"] = snapshot(old)
         else:
             if (
                 not isinstance(old.raw, remote.Image)
@@ -202,11 +234,25 @@ def run(
                     row["reason"] = "unapproved_or_missing_id"
                     break
                 row["status"] = "INCONCLUSIVE"
+                row["action"] = fingerprint([run_id, row["step"]])
+                active = linked if linked and row["step"] == linked["step"] else None
+                if (
+                    active
+                    and row["step"] > 1
+                    and not correlation.baseline(root, active["profiles"])
+                ):
+                    row["reason"] = "stale_batch"
+                    break
+                started = time.monotonic_ns()
                 uncertain = True
+                awaiting_close = bool(active)
                 response, uncertain = attempt(flow, step, path, prior, row)
+                row["http_ms"] = (time.monotonic_ns() - started) // 1000000
                 if uncertain:
                     break
                 new = capture()
+                if fx:
+                    snapshots["last"] = snapshot(new)
                 if new.schema != pin["schema"]:
                     gate = "BLOCK"
                     row.update(status=gate, reason="schema")
@@ -230,6 +276,30 @@ def run(
                 if step.workers > 1 and row["batch"]["overlap_ns"] <= 0:
                     row.update(reason="no_overlap")
                     break
+                if active:
+                    rule = active["rule"]
+                    effect = step.effects[rule["effect"] - 1]
+                    actual_row = new.values(
+                        effect, keys[effect.table], identity(effect, keys, False)
+                    )
+                    if state_check.typed(response[rule["response"]]) != state_check.typed(
+                        actual_row[rule["column"]]
+                    ):
+                        gate = "BLOCK"
+                        row.update(status=gate, reason="correlation_mismatch")
+                        break
+                    facts: Row = dict(response_row_matched=True)
+                    row["correlation"] = facts
+                    verdict, reason = correlation.observe(root, active["profiles"], started, facts)
+                    awaiting_close = not facts.get("closed")
+                    if verdict != "PASS":
+                        gate = verdict
+                        row.update(status=gate, reason=reason)
+                        break
+                    if snapshot(capture()) != snapshot(new) or files(root, flow) != tree:
+                        gate = "BLOCK"
+                        row.update(status=gate, reason="state_drift")
+                        break
                 if checkpoints and row["step"] in checkpoints:
                     mode, monitor_pin = checkpoints[row["step"]]
                     row["reason"] = "observation_unavailable"
@@ -252,17 +322,26 @@ def run(
             )
         finally:
             try:
-                if not uncertain:
+                # An open batch may still be writing. Never race a producer with a restore.
+                if not uncertain and not awaiting_close:
                     if fx:
-                        recovery = fx.restore()
-                        if tree != files(root, flow):
-                            recovery = "REQUIRED"
+                        result = fx.restore(keep_pending=True)
+                        snapshots["restored"] = snapshot(capture())
+                        if (
+                            snapshots["before"] == snapshots["restored"]
+                            and tree == files(root, flow)
+                            and (not linked or correlation.baseline(root, linked["profiles"]))
+                        ):
+                            fx.pending.unlink()
+                            recovery = result
+                        elif not linked:
+                            fx.pending.unlink()
                     elif cfg and tree == files(root, flow):
                         if remote.baseline(root, cfg, remote.capture(cfg)) == pin["observer"]:
                             remote.clear(root, marker, False)
                             recovery = "UNCHANGED"
-            except state_check.ERRORS:
+            except (*state_check.ERRORS, ImportError, RuntimeError):
                 recovery = "REQUIRED"
             if recovery == "REQUIRED" and gate == "PASS":
                 gate = "INCONCLUSIVE"
-    return dict(gate=gate, steps=rows, recovery=recovery, run=run_id)
+    return dict(gate=gate, steps=rows, recovery=recovery, run=run_id, snapshots=snapshots)

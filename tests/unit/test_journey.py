@@ -82,6 +82,37 @@ def test_journey(service):
     assert len(state["log"]) == 6
 
 
+def test_legacy_readback(service, tmp_path):
+    from testos_cli import agent_plan
+    from testos_cli.project_scan import fingerprint
+
+    link, _, _ = service
+    draft(link)
+    suggest(link, objective="journey")
+    review(link, ["-", "y", "y", "y"])
+    link.inspect()
+    link.run()
+    folder = link.active().folder
+    old = tmp_path / "legacy"
+    old.mkdir()
+    approval = read(folder / "approval.json")
+    assert all("correlate" not in step for step in approval["spec"]["journey"]["steps"])
+    del approval["pins"]["journey"]["proof"], approval["pins"]["journey"]["correlation"]
+    flow = read(folder / "flow.json")
+    del flow["snapshots"]
+    for row in flow["steps"]:
+        row.pop("action", None)
+        row.pop("http_ms", None)
+    report = read(folder / "receipt.json")
+    report["approval"] = fingerprint(approval)
+    report["sources"]["flow"]["sha"] = fingerprint(flow)
+    del report["facts"]["journey"]
+    report["facts"]["stages"][0]["steps"] = flow["steps"]
+    for name, data in (("approval", approval), ("receipt", report), ("flow", flow)):
+        write(old / (name + ".json"), data)
+    assert agent_plan.verified(old, fingerprint(report)) == approval
+
+
 def test_observers(service, tmp_path):
     link, fx, state = service
     state["bad"] = False
@@ -183,6 +214,11 @@ def test_schema_plugin(service):
 
 
 def test_journey_mcp(service):
+    draft(service[0])
+    exercise_mcp(service)
+
+
+def exercise_mcp(service, linked=False):
     import asyncio
     import os
 
@@ -194,7 +230,6 @@ def test_journey_mcp(service):
     from mcp.client.stdio import stdio_client
 
     link, fx, state = service
-    draft(link)
     connection.setup(link.project, link.root)
     profile = read(link.root / "workbuddy.json")["mcpServers"]["testos"]
 
@@ -224,11 +259,20 @@ def test_journey_mcp(service):
             before = await call("run_test")
             assert before["gate"] == "BLOCK", before
             assert (await call("test_result"))["receipt"] == before["receipt"]
+            if linked:
+                assert before["diagnostic"]["observations"]["duplicates"] == 1
+                assert (await call("propose_retest"))["state"] == "RECOVERY_REQUIRED"
+                state["reset"]()
+                fx.recover(fx.recover("")["digest"])
+                state["fault"] = "delay"
             assert (await call("propose_retest"))["original"] == before["receipt"]
             state["bad"] = False
             review(link, ["y"])
             assert (await call("inspect_test"))["previous"] == before["receipt"]
-            assert (await call("run_test"))["gate"] == "PASS"
+            after = await call("run_test")
+            assert after["gate"] == "PASS"
+            assert after["retest_delta"]["previous_gate"] == "BLOCK"
+            assert (await call("run_test"))["receipt"] == after["receipt"]
 
     asyncio.run(exchange())
-    assert fx.matches() and len(state["log"]) == 6
+    assert fx.matches() and len(state["log"]) == (5 if linked else 6)
