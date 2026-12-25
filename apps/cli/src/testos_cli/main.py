@@ -11,7 +11,9 @@ import yaml
 from .accept import register_accept
 from .agent_commands import register_agent
 from .agent_kit import agent_kit, agent_retest, agent_serve
-from .agent_proposal import draft_plan
+from .agent_memory import history as agent_history
+from .agent_memory import regression as agent_regression
+from .agent_proposal import draft_plan, review_plan
 from .autonomous import register_flow
 from .browser_case import (
     browser_history,
@@ -38,6 +40,7 @@ from .local_retest import approve_retest, retest_local, retest_status
 from .local_series import series_result
 from .local_verification import verification_result, verify_local
 from .project_commands import register_center
+from .relational_snapshot import snapshot_sql
 from .review import register_review
 from .runtime_commands import register_runtime
 from .spa import spa_result
@@ -49,6 +52,7 @@ from .spa_setup import spa_draft
 from .spa_start import spa_agent, spa_start
 from .start import register_start
 from .state_check import state_check, state_result
+from .trace_check import trace_plan
 from .ui_agent import ui_agent
 from .ui_connect import connect as connect_ui
 from .ui_explore import ui_explore
@@ -98,11 +102,16 @@ app.command("data-check")(data_check)
 app.command("data-agent")(data_agent)
 app.command("data-result")(data_result)
 app.command("state-check")(state_check)
+app.command("snapshot-sql")(snapshot_sql)
+app.command("trace-plan")(trace_plan)
 app.command("state-result")(state_result)
 app.command("agent-kit")(agent_kit)
 app.command("setup")(setup)
 app.command("draft-export")(draft_export)
 app.command("draft-plan")(draft_plan)
+app.command("review-plan")(review_plan)
+app.command("project-history")(agent_history)
+app.command("run-regression")(agent_regression)
 app.command("approve")(approve)
 app.command("recheck")(recheck)
 app.command("agent-link-serve", hidden=True)(link_serve)

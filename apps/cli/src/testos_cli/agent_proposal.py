@@ -10,7 +10,7 @@ import typer
 from testos_gui.tour import Tour
 
 from . import agent_kit, connection, local_plan, professional
-from .local_retest import write
+from .local_retest import read, write
 from .project_scan import fingerprint
 
 Row = dict[str, Any]
@@ -58,6 +58,7 @@ def propose(
     table_key: list[str] | None = None,
     workers: int | None = None,
     save: bool = False,
+    preview: Row | None = None,
 ) -> Row:
     from .agent_plan import Plan
 
@@ -182,7 +183,11 @@ def propose(
         if not missing:
             recipe = StatePlan.model_validate(
                 dict(
-                    format="state-check/2" if repeated else "state-check/1",
+                    format="state-check/3"
+                    if database.endswith(".testos-db.json")
+                    else "state-check/2"
+                    if repeated
+                    else "state-check/1",
                     reference=reference,
                     candidate=candidate,
                     repeated=repeated or None,
@@ -202,6 +207,8 @@ def propose(
 
             load = parsed.load
             build(load.url, load.marker, load.profile, load.users, load.seconds, load.p95_ms)
+    if not missing and preview is not None:
+        preview.update(recipe)
     if not missing and save:
         write(path, recipe)
     response: Row = dict(
@@ -288,3 +295,68 @@ def draft_plan(
     typer.echo(json.dumps(result))
     if not result["saved"]:
         raise typer.Exit(2)
+
+
+def selection(link: connection.Connection, objective: str, step: int | None) -> tuple[Row, Row]:
+    """Resolve only the local operator's reviewed origin. Never expose routes over stdio."""
+    root = link.bound_project()
+    path = link.root / "target.json"
+    origin = ""
+    if path.exists() and objective in ("api", "web", "ui", "auto"):
+        entry = read(path)
+        if entry["connection"] != link.pin:
+            raise ValueError("Different connection")
+        if objective == "auto":
+            objective = propose(root, objective)["objective"]
+        if objective in ("api", "web", "ui"):
+            origin = entry["origin"]
+    draft: Row = {}
+    result = propose(root, objective, step, origin=origin, preview=draft)
+    if draft:
+        pin = fingerprint([link.pin, objective, step, draft])
+        result.update(
+            selection=f"{objective}-{step or 0}-{pin}",
+            plan=fingerprint(draft),
+            next_step="Ask the operator to preview testos review-plan with this selection.",
+        )
+    return result, draft
+
+
+def review_plan(
+    selection_id: str,
+    connection_path: Path | None = typer.Option(None, "--connection"),
+    confirm: bool = False,
+) -> None:
+    """Reconstruct a proposed local plan. Only --confirm prompts to save and approve once."""
+    try:
+        link = connection.operator(connection_path)
+        objective, index, _ = selection_id.split("-")
+        proposal, plan = selection(link, objective, int(index) or None)
+        if not plan or proposal.get("selection") != selection_id:
+            raise ValueError("Selection changed")
+        typer.echo(
+            json.dumps(
+                dict(
+                    plan=plan,
+                    review=proposal["review"],
+                    fingerprint=proposal["plan"],
+                    execution="NOT_RUN",
+                ),
+                indent=2,
+            )
+        )
+        if not confirm:
+            return
+        typer.confirm(
+            "Save this exact plan for a separate approval review?", default=False, abort=True
+        )
+        path = link.project / ("testos-" + proposal["plan"] + ".json")
+        if not os.path.lexists(path):
+            write(path, plan)
+        if path.resolve(strict=True) != path or fingerprint(read(path)) != proposal["plan"]:
+            raise ValueError("Saved plan changed")
+        typer.echo(json.dumps(connection.publish(link, path, False, None, True)))
+    except agent_kit.ERRORS as exc:
+        raise typer.BadParameter(
+            "Check the local connection, selection and reviewed project scope."
+        ) from exc
