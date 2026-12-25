@@ -74,6 +74,13 @@ def explain(report: Row) -> Row:
             for step in stage["steps"]:
                 if step["status"] != "PASS":
                     detail.update(step=step["step"], reason=step.get("reason", "incomplete"))
+                    if "calls" in step:
+                        detail["failed_tables"] = [
+                            r["table"] for r in step.get("tables", []) if not r["matched"]
+                        ]
+                        if "batch" in step:
+                            detail["concurrent_requests"] = step["batch"]["workers"]
+                            detail["overlap_observed"] = step["batch"]["overlap_ns"] > 0
                     if detail["category"] != "recovery_required" and step["status"] == "BLOCK":
                         detail["category"] = "independent_check_failed"
                     break
@@ -151,6 +158,19 @@ def guidance(report: Row) -> Row:
             f"Inspect {diagnostic['method']} evidence for {diagnostic['category']}. "
             "Fix the implementation, preserve the checks, then ask for testos recheck --confirm."
         )
+    if diagnostic.get("method") == "flow":
+        if diagnostic["category"] == "recovery_required":
+            action = (
+                "Stop. Ask the operator to restore the approved environment and verify "
+                "its baseline before proposing a retest."
+            )
+        elif diagnostic.get("reason") == "no_overlap":
+            action = "No overlapping requests were measured. No concurrency claim is supported."
+        elif report["gate"] == "BLOCK":
+            action = (
+                "Check the failed step and table positions. Preserve the independent checks, "
+                "then use propose_retest and wait for the operator to open TestOS-Review."
+            )
     return dict(report, diagnostic=diagnostic, next_step=action)
 
 
@@ -178,10 +198,11 @@ class Connection:
         get_step: int | None = None,
         operations: list[int] | None = None,
         asset: str | None = None,
+        parallel_step: int | None = None,
     ) -> Row:
         from .agent_proposal import selection
 
-        return selection(self, objective, get_step, operations, asset)[0]
+        return selection(self, objective, get_step, operations, asset, parallel_step)[0]
 
     def analyze_changes(self) -> Row:
         from .agent_memory import recommend
@@ -200,6 +221,7 @@ class Connection:
             formats=[
                 "agent-plan/1",
                 "agent-plan/2",
+                "agent-plan/3",
                 "data-check/1",
                 "state-check/1",
                 "state-check/2",
@@ -210,6 +232,9 @@ class Connection:
                 "project",
                 "api",
                 "managed_api_flow",
+                "concurrent_api_sequence",
+                "postgresql_live_projection",
+                "mysql_live_projection",
                 "browser_discovery",
                 "reversible_checks",
                 "ui",
@@ -242,6 +267,8 @@ class Connection:
                 attempts=1,
                 api_gets=8,
                 managed_api_steps=8,
+                sequence_workers=4,
+                sequence_requests=12,
                 fixed_ui_pages=8,
                 max_users=5,
                 max_soak_segments=4,
@@ -283,6 +310,15 @@ class Connection:
             return dict(state=report["state"], execution="NOT_RUN")
         diagnostic = explain(report)
         recovery = diagnostic["category"] == "recovery_required"
+        if recovery and current.ticket["format"] == "agent-plan/3":
+            from .flow_observer import confirmed
+
+            pin = read(current.folder / "approval.json")["pins"]["flow"]
+            if "observer" in pin and confirmed(
+                self.project, pin, read(current.folder / "flow.json")["run"]
+            ):
+                recovery = False
+                diagnostic["external_recovery_confirmed"] = True
         return dict(
             state="RECOVERY_REQUIRED" if recovery else "NEEDS_APPROVAL",
             execution="NOT_RUN",

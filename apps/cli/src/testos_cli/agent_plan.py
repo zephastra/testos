@@ -12,10 +12,12 @@ from testos_gui.tour import Tour
 
 from . import (
     api_flow,
+    flow_observer,
     local_api,
     local_load,
     local_series,
     local_verification,
+    managed_sequence,
     professional,
     response_records,
     ui_report,
@@ -50,9 +52,10 @@ class Load(BaseModel):
 
 class Plan(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    format: Literal["agent-plan/1", "agent-plan/2"]
+    format: Literal["agent-plan/1", "agent-plan/2", "agent-plan/3"]
     project: bool = False
     flow: api_flow.Flow | None = None
+    sequence: managed_sequence.Sequence | None = None
     api: local_api.ApiPlan | None = None
     records: list[response_records.ResponseRecords] = Field(default_factory=list, max_length=8)
     ui: Tour | None = None
@@ -66,6 +69,8 @@ class Plan(BaseModel):
         origins = set()
         if self.format == "agent-plan/1" and (self.flow or self.ui and self.ui.discover):
             raise ValueError("Legacy approvals exclude managed API writes and discovery")
+        if self.sequence:
+            stages.append("flow")
         if self.flow:
             stages.append("flow")
         if self.project:
@@ -99,6 +104,8 @@ class Plan(BaseModel):
             stages.append("verification")
         if (
             not stages
+            or (self.format == "agent-plan/3") != bool(self.sequence)
+            or (self.sequence and (stages != ["flow"] or self.records))
             or (
                 self.format == "agent-plan/2" and (stages not in (["flow"], ["ui"]) or self.records)
             )
@@ -118,6 +125,8 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
     pins: Row = {}
     runtime: Row = {}
     subject: Row = {}
+    if plan.sequence:
+        pins["flow"] = managed_sequence.bind(root, plan.sequence)
     if plan.flow:
         pins["flow"] = api_flow.bind(root, plan.flow)
     if plan.project:
@@ -156,7 +165,9 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
     record = dict(
         format=plan.format,
         project=str(root),
-        spec=plan.model_dump(mode="json", exclude={"flow"} if plan.flow is None else set()),
+        spec=plan.model_dump(
+            mode="json", exclude={k for k in ("flow", "sequence") if getattr(plan, k) is None}
+        ),
         order=order,
         pins=pins,
         subject=subject,
@@ -167,8 +178,13 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
 
 def execute(root: Path, folder: Path, kind: str, plan: Plan, record: Row, runtime: Row) -> Row:
     pin = record["pins"][kind]
-    if kind == "flow" and plan.flow:
-        flow_report = api_flow.run(root, plan.flow, pin)
+    if kind == "flow":
+        if plan.sequence:
+            flow_report = managed_sequence.run(root, plan.sequence, pin)
+        elif plan.flow:
+            flow_report = api_flow.run(root, plan.flow, pin)
+        else:
+            raise ValueError("Missing flow")
         write(folder / "flow.json", flow_report)
         return dict(sha=fingerprint(flow_report))
     if kind == "project":
@@ -393,7 +409,14 @@ def perform(
             raise ValueError("Retest requires unchanged criteria, tests and engines")
         for stage in read(previous / "receipt.json")["facts"]["stages"]:
             if stage.get("recovery") not in (None, "RESTORED", "UNCHANGED", "UNMANAGED"):
-                raise ValueError("Resolve recovery first")
+                if not (
+                    spec.sequence
+                    and spec.sequence.observer
+                    and flow_observer.confirmed(
+                        plan.parent, record["pins"]["flow"], read(previous / "flow.json")["run"]
+                    )
+                ):
+                    raise ValueError("Resolve recovery first")
     digest = fingerprint(record)
     if approve is None:
         return dict(status="PREVIEW", digest=digest, **record)

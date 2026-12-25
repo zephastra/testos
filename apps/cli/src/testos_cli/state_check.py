@@ -116,6 +116,14 @@ def record_batch(
     """For a trusted local harness only. The agent cannot select or supply executable code."""
     if type(workers) is not int or not 2 <= workers <= 8 or trace.exists():
         raise ValueError("Use a fresh trace for two to eight approved operations")
+    intervals = measure_batch(workers, operation)
+    batch = Batch(runs=intervals, snapshot=fingerprint(snapshot(candidate)))
+    write(trace, batch.model_dump())
+
+
+def measure_batch(workers: int, operation: Callable[[int], None]) -> list[Interval]:
+    if type(workers) is not int or not 2 <= workers <= 8:
+        raise ValueError("Invalid worker count")
     start = Barrier(workers, timeout=10)
 
     def run(index: int) -> Interval:
@@ -131,9 +139,7 @@ def record_batch(
         return Interval(worker=index, start=begin, end=time.perf_counter_ns(), completed=done)
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        intervals = list(pool.map(run, range(workers)))
-    batch = Batch(runs=intervals, snapshot=fingerprint(snapshot(candidate)))
-    write(trace, batch.model_dump())
+        return list(pool.map(run, range(workers)))
 
 
 def overlap(batch: Batch, count: int, subject: str) -> Row:

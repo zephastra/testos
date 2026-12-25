@@ -6,6 +6,8 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7、W4.EXT [多步与并发接口的实库观察](docs/implementation-status.md#w4-live-sequence)。两种可恢复本机副本、观察者权限、受控失败、恢复重验、同计划复测和三套助手配置的本地协议均已核对。外部试用及首次接入计时仍独立待验。
+
 - [x] W4.P3 / P4 / P5 / P7 / P9、W4.EXT [alpha.4 本机候选](docs/implementation-status.md#w4-alpha4)。助手提案与独立审核、受管 API 序列与状态采集、历史回归选择、浏览器发现和可逆检查。已完成隔离开发验证及 Windows 候选整理，未公开发布。独立试用沿用下方 P7 / P9 条目。
 
 - [x] W4.UI / P7 [Windows alpha.3](docs/implementation-status.md#w4-alpha3) 已发布，核对公开文件、签名、安装器切换和回退。独立试用单列。

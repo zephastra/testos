@@ -7,7 +7,7 @@ from typing import Any
 
 import typer
 
-from . import api_flow, connection, local_api, local_plan
+from . import api_flow, connection, flow_observer, local_api, local_plan, managed_sequence
 from .local_fixture import Fixture
 from .local_retest import read
 from .project_scan import fingerprint, scan
@@ -120,11 +120,37 @@ def contract(root: Path) -> tuple[str, list[Row]]:
     return fingerprint([doc, choices]), choices
 
 
+def candidates(catalog: list[Row]) -> list[Row]:
+    """Suggest chains from observed route groups only. Never imply replay permission."""
+    result = []
+    for create in catalog:
+        if (
+            create["method"] != "POST"
+            or create["previous_id"]
+            or "integer" not in create["outputs"]
+        ):
+            continue
+        peers = [
+            x for x in catalog if x["route_group"] == create["route_group"] and x["previous_id"]
+        ]
+        chain = [create["index"]]
+        for methods in (("GET",), ("PATCH", "PUT"), ("GET",), ("DELETE",)):
+            match = [x for x in peers if x["method"] in methods]
+            if len(match) == 1 and chain[-1] != match[0]["index"]:
+                chain.append(match[0]["index"])
+        if len(chain) > 1:
+            result.append(dict(operations=chain, requires_independent_review=True))
+    return result
+
+
 def proposal(
-    link: connection.Connection, operations: list[int] | None = None, objective: str = "flow"
+    link: connection.Connection,
+    operations: list[int] | None = None,
+    objective: str = "flow",
+    parallel_step: int | None = None,
 ) -> tuple[Row, Row]:
     if (
-        objective != "flow"
+        objective not in ("flow", "sequence")
         or operations is not None
         and (
             not isinstance(operations, list)
@@ -156,9 +182,17 @@ def proposal(
         if n > len(options):
             raise ValueError("Operation was not observed")
         op = options[n - 1]
-        if op["dynamic"] and (not ordered or "integer" not in ordered[-1]["fields"].values()):
+        sources = ordered if objective == "sequence" else ordered[-1:]
+        if op["dynamic"] and not any("integer" in s["fields"].values() for s in sources):
             raise ValueError("Unbound numeric ID")
         ordered.append(op)
+    if parallel_step is not None and (
+        objective != "sequence"
+        or type(parallel_step) is not int
+        or not 1 <= parallel_step <= len(ordered)
+        or ordered[parallel_step - 1]["method"] == "GET"
+    ):
+        raise ValueError("Select an observed write position")
     if ordered and all(o["method"] == "GET" for o in ordered):
         raise ValueError("Use the read-only API objective")
     groups = list(dict.fromkeys(op["path"].split("{")[0].rstrip("/") for op in options))
@@ -173,6 +207,33 @@ def proposal(
         )
         for i, op in enumerate(options, 1)
     ]
+    if objective == "sequence":
+        engine = "sqlite"
+        descriptor = ""
+        if flow_observer.registered(link.project):
+            cfg = flow_observer.configured(link.project, origin or None)
+            descriptor = fingerprint(cfg.model_dump())
+            engine = cfg.engine
+        return dict(
+            database=engine,
+            objective=objective,
+            status="NEEDS_INPUT",
+            execution="NOT_RUN",
+            release="UNDECIDED",
+            missing=missing
+            + (["managed_fixture"] if engine == "sqlite" else [])
+            + ["synthetic_inputs", "independent_effects"],
+            catalog=catalog,
+            operations=operations,
+            candidates=candidates(catalog),
+            parallel_step=parallel_step,
+            binding=fingerprint(
+                [link.pin, origin, sha, objective, operations, parallel_step, descriptor]
+            ),
+            next_step="Choose operations and optionally a write position for parallel_step."
+            if not operations
+            else "Wait for TestOS-Review to confirm data, effects and concurrency.",
+        ), {}
     return dict(
         objective="flow",
         status="NEEDS_INPUT",
@@ -242,17 +303,9 @@ def expected_changes(raw: str, types: dict[str, dict[str, str]]) -> list[Row]:
     return rows
 
 
-def complete_flow(link: connection.Connection, args: Row) -> Row:
+def sqlite_fixture(link: connection.Connection) -> tuple[str, Row, Row]:
     from .project_history import home
 
-    reply, _ = proposal(link, **args)
-    if not reply["operations"]:
-        raise typer.BadParameter("请让助手先选择 2 到 8 个已发现的接口操作。")
-    if "loopback_origin" in reply["missing"]:
-        raise ValueError("No reviewed origin or operations")
-    origin = read(link.root / "target.json")["origin"]
-    sha, options = contract(link.project)
-    typer.echo("只允许连接无外部副作用的可丢弃服务。请确认服务正在使用下方副本。")
     folders = home(link.project) / "fixtures"
     candidates = (
         sorted(x.name for x in folders.iterdir() if x.is_dir() and len(x.name) == 32)
@@ -271,6 +324,33 @@ def complete_flow(link: connection.Connection, args: Row) -> Row:
     fixture = Fixture(link.project, key)
     columns = api_flow.schema(fixture)
     types = api_flow.column_types(fixture, columns)
+    return key, columns, types
+
+
+def complete_flow(link: connection.Connection, args: Row) -> Row:
+    reply, _ = proposal(link, **args)
+    if not reply["operations"]:
+        raise typer.BadParameter("请让助手先选择 2 到 8 个已发现的接口操作。")
+    if "loopback_origin" in reply["missing"]:
+        raise ValueError("No reviewed origin or operations")
+    origin = read(link.root / "target.json")["origin"]
+    sha, options = contract(link.project)
+    typer.echo("只允许连接无外部副作用的可丢弃服务。请确认服务正在使用下方副本。")
+    advanced = reply["objective"] == "sequence"
+    server = advanced and flow_observer.registered(link.project)
+    if server:
+        cfg = flow_observer.configured(link.project, origin)
+        typer.echo(f"只读观察  {cfg.engine} 127.0.0.1:{cfg.port}/{cfg.database} · {cfg.tables}")
+        typer.confirm(
+            "读取上述可恢复副本的基线？仅观察指定列，需自行恢复。", default=False, abort=True
+        )
+        image = flow_observer.capture(cfg)
+        columns = image.keys
+        types = {t: dict.fromkeys(cols, "TEXT") for t, cols in cfg.tables.items()}
+        database: Row = {"observer": cfg.engine}
+    else:
+        key, columns, types = sqlite_fixture(link)
+        database = {"fixture": key}
     typer.echo(f"核验范围  {types}\n主键  {columns}")
     typer.echo(
         "请按独立业务要求输入变更类型、表名和键值。支持 insert、update、delete。多表用 | 分开。"
@@ -282,12 +362,36 @@ def complete_flow(link: connection.Connection, args: Row) -> Row:
         op = options[n - 1]
         typer.echo(f"{index}. {op['method']} {origin}{op['path']} → {op['status']}")
         check = dict(path=op["path"], fields=op["fields"], status=op["status"])
+        extra: Row = {}
+        if index == reply.get("parallel_step"):
+            workers = typer.prompt("同时提交相同请求的次数（2–4）", type=int, default=2)
+            conflicts = typer.prompt("其中预期返回 HTTP 409 的次数", type=int, default=0)
+            if not 2 <= workers <= 4 or not 0 <= conflicts < workers:
+                raise ValueError("Invalid concurrency")
+            extra.update(workers=workers, conflicts=conflicts)
         if op["dynamic"]:
-            fields = [name for name, k in steps[-1]["check"]["fields"].items() if k == "integer"]
+            source = len(steps)
+            if advanced:
+                choices = [
+                    i for i, s in enumerate(steps, 1) if "integer" in s["check"]["fields"].values()
+                ]
+                source = (
+                    choices[0]
+                    if len(choices) == 1
+                    else typer.prompt(
+                        f"记录编号来自哪一步 {choices}", type=int, default=choices[-1]
+                    )
+                )
+                if source not in choices:
+                    raise ValueError("Unavailable response")
+                extra["source"] = source
+            fields = [
+                name for name, k in steps[source - 1]["check"]["fields"].items() if k == "integer"
+            ]
             field = (
                 fields[0]
                 if len(fields) == 1
-                else typer.prompt(f"上一步的编号字段  {fields}", type=str)
+                else typer.prompt(f"第 {source} 步的编号字段  {fields}", type=str)
             )
             if field not in fields:
                 raise ValueError("Unavailable field")
@@ -297,12 +401,24 @@ def complete_flow(link: connection.Connection, args: Row) -> Row:
         effects = []
         if op["method"] != "GET":
             effects = expected_changes(typer.prompt("预期变更  操作 表名 主键=值 列=值"), types)
-        steps.append(dict(method=op["method"], body=body, check=check, effects=effects))
+        steps.append(dict(method=op["method"], body=body, check=check, effects=effects, **extra))
+    if advanced:
+        sequence = managed_sequence.Sequence.model_validate(
+            dict(
+                origin=origin,
+                steps=steps,
+                watch=None if watch == "-" else watch,
+                contract=sha,
+                **database,
+            )
+        )
+        managed_sequence.bind(link.project, sequence)
+        return dict(format="agent-plan/3", sequence=sequence.model_dump(mode="json"))
     flow = api_flow.Flow.model_validate(
         dict(
             origin=origin,
             steps=steps,
-            fixture=key,
+            **database,
             watch=None if watch == "-" else watch,
             contract=sha,
         )

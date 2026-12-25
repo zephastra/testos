@@ -7,7 +7,7 @@ import sqlite3
 import time
 from contextlib import closing
 from pathlib import Path
-from typing import Any, Literal, Self
+from typing import Any, ClassVar, Literal, Self
 from uuid import uuid4
 
 import httpx
@@ -41,6 +41,7 @@ def public(values: dict[str, Scalar]) -> None:
 
 
 class Step(Strict):
+    multiple: ClassVar[bool] = False
     method: Literal["POST", "PATCH", "PUT", "DELETE", "GET"]
     check: local_api.Get
     body: dict[Key, Scalar] = Field(default_factory=dict, max_length=24)
@@ -57,7 +58,7 @@ class Step(Strict):
             raise ValueError("A successful write needs an independent expected effect")
         if self.check.status >= 400 and self.effects:
             raise ValueError("A rejected request must have no effects")
-        if len({x.table for x in self.effects}) != len(self.effects):
+        if not self.multiple and len({x.table for x in self.effects}) != len(self.effects):
             raise ValueError("Only one changed row per table per request")
         for effect in self.effects:
             public(effect.row)
@@ -154,7 +155,7 @@ def bind(root: Path, flow: Flow) -> Row:
     )
 
 
-def row_matches(payload: bytes, columns: list[str], effect: Effect) -> bool:
+def row_values(payload: bytes, columns: list[str], effect: Effect) -> Row | None:
     with closing(sqlite3.connect(":memory:")) as db:
         db.deserialize(payload)
         db.execute("PRAGMA trusted_schema=OFF")
@@ -171,11 +172,15 @@ def row_matches(payload: bytes, columns: list[str], effect: Effect) -> bool:
         )
         rows = cur.fetchall()
         if len(rows) != 1:
-            return False
-        values = dict(zip([c[0] for c in cur.description], rows[0], strict=True))
-        return all(
-            state_check.typed(values[k]) == state_check.typed(v) for k, v in effect.row.items()
-        )
+            return None
+        return dict(zip([c[0] for c in cur.description], rows[0], strict=True))
+
+
+def row_matches(payload: bytes, columns: list[str], effect: Effect) -> bool:
+    values = row_values(payload, columns, effect)
+    return values is not None and all(
+        state_check.typed(values[k]) == state_check.typed(v) for k, v in effect.row.items()
+    )
 
 
 def compare(

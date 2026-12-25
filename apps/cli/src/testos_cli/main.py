@@ -29,6 +29,7 @@ from .connection import approve, draft_export, link_serve, recheck, setup
 from .data_agent import data_agent
 from .data_check import data_check, data_result
 from .file_checks import file_check, file_plugins
+from .flow_observer import confirm_recovery, setup_observer
 from .form_check import form_check, form_result
 from .form_planner import form_discover, form_plan
 from .link_check import check_connection
@@ -128,6 +129,8 @@ app.command("browser-repair")(browser_repair)
 app.command("browser-history")(browser_history)
 app.command("form-check")(form_check)
 app.command("form-result")(form_result)
+app.command("confirm-recovery")(confirm_recovery)
+app.command("setup-observer")(setup_observer)
 app.command("fixture-copy")(fixture_copy)
 app.command("fixture-reset")(fixture_reset)
 app.command("verify-local")(verify_local)

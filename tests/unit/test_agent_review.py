@@ -6,6 +6,7 @@ import os
 import sqlite3
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from threading import Thread
 
 import pytest
@@ -39,7 +40,9 @@ def service(tmp_path, monkeypatch):
     (project / "outputs").mkdir()
     seed = tmp_path / "initial.db"
     with closing(sqlite3.connect(seed)) as db:
-        db.execute("CREATE TABLE things (num INTEGER PRIMARY KEY, qty INTEGER)")
+        db.execute(
+            "CREATE TABLE things (num INTEGER PRIMARY KEY, qty INTEGER, cost INTEGER DEFAULT 1)"
+        )
         db.commit()
     saved = local_fixture.create(project, seed, local_fixture.create(project, seed, "")["digest"])
     fx = local_fixture.Fixture(project, saved["fixture"])
@@ -55,13 +58,17 @@ def service(tmp_path, monkeypatch):
                     data = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 with closing(sqlite3.connect(fx.work)) as db:
                     if self.command == "POST":
-                        db.execute("INSERT INTO things VALUES (7,?)", (data["qty"],))
+                        db.execute("INSERT INTO things(num,qty) VALUES (7,?)", (data["qty"],))
                         if state["spill"]:
                             (project / "outputs" / "unexpected").write_text("residue")
                         if state["unexpected"]:
                             out["id"] = 8
                     if self.command == "PATCH":
+                        if "wait" in state:
+                            state["wait"].wait()
                         db.execute("UPDATE things SET qty=?", (1 if state["bad"] else data["qty"],))
+                        if state.get("price"):
+                            db.execute("UPDATE things SET cost=2")
                     if self.command == "DELETE":
                         db.execute("DELETE FROM things")
                     db.commit()
@@ -311,3 +318,202 @@ def test_untrusted_operation_and_incomplete_setup(service):
     options = link.propose_test_plan("flow")
     assert "POST" not in [op["method"] for op in options["catalog"]]
     assert not link.active() and not state["log"]
+
+
+@pytest.mark.parametrize("fault", ["bad", "price"])
+def test_parallel_review_and_linked_retest(service, fault):
+    from threading import Barrier
+
+    from testos_cli import agent_plan, managed_sequence
+
+    link, fx, state = service
+    state["wait"] = Barrier(2, timeout=4)
+    state.update(bad=fault == "bad", price=fault == "price")
+    reply = suggest(link, objective="sequence")
+    assert reply["candidates"][0]["operations"] == [1, 2, 3, 2, 4]
+    assert "things" not in json.dumps(reply)
+    args = dict(objective="sequence", operations=[1, 3, 4], parallel_step=2)
+    suggest(link, **args)
+    answers = [
+        "outputs",
+        3,
+        "insert things num=7 qty=3",
+        2,
+        0,
+        "id",
+        7,
+        9,
+        "update things num=7 qty=9",
+        1,
+        "id",
+        7,
+        "delete things num=7 qty=9",
+    ]
+    review(link, [*answers, "n"], False)
+    assert not link.active() and not state["log"]
+    result = review(link, [*answers, "y", "y"])
+    assert "HTTP 409" in result.output and not state["log"]
+    plan = read(link.project / Path(link.active().ticket["plan"]).name)
+    assert plan["format"] == "agent-plan/3"
+    for version in ["agent-plan/1", "agent-plan/2"]:
+        with pytest.raises(ValueError):
+            agent_plan.Plan.model_validate(dict(plan, format=version)).order()
+    seq = plan["sequence"]
+    for change in [dict(workers=5), dict(conflicts=2), dict(source=2), dict(workers=True)]:
+        with pytest.raises(ValueError):
+            managed_sequence.Sequence.model_validate(
+                dict(seq, steps=[seq["steps"][0], dict(seq["steps"][1], **change)])
+            )
+    with pytest.raises(ValueError):
+        managed_sequence.Sequence.model_validate(
+            dict(seq, steps=[dict(seq["steps"][0], workers=4)] * 4)
+        )
+    with pytest.raises(ValueError):
+        managed_sequence.Sequence.model_validate(dict(seq, observer="mysql"))
+    link.inspect()
+    report = link.run()
+    assert report["gate"] == "BLOCK" and report["diagnostic"]["failed_tables"] == [1]
+    assert report["diagnostic"]["overlap_observed"] and len(state["log"]) == 3
+    assert report["stages"][0]["steps"][2]["status"] == "NOT_RUN"
+    assert fx.matches() and not fx.pending.exists()
+    state[fault] = False
+    suggest(link, "propose_retest")
+    review(link, ["y"])
+    assert link.inspect()["previous"] == report["receipt"]
+    assert link.run()["gate"] == "PASS" and fx.matches()
+    assert link.analyze_changes()["regression_review"]["candidates"]
+    evidence = link.active().folder / "flow.json"
+    raw = read(evidence)
+    raw["steps"][1]["batch"]["overlap_ns"] = 0
+    evidence.write_text(json.dumps(raw))
+    with pytest.raises(ValueError):
+        link.result()
+
+
+@pytest.mark.parametrize("mode", ["missing", "conflict", "extra", "uncertain", "ambiguous"])
+def test_parallel_evidence_is_required(service, monkeypatch, mode):
+    from testos_cli import managed_sequence as seq
+    from testos_cli import state_check
+
+    link, fx, state = service
+    cfg = seq.Sequence.model_validate(
+        dict(
+            fixture=fx.manifest["id"],
+            origin=read(link.root / "target.json")["origin"],
+            steps=[
+                dict(
+                    method="POST",
+                    workers=2,
+                    conflicts=1 if mode == "conflict" else 0,
+                    check=dict(path="/things", fields={"id": "integer"}),
+                    effects=[dict(table="things", change="insert", row=dict(num=7, qty=4))],
+                ),
+                dict(
+                    method="GET",
+                    check=dict(
+                        path="/things/{id}",
+                        previous_id="id",
+                        allowed_ids=[7],
+                        fields={"id": "integer"},
+                    ),
+                ),
+            ],
+        )
+    )
+
+    def measure(workers, invoke):
+        for i in range(workers):
+            invoke(i)
+        return [
+            state_check.Interval(
+                worker=i,
+                start=i * 2,
+                end=i * 2 + (1 if mode == "missing" else 5),
+                completed=not (mode == "uncertain" and i == 1),
+            )
+            for i in range(workers)
+        ]
+
+    def request(_client, _origin, _path, _step, row):
+        i = len(state["log"])
+        state["log"].append(i)
+        if i == 0:
+            with closing(sqlite3.connect(fx.work)) as db:
+                db.execute("INSERT INTO things VALUES (7,4,1)")
+                if mode == "extra":
+                    db.execute("INSERT INTO things VALUES (8,5,1)")
+                db.commit()
+        if i == 1 and mode == "conflict":
+            row.update(status="BLOCK", reason="http_status", http_status=409)
+            return {}
+        row["http_status"] = 200
+        return {"id": 8 if i == 1 and mode == "ambiguous" else 7}
+
+    monkeypatch.setattr(state_check, "measure_batch", measure)
+    monkeypatch.setattr(api_flow, "request", request)
+    report = seq.run(link.project, cfg, seq.bind(link.project, cfg))
+    if mode == "conflict":
+        assert report["gate"] == "PASS" and len(state["log"]) == 3
+        assert report["steps"][0]["calls"][1] == dict(status="CONFLICT", http_status=409)
+    else:
+        assert len(state["log"]) == 2
+        assert report["gate"] == ("BLOCK" if mode == "extra" else "INCONCLUSIVE")
+    assert fx.pending.exists() == (mode == "uncertain")
+    if mode == "uncertain":
+        assert report["recovery"] == "REQUIRED"
+        fx.recover(fx.recover("")["digest"])
+    assert fx.matches()
+
+
+def test_only_operator_selects_database_and_budget(service):
+    from testos_cli import flow_observer
+
+    link, _, state = service
+    for args in [
+        dict(objective="sequence", operations=[1, 2], parallel_step=2),
+        dict(objective="flow", operations=[1, 3], parallel_step=1),
+        dict(objective="sequence", operations=[1, 3], parallel_step=True),
+        dict(objective="sequence", operations=[1, 3], parallel_step=3),
+    ]:
+        with pytest.raises(ValueError):
+            link.propose_test_plan(**args)
+    for fields in [["id", "credentials"], ["id;"], ["id", "id"], ["id", "ID"]]:
+        with pytest.raises(ValueError):
+            flow_observer.Observer(
+                project=str(link.project),
+                engine="mysql",
+                port=3306,
+                database="testos_local",
+                origin="http://127.0.0.1:27000",
+                user="readonly",
+                password_file="unused",
+                tables={"people": fields},
+            ).query()
+    assert not state["log"]
+
+
+def test_sequence_proposal_via_stdio(service):
+    pytest.importorskip("mcp")
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    link, _, state = service
+    connection.setup(link.project, link.root)
+    profile = read(link.root / "workbuddy.json")["mcpServers"]["testos"]
+
+    async def session():
+        async with (
+            stdio_client(StdioServerParameters(**profile)) as io,
+            ClientSession(*io) as client,
+        ):
+            await client.initialize()
+            answer = await client.call_tool(
+                "propose_test_plan",
+                dict(objective="sequence", operations=[1, 3, 4], parallel_step=2),
+            )
+            assert not answer.isError and "parallel_step" in answer.content[0].text
+            assert "/things" not in answer.content[0].text
+
+    asyncio.run(session())
+    _, reply, _ = agent_review.current_request(link)
+    assert reply["parallel_step"] == 2 and not state["log"] and not link.active()

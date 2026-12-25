@@ -82,6 +82,7 @@ def complete(link: connection.Connection, request: Row, reply: Row) -> Row:
     objective = reply["objective"]
     if "loopback_origin" in reply["missing"] and objective in {
         "flow",
+        "sequence",
         "discover",
         "expand",
         "interact",
@@ -96,7 +97,7 @@ def complete(link: connection.Connection, request: Row, reply: Row) -> Row:
         write(link.root / "target.json", dict(connection=link.pin, origin=origin))
         typer.echo("已绑定本机目标，请让助手重新提出计划。")
         raise typer.Exit()
-    if objective == "flow":
+    if objective in ("flow", "sequence"):
         from .flow_draft import complete_flow
 
         return complete_flow(link, request["args"])
@@ -129,14 +130,28 @@ def complete(link: connection.Connection, request: Row, reply: Row) -> Row:
 
 def show_scope(review: Row, details: bool) -> None:
     spec = review.get("spec", {})
-    flow = spec.get("flow")
+    flow = spec.get("flow") or spec.get("sequence")
     typer.echo("\n本次执行范围")
     if flow:
-        typer.echo(f"服务  {flow['origin']}\n仅恢复  {review['pins']['flow']['working']}")
+        pin = review["pins"]["flow"]
+        typer.echo(f"服务  {flow['origin']}")
+        if flow.get("observer"):
+            typer.echo(f"只读核对  {pin['working']} · {pin['columns']}")
+            typer.echo("仅核对指定列，数据库不自动还原。请确保仅使用可恢复副本。")
+        else:
+            typer.echo(f"仅恢复  {pin['working']}")
+        if spec.get("sequence"):
+            typer.echo(f"最多 {pin['requests']} 次请求，按步骤核对最终变化")
         typer.echo("监测文件  " + (flow.get("watch") or "未启用") + "  ·  不自动恢复文件")
         for i, step in enumerate(flow["steps"], 1):
             check = step["check"]
             typer.echo(f"{i}  {step['method']} {check['path']}  →  {check['status']}")
+            if step.get("workers", 1) > 1:
+                typer.echo(
+                    f"   同时发出 {step['workers']} 次，预期 {step['conflicts']} 次 HTTP 409"
+                )
+            if step.get("source"):
+                typer.echo(f"   使用步骤 {step['source']} 的结果")
             typer.echo("   参数  " + json.dumps(step["body"], ensure_ascii=False))
             typer.echo(
                 "   核对  "
@@ -190,7 +205,7 @@ def review_next(
         else:
             if not plan:
                 plan = complete(link, item, reply)
-            if not plan.get("flow"):
+            if not plan.get("flow") and not plan.get("sequence"):
                 typer.echo(json.dumps(plan, indent=2, ensure_ascii=False))
             path = link.project / ("testos-" + fingerprint(plan) + ".json")
         if current_request(link)[0] != item:

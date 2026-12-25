@@ -32,8 +32,10 @@ PROPOSAL = dict(
     additionalProperties=False,
     properties=dict(
         objective=dict(
-            type="string", enum=[*CHOICES, "flow", "regression", "discover", "expand", "interact"]
+            type="string",
+            enum=[*CHOICES, "flow", "sequence", "regression", "discover", "expand", "interact"],
         ),
+        parallel_step=dict(type="integer", minimum=1, maximum=8),
         get_step=dict(type="integer", minimum=1, maximum=8),
         operations=dict(
             type="array", minItems=1, maxItems=8, items=dict(type="integer", minimum=1, maximum=32)
@@ -309,13 +311,15 @@ def selection(
     get_step: int | None = None,
     operations: list[int] | None = None,
     asset: str | None = None,
+    parallel_step: int | None = None,
 ) -> tuple[Row, Row]:
     """Resolve only the local operator's reviewed origin. Never expose routes over stdio."""
     root = link.bound_project()
     step = get_step
     if (
         (asset is not None and objective != "regression")
-        or (operations is not None and objective != "flow")
+        or (operations is not None and objective not in ("flow", "sequence"))
+        or (parallel_step is not None and objective != "sequence")
         or (step is not None and objective not in {"api", "web"})
     ):
         raise ValueError("Unrelated arguments")
@@ -335,10 +339,10 @@ def selection(
             release="UNDECIDED",
             next_step="Ask the operator to open TestOS-Review.",
         ), {}
-    if objective == "flow":
+    if objective in ("flow", "sequence"):
         from .flow_draft import proposal
 
-        return proposal(link, operations)
+        return proposal(link, operations, objective, parallel_step)
     if objective in {"discover", "expand", "interact"}:
         from .agent_browser import propose_browser
 

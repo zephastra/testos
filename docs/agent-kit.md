@@ -2,6 +2,46 @@
 
 操作员在客户端之外批准一次测试。使用可信的本地环境，保护配置和凭据目录，助手不应获得审批终端、测试基准或记录目录的写权限。另见[JSON、CSV、受限 GET 与隔离脚本](extensions.md#data-agent)。
 
+## 开发分支 · 多步业务与并发一致性
+
+适用于已在本机运行的可恢复副本。一个连接可供三款助手共用。已打包的 alpha.4 候选只支持旧版 flow，以下命令需要更新后的开发环境。首次准备在仓库根目录执行 `uv sync --all-packages --dev --extra mcp --extra postgres --extra mysql --locked --inexact`。测试服务及其读写账号由项目方管理。服务必须同步完成写入，只操作可恢复的合成数据，没有外部副作用或其他写入者。
+
+### 1. 绑定本机服务与只读观察范围
+
+下面用虚构的库存与明细表演示。请替换为获批的本机副本和私有目录。项目根目录需有一份可识别的 OpenAPI 3 文件。已有目标的连接可跳过第一条命令。
+
+```powershell
+$link = "D:\TestOS-private\link"
+uv run --no-sync testos setup --project D:\Demo --connection $link --origin http://127.0.0.1:8080
+uv run --no-sync testos setup-observer postgresql 54329 testos_lab monitor_test --connection $link --password-file D:\TestOS-private\reader.txt --column stock.id --column stock.qty --column stock.cost --column events.id --column events.item
+```
+
+- MySQL 使用 `mysql` 和实际的本地端口。仅支持 127.0.0.1、1024–65535 端口、名称以 `testos_` 开头的隔离库。PostgreSQL 观察 public 普通表，MySQL 观察 InnoDB 表。提供一次性 **只读** 角色，列清单必须包含每张表的完整主键。仅选择公开、可无损转为文本的测试字段。上限为 32 张表、每表 32 列、合计 128 列、5 万行和 16 MiB 结果。
+- 密码由操作员放在项目外、仅受信任的本机运行账户可读的 UTF-8 单行文件中。请勿放到项目、助手对话、配置片段或报告里。观察器仅在本机记录文件位置。项目私有目录、审批及密码文件须与不受信任的进程隔离，同一账户的任意文件访问不受 MCP 保护。
+- 同一项目共用一份观察配置。更新需重新确认，改变范围会使旧计划无法按原指纹重跑。仅用 SQLite 时沿用下方 fixture-copy 和 flow。没有绑定服务器观察器时 sequence 也可选择受管 SQLite。工具不会替你部署应用或改写服务器数据库。
+
+### 2. 让助手发起提案
+
+> 请用 TestOS 的 sequence 查看这个项目的接口清单，选择符合我的目标的操作。针对我指定的写入步骤提出同时提交两次的方案。先等我在本机核对预期，再执行。若出错，列出失败步骤、表序号、请求是否重叠、未执行的操作和恢复状态。修复后申请原计划复测。
+
+助手先用 `propose_test_plan(objective="sequence")` 读取匿名编号、路由分组和可选序列。再用 `operations` 提交 2–8 个操作编号。可选 `parallel_step` 从 1 开始，表示**序列中的位置**，只接受写入步骤。候选来自同一路由组的操作，可能为空，需结合业务目标判断。缺乏语义信息时请向项目方确认。
+
+用 `uv run --no-sync testos review-next --connection $link` 审核每一步。选择编号来源、允许的记录编号、合成参数与独立预期。并发步骤同时发送 2–4 个相同请求，全计划最多 12 次。可声明预期的 HTTP 409 次数，其他请求必须满足成功响应契约，至少成功一次。共享编号必须一致。
+
+每一步填入**整组操作结束后的净变化**，多行用竖线分隔。例如初始数量 10，两笔记录各扣 1 时，填写
+
+```text
+update stock id=1 qty=8 | insert events id=1 item=1 | insert events id=2 item=1
+```
+
+服务器字段采用数据库文本表示，SQLite 整数列按整数核对。只接受受限的公开合成值。更新时未列入预期的已观测列也要保持不变。测试结果仅涵盖所选列和已登记的判断，无法证明未观察数据、异步操作、数据库锁或不同用户的实际并发行为。
+
+### 3. 恢复与复测
+
+- SQLite 自动还原受管副本。对于结果不明的写入先停止服务并按 fixture-reset 的恢复流程核查。文件只观察，不自动还原。
+- 服务器观察器只读。建议在计划中显式包含经过批准的业务清理操作。任何失败都会停止后续请求，清理步骤也不会越过失败运行。若最终数据无法核对回基线，保留 REQUIRED，整条序列不能通过。
+- 待恢复时，先停止写入，恢复该副本、监测目录以及其他副作用，再运行 `uv run --no-sync testos confirm-recovery --project D:\Demo`。命令会重新读取数据库、监测文件和原始绑定。它不负责回滚数据库。核对成功后由助手提出 `propose_retest`，重新审批，保留原始失败。旧的恢复记录不得用于另一次执行。
+
 ## alpha.4 候选 · 让助手提议，在本机审核
 
 安装版的默认连接可在开始菜单打开 **TestOS Review**。便携版运行 TestOS-Review.cmd。指定了独立连接目录时使用下方命令。三个助手共用同一组测试工具。每次只审核当前连接最后一条成功记录的建议，30 分钟有效。在可信的操作员终端查看计划并单独确认一次授权，授权十分钟内领取。旧的 review-plan 和 recheck 仍可使用。

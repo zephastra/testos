@@ -24,7 +24,7 @@ def identity(record: Row) -> str:
     # The candidate and its receipt change after a fix. Criteria and environment stay fixed.
     fields = (
         ("format", "project", "spec", "order", "pins")
-        if record["format"] in {"agent-plan/1", "agent-plan/2"}
+        if record["format"] in {"agent-plan/1", "agent-plan/2", "agent-plan/3"}
         else ("format", "criteria")
     )
     return fingerprint({key: record[key] for key in fields})
@@ -118,6 +118,17 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
             methods=session.ticket.get("methods", [record["format"]]),
             category=explain(report)["category"] if report["gate"] != "PASS" else "passed",
         )
+        if record["format"] == "agent-plan/3" and item_report["category"] == "recovery_required":
+            from .flow_observer import confirmed
+
+            pin = record["pins"]["flow"]
+            try:
+                if "observer" in pin and confirmed(
+                    link.project, pin, read(session.folder / "flow.json")["run"]
+                ):
+                    item_report["external_recovery_confirmed"] = True
+            except agent_kit.ERRORS:
+                skipped += 1
         for stage in stages:
             duration = latency(stage)
             if duration is not None:
@@ -137,7 +148,10 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
             and parent["rules"] == key
             and parent["gate"] == "BLOCK"
             and report["gate"] == "PASS"
-            and parent["category"] != "recovery_required"
+            and (
+                parent["category"] != "recovery_required"
+                or parent.get("external_recovery_confirmed")
+            )
             and all(
                 s["gate"] == "PASS" and s.get("recovery") in (None, "UNCHANGED", "RESTORED")
                 for s in stages

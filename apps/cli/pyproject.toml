@@ -26,6 +26,9 @@ postgres = ["psycopg[binary]>=3.2"]
 mcp = [
     "mcp>=1.28,<2",
 ]
+mysql = [
+    "pymysql[rsa]>=1.1.1",
+]
 
 [[tool.uv.index]]
 url = "https://mirrors.aliyun.com/pypi/simple"

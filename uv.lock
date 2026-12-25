@@ -1627,6 +1627,20 @@ crypto = [
 ]
 
 [[package]]
+name = "pymysql"
+version = "1.2.4"
+source = { registry = "https://mirrors.aliyun.com/pypi/simple" }
+sdist = { url = "https://mirrors.aliyun.com/pypi/packages/c8/69/808dc3d9bcc7d2841cdc2909b978c64eb1c450b7cd7b42d5907f7de7567d/pymysql-1.2.4.tar.gz", hash = "sha256:491558165b8e11f3644c5f9cfb30cc9c9111ffd54e53d3aa91b9a0a20be2294f" }
+wheels = [
+    { url = "https://mirrors.aliyun.com/pypi/packages/a3/60/acffa1e7261fdc68fadf6f196b66058e03dcb3df239f2c0acbfd11165845/pymysql-1.2.4-py3-none-any.whl", hash = "sha256:e169bed906168fffd0088925f45b3df024c2775c6fd128da0df773d47c458840" },
+]
+
+[package.optional-dependencies]
+rsa = [
+    { name = "cryptography" },
+]
+
+[[package]]
 name = "pytest"
 version = "9.2.0"
 source = { registry = "https://mirrors.aliyun.com/pypi/simple" }
@@ -2096,6 +2110,7 @@ dev = [
     { name = "httpx" },
     { name = "mypy" },
     { name = "pillow" },
+    { name = "pymysql", extra = ["rsa"] },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "ruff" },
@@ -2116,6 +2131,7 @@ dev = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "mypy", specifier = ">=1.13" },
     { name = "pillow", specifier = ">=10" },
+    { name = "pymysql", extras = ["rsa"], specifier = ">=1.1.1" },
     { name = "pytest", specifier = ">=8.0" },
     { name = "pytest-asyncio", specifier = ">=0.24" },
     { name = "ruff", specifier = ">=0.8" },
@@ -2184,6 +2200,9 @@ dependencies = [
 mcp = [
     { name = "mcp" },
 ]
+mysql = [
+    { name = "pymysql", extra = ["rsa"] },
+]
 postgres = [
     { name = "psycopg", extra = ["binary"] },
 ]
@@ -2193,6 +2212,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.27" },
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.28,<2" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.2" },
+    { name = "pymysql", extras = ["rsa"], marker = "extra == 'mysql'", specifier = ">=1.1.1" },
     { name = "pyyaml", specifier = ">=6.0" },
     { name = "testos-driver-sdk", editable = "packages/driver_sdk" },
     { name = "testos-evidence", editable = "packages/evidence" },
@@ -2201,7 +2221,7 @@ requires-dist = [
     { name = "testos-policy", editable = "packages/policy" },
     { name = "typer", specifier = ">=0.12" },
 ]
-provides-extras = ["postgres", "mcp"]
+provides-extras = ["postgres", "mcp", "mysql"]
 
 [[package]]
 name = "testos-contracts"

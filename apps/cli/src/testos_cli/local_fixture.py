@@ -132,6 +132,13 @@ def create(root: Path, source: Path, approved: str) -> Record:
     )
 
 
+@contextmanager
+def lease(path: Path) -> Iterator[None]:
+    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=0)) as lock:
+        lock.execute("BEGIN EXCLUSIVE")
+        yield
+
+
 class Fixture:
     def __init__(self, root: Path, key: str):
         if not re.fullmatch("[a-f0-9]{32}", key):
@@ -172,8 +179,7 @@ class Fixture:
     @contextmanager
     def exclusive(self) -> Iterator[None]:
         self.check()
-        with closing(sqlite3.connect(self.lock.as_uri() + "?mode=rw", uri=True, timeout=0)) as lock:
-            lock.execute("BEGIN EXCLUSIVE")
+        with lease(self.lock):
             yield
 
     def begin(self, rid: str) -> None:

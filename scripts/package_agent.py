@@ -14,7 +14,15 @@ def include_agent(root: Path, out: Path, included: tuple[str, ...]) -> None:
     site = runtime / "Lib" / "site-packages"
     site.mkdir()
     pending = [
-        Requirement(x) for x in ("mcp>=1.28,<2", "cryptography>=51.0.1", "PyYAML", "packaging")
+        Requirement(x)
+        for x in (
+            "mcp>=1.28,<2",
+            "cryptography>=51.0.1",
+            "PyYAML",
+            "packaging",
+            "psycopg[binary]>=3.2",
+            "pymysql[rsa]>=1.1.1",
+        )
     ]
     seen = {canonicalize_name(name) for name in included}
     seen.discard("packaging")
@@ -92,7 +100,7 @@ def include_agent(root: Path, out: Path, included: tuple[str, ...]) -> None:
             "-I",
             "-B",
             "-c",
-            "import mcp.server.stdio, testos_cli.main, testos_cli.connection",
+            "import mcp.server.stdio, testos_cli.main, testos_cli.connection, psycopg, pymysql",
         ],
         cwd=out,
         check=True,
