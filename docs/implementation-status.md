@@ -1,5 +1,17 @@
 # TestOS 实现状态
 
+<a id="w4-cited-rules"></a>
+
+### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT、W4.UI · 可追溯的提案与首次使用
+
+开发分支，Windows 本地。见[接入与复测](agent-kit.md)和 [ADR 0083](adr/0083-cited-rules.md)。助手自行理解获准阅读的需求、选择样本并提案，TestOS 固定出处和审核范围。受限 Python 表达式能核对结构化输入，JS/TS 限整数输入。修改实现后沿用原判据，改需求需重新审核。核对两字符边界的失败、修复、复发与历史优先级。repair-context 提供原始引用和实际观察到的最小失败输入。ci-check 验证一次性执行，修复 BLOCK 退出被误记为证据不足的问题。内置观察器可预览安装变化和检查版本。
+
+- [本机协议检查](../scripts/check-project-agent.py)用三类客户端配置驱动独立 stdio 进程，核对调用、失败和复测。本机日志 `work/w115/stdio2.log`。未调用外部模型或实际客户端。
+- [隔离计数检查](../scripts/check-monitors.py)用本机 HTTP 和 Podman 中的 MongoDB 7.0，接口为 2、数据库为 1 得 BLOCK，数据库补齐后 PASS，集合缺失时 INCONCLUSIVE。仅在静止副本上顺序观察。见 `work/w115/live2.log`。另用[回归用例](../tests/unit/test_rule_check.py)核对两端同错、没有采集值、旧授权不可重用。最后一轮开启本机浏览器和 k6 的专项检查 144 项通过，见 `work/w115/focus3.log`。较早默认套件 1142 通过、232 跳过、1 警告，见 `work/w115/full.log`，未覆盖最终全部改动。
+- [桌面首次操作](../apps/desktop/check_settings.py)使用构建产物、Edge 和模拟本机通信。首页、新建测试与助手在没有可选模型时给出提示。保留手动路径，配置后返回原需求，无自动发送。桌面设置拆分模型连接、关于与更新，顶栏更新提示直接打开后者。深色 1152 和浅色 900 像素，已修复侧栏标签换行。截图 `work/settings-dark.png`、`work/settings-light.png` 中的更新为模拟数据。Web 保留团队设置，未增加 Windows 更新入口。两端构建、共享样式检查和 Web 模型检查通过。
+
+未发布。尚需在获准的真实客户端验证从原文自主提出草稿、修复和复测。实际新装与独立试用由用户另行安排。未接入托管 CI，未验证外部插件。
+
 <a id="w4-guide"></a>
 
 ### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT · 从项目到独立核对

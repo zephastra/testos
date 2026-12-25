@@ -17,6 +17,37 @@ testos project-profile --project .
 - 安装版沿用稳定启动器。便携版移动或更换解释器后请检查配置。启动失败请检查路径和依赖。已有连接内的片段不匹配时保留记录，使用 setup 复查安装目录。握手只说明本机可以列出工具。真实客户端须在重载后调用 inspect_project 验证。
 - 默认按项目绝对路径分配 ~/.testos/links 下的独立目录。连接目录在命令结果的 connection 中。下文其他命令使用 `--connection <该目录>`。若在 link-client 手动指定了该选项，后续请始终使用相同目录，省略 `--project`。
 
+### 让助手从一条明确需求提出测试
+
+先连接可信项目副本。可以告诉助手“只读我指定的公开说明，找出一个值得验证的边界。语义不清先问我。按 inspect_project 返回的 guide.contract 生成草稿并提出计划，等我核对。” 使用助手已有的文件权限。不要覆盖已有草稿，不要用实现推导应该返回什么。TestOS 不会为此另调一个模型。
+
+例如 spec.md 第 2 行明确要求标签长度至少为两个字符时返回该标签。助手在项目根目录写入 `testos-rule.json`，再调用 `propose_test_plan`，参数为 `{"objective":"contract"}`。
+
+```json
+{
+  "document": "spec.md",
+  "line": 2,
+  "check": {
+    "kind": "cases",
+    "source": "choice.py",
+    "function": "pick",
+    "samples": [{"args": [{"label":"ok"}, "missing"], "expected":"ok"}]
+  }
+}
+```
+
+只用公开合成样本。支持 1–32 条不同样本和受限表达式，Python 可用整型、字符串、布尔、列表、对象和 null，JS/TS 只用整数输入。核对 `testos review-next --project .` 展示的原文、位置、样本和预期。确认后助手才能通过原工具检查授权并执行。失败后在本机用 `testos repair-context --project .` 查看原始引用和观察到的最小失败样本。修复实现后请助手调用 `propose_retest`，重新审批。文档变化时要提新计划。
+
+也可把 check 换成 `{"kind":"count","path":"/total","field":"total"}`。需要本机 OpenAPI 描述的必填整数、独立确定的预期数量、已启用的 mongodb_observer 及经 setup-monitor 确认的隔离普通集合。缺少本机目标时先在 review-next 绑定，再次提案。仅限无副作用 GET 和静止副本，顺序读取无法证明并发一致性。
+
+```powershell
+testos plugins install mongodb_observer --version 1 --project . --preview
+testos ci-check --project .
+testos ci-check --project . --plan-pin <已批准计划的完整摘要>
+```
+
+预览不安装。ci-check 无摘要时只显示影响分析。指定摘要时仅用于可信本机执行器，必须有尚未消费的一次授权。退出码 0 表示核对通过（分析模式只表示分析完成），1 表示 BLOCK，2 表示证据或授权不足等未完成情况。不要在不可信的拉取请求中提供审批目录。详见 [ADR 0083](adr/0083-cited-rules.md)。
+
 ### 从需求、样本到复测
 
 可以对编程助手说“用 TestOS 检查当前项目中与本次修改相关的行为。先列出测试选择和缺口，等我审核后执行。发现失败先保留证据，再修复实现并申请原计划复测。”

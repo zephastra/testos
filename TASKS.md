@@ -6,6 +6,9 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [助手引用原文提案与独立核对](docs/implementation-status.md#w4-cited-rules)。完成本机样本、GET 与 MongoDB 计数、失败上下文、增量排序、一次授权 CI 和观察插件预览。真实客户端自主提案与外部 CI 待验。
+- [x] W4.UI · [设置分区和无模型引导](docs/implementation-status.md#w4-cited-rules)。桌面构建产物隔离验证两种主题、回到草稿和更新入口。新装 EXE 原生流程仍待用户试用反馈。
+
 - [x] W4.P3 / P5 / P7 / P9 · [助手接入、规划、无测试样本、修复证据与项目复用](docs/implementation-status.md#w4-guide)。三类配置独立进程切换，匿名目标、独立预期、原计划复测及模板再次运行通过。本轮验收到本机协议，真实客户端和独立用户计时保留待验。
 - [x] W4.P5 / W4.EXT · [增强 GET 契约和快照差异，增加三种本机只读观察](docs/implementation-status.md#w4-guide)。已核对 WebSocket 首条事件、MongoDB 普通集合数量、Podman 提供的 Docker 兼容接口。原生 Docker 和真实业务服务未验。
 
