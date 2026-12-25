@@ -31,8 +31,14 @@ PROPOSAL = dict(
     type="object",
     additionalProperties=False,
     properties=dict(
-        objective=dict(type="string", enum=list(CHOICES)),
+        objective=dict(
+            type="string", enum=[*CHOICES, "flow", "regression", "discover", "expand", "interact"]
+        ),
         get_step=dict(type="integer", minimum=1, maximum=8),
+        operations=dict(
+            type="array", minItems=1, maxItems=8, items=dict(type="integer", minimum=1, maximum=32)
+        ),
+        asset=dict(type="string", minLength=64, maxLength=64, pattern="^[0-9a-f]{64}$"),
     ),
 )
 
@@ -297,9 +303,46 @@ def draft_plan(
         raise typer.Exit(2)
 
 
-def selection(link: connection.Connection, objective: str, step: int | None) -> tuple[Row, Row]:
+def selection(
+    link: connection.Connection,
+    objective: str = "auto",
+    get_step: int | None = None,
+    operations: list[int] | None = None,
+    asset: str | None = None,
+) -> tuple[Row, Row]:
     """Resolve only the local operator's reviewed origin. Never expose routes over stdio."""
     root = link.bound_project()
+    step = get_step
+    if (
+        (asset is not None and objective != "regression")
+        or (operations is not None and objective != "flow")
+        or (step is not None and objective not in {"api", "web"})
+    ):
+        raise ValueError("Unrelated arguments")
+    if objective == "regression":
+        from .agent_memory import review
+
+        memory, _ = review(link)
+        record = next((x for x in memory["regressions"] if x["id"] == asset), None)
+        if not record:
+            raise ValueError("Select a verified asset")
+        return dict(
+            status="DRAFT",
+            objective=objective,
+            asset=asset,
+            scope=record,
+            execution="NOT_RUN",
+            release="UNDECIDED",
+            next_step="Ask the operator to open TestOS-Review.",
+        ), {}
+    if objective == "flow":
+        from .flow_draft import proposal
+
+        return proposal(link, operations)
+    if objective in {"discover", "expand", "interact"}:
+        from .agent_browser import propose_browser
+
+        return propose_browser(link, objective)
     path = link.root / "target.json"
     origin = ""
     if path.exists() and objective in ("api", "web", "ui", "auto"):
@@ -317,7 +360,13 @@ def selection(link: connection.Connection, objective: str, step: int | None) -> 
         result.update(
             selection=f"{objective}-{step or 0}-{pin}",
             plan=fingerprint(draft),
-            next_step="Ask the operator to preview testos review-plan with this selection.",
+            next_step="Open TestOS-Review or testos review-next for local confirmation.",
+        )
+    if result["missing"]:
+        result["next_step"] = (
+            "Choose a specific objective first."
+            if objective == "auto"
+            else "Open TestOS-Review. Keep credentials and inputs local."
         )
     return result, draft
 

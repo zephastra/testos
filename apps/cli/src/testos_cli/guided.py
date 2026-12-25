@@ -117,6 +117,7 @@ class Reads:
             )
         if record.status != "SUCCEEDED":
             raise ValueError("Tool denied or budget exhausted")
+        self.last_audit = self.folder / (ident + ".json")
         self.trace.append(name)
         return self.result
 

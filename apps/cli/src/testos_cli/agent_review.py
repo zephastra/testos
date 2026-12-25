@@ -1,0 +1,219 @@
+"""Operator handoff. An audited suggestion has no execution authority."""
+
+from __future__ import annotations
+
+import csv
+import json
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+import typer
+
+from . import agent_kit, agent_proposal, connection
+from .local_retest import read, write
+from .project_scan import fingerprint
+
+Row = dict[str, Any]
+
+
+def context(link: connection.Connection) -> list[str | None]:
+    current = link.active()
+    return [link.pin, current.grant if current else None]
+
+
+def remember(link: connection.Connection, tool: str, args: Row, result: Row, audit: Path) -> None:
+    """After a successful tool audit, record only bounded choices and their digest."""
+    if tool not in {"propose_test_plan", "propose_retest"}:
+        return
+    if tool == "propose_retest" and "original" not in result:
+        return
+    temp = link.root / (uuid4().hex + ".tmp")
+    write(
+        temp,
+        dict(
+            tool=tool,
+            args=args,
+            reply=fingerprint(result),
+            created=int(time.time()),
+            binding=context(link),
+            audit=str(audit.relative_to(link.root)),
+        ),
+    )
+    temp.replace(link.root / "suggestion.json")
+
+
+def current_request(link: connection.Connection) -> tuple[Row, Row, Row]:
+    from testos_policy.tools import tool_result_digest
+
+    if not (link.root / "suggestion.json").exists():
+        raise typer.BadParameter("还没有待审核建议。请让助手先提出测试计划或申请复测。")
+    item = read(link.root / "suggestion.json")
+    if (
+        item["binding"] != context(link)
+        or not 0 <= time.time() - item["created"] <= 1800
+        or not re.fullmatch(
+            r"agent-audit/[0-9a-f]{32}/[0-9a-f]{32}\.json", Path(item["audit"]).as_posix()
+        )
+    ):
+        raise ValueError("Stale suggestion")
+    plan: Row
+    record = read(link.root / item["audit"])["record"]
+    if item["tool"] == "propose_retest" and not item["args"]:
+        reply, plan = link.propose_retest(), {}
+    elif item["tool"] == "propose_test_plan":
+        reply, plan = agent_proposal.selection(link, **item["args"])
+    else:
+        raise ValueError("Unknown suggestion")
+    if (
+        record["status"] != "SUCCEEDED"
+        or record["tool_name"] != item["tool"]
+        or record["result_digest"] != tool_result_digest(reply)
+        or fingerprint(reply) != item["reply"]
+    ):
+        raise ValueError("Request or scope changed")
+    return item, reply, plan
+
+
+def complete(link: connection.Connection, request: Row, reply: Row) -> Row:
+    objective = reply["objective"]
+    if "loopback_origin" in reply["missing"] and objective in {
+        "flow",
+        "discover",
+        "expand",
+        "interact",
+    }:
+        from .quick_performance import local_path
+
+        origin = typer.prompt("绑定到本连接的本机服务地址（不含路径）", type=str)
+        local_path(origin)
+        if "/" in origin.removeprefix("http://"):
+            raise ValueError("Use a public loopback origin")
+        typer.confirm(f"将 {origin} 设为本机目标？不会授权执行", default=False, abort=True)
+        write(link.root / "target.json", dict(connection=link.pin, origin=origin))
+        typer.echo("已绑定本机目标，请让助手重新提出计划。")
+        raise typer.Exit()
+    if objective == "flow":
+        from .flow_draft import complete_flow
+
+        return complete_flow(link, request["args"])
+    if objective in ("auto", "expand", "interact", "regression", "discover"):
+        raise ValueError("Choose a specific observed option first")
+    opts: Row = {}
+    for name in reply["missing"]:
+        if name in {"users", "seconds"}:
+            opts[name] = typer.prompt(name, type=int)
+        elif name in {"reference", "candidate", "key"}:
+            opts[name] = typer.prompt(name, type=str)
+        elif name == "loopback_origin":
+            opts["origin"] = typer.prompt("已授权的本机地址", type=str)
+        elif name == "public_response_marker":
+            opts["marker"] = typer.prompt("公开响应标识", type=str)
+        elif name in {"registered_form_reference", "registered_verification_reference"}:
+            opts["ref"] = typer.prompt("已登记的计划引用", type=str)
+        else:
+            raise ValueError("Supply prerequisites first")
+    if objective in {"load", "soak"}:
+        opts["page"] = typer.prompt("仅限已获准负载测试的本机路径", type=str)
+        threshold = typer.prompt("P95 上限（毫秒），0 仅观测", default=0)
+        opts["p95_ms"] = threshold or None
+    plan: Row = {}
+    agent_proposal.propose(link.project, objective, reply.get("selected_get"), preview=plan, **opts)
+    if not plan:
+        raise ValueError("Incomplete scope")
+    return plan
+
+
+def show_scope(review: Row, details: bool) -> None:
+    spec = review.get("spec", {})
+    flow = spec.get("flow")
+    typer.echo("\n本次执行范围")
+    if flow:
+        typer.echo(f"服务  {flow['origin']}\n仅恢复  {review['pins']['flow']['working']}")
+        typer.echo("监测文件  " + (flow.get("watch") or "未启用") + "  ·  不自动恢复文件")
+        for i, step in enumerate(flow["steps"], 1):
+            check = step["check"]
+            typer.echo(f"{i}  {step['method']} {check['path']}  →  {check['status']}")
+            typer.echo("   参数  " + json.dumps(step["body"], ensure_ascii=False))
+            typer.echo(
+                "   核对  "
+                + json.dumps(
+                    {k: v for k, v in check.items() if v and k not in {"path", "status"}},
+                    ensure_ascii=False,
+                )
+            )
+            typer.echo(
+                "   数据  " + json.dumps(step["effects"], ensure_ascii=False)
+                if step["effects"]
+                else "   数据必须保持不变"
+            )
+        typer.echo("请确认这是使用上述副本、无外部写入的隔离服务。")
+    else:
+        typer.echo(json.dumps(spec or review, ensure_ascii=False, indent=2))
+    if (details or spec.get("project") or spec.get("form") or spec.get("verification")) and spec:
+        typer.echo(json.dumps(review, ensure_ascii=False, indent=2))
+    if review.get("parent"):
+        typer.echo("复测凭据  " + review["parent"])
+    typer.echo("计划指纹  " + review["digest"])
+
+
+def review_next(
+    connection_path: Path | None = typer.Option(None, "--connection"), details: bool = False
+) -> None:
+    """Review the latest assistant request locally, without pasting a selection or approval ID."""
+    try:
+        link = connection.operator(connection_path)
+        item, reply, plan = current_request(link)
+        typer.echo(f"项目  {link.project}")
+        typer.echo("建议  " + reply.get("objective", "复测原计划"))
+        if reply.get("missing"):
+            typer.echo("待补充  " + ", ".join(reply["missing"]))
+        if reply.get("omitted"):
+            typer.echo(f"未纳入本次范围  {reply['omitted']}")
+        if details:
+            typer.echo(json.dumps(reply, indent=2, ensure_ascii=False))
+        source = None
+        retry = item["tool"] == "propose_retest"
+        path = None
+        if retry:
+            if reply["state"] != "NEEDS_APPROVAL" or "original" not in reply:
+                raise ValueError("Resolve recovery first")
+        elif reply["objective"] == "regression":
+            from .agent_memory import review
+
+            _, assets = review(link)
+            source = assets[reply["asset"]]
+            retry = True
+        else:
+            if not plan:
+                plan = complete(link, item, reply)
+            if not plan.get("flow"):
+                typer.echo(json.dumps(plan, indent=2, ensure_ascii=False))
+            path = link.project / ("testos-" + fingerprint(plan) + ".json")
+        if current_request(link)[0] != item:
+            raise ValueError("Suggestion changed")
+        if path is not None:
+            if not os.path.lexists(path):
+                typer.confirm("保存这份版本计划并进入授权预览？", default=False, abort=True)
+                write(path, plan)
+            if path.resolve(strict=True) != path or fingerprint(read(path)) != fingerprint(plan):
+                raise ValueError("Plan changed")
+        preview = connection.publish(link, path, retry, None, False, source=source)
+        show_scope(preview["verification"], details)
+        typer.echo("助手可读取检查状态、差异位置和凭据摘要。")
+        typer.confirm("仅批准本次执行，十分钟内有效？", default=False, abort=True)
+        if current_request(link)[0] != item or (
+            path and fingerprint(read(path)) != fingerprint(plan)
+        ):
+            raise ValueError("Proposal changed during review")
+        connection.publish(link, path, retry, preview["approval_digest"], False, source=source)
+        typer.echo("已批准一次。请让助手重新检查授权并运行测试。")
+    except typer.BadParameter:
+        raise
+    except (*agent_kit.ERRORS, csv.Error) as exc:
+        raise typer.BadParameter(
+            "请核对上方所缺条件、未完成的授权及原始证据。若建议已过期或范围变化，请让助手重新提出建议。"
+        ) from exc

@@ -14,6 +14,7 @@ from .agent_kit import agent_kit, agent_retest, agent_serve
 from .agent_memory import history as agent_history
 from .agent_memory import regression as agent_regression
 from .agent_proposal import draft_plan, review_plan
+from .agent_review import review_next
 from .autonomous import register_flow
 from .browser_case import (
     browser_history,
@@ -112,6 +113,7 @@ app.command("check-connection")(check_connection)
 app.command("draft-export")(draft_export)
 app.command("draft-plan")(draft_plan)
 app.command("review-plan")(review_plan)
+app.command("review-next")(review_next)
 app.command("project-history")(agent_history)
 app.command("run-regression")(agent_regression)
 app.command("approve")(approve)

@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from testos_gui.tour import Tour
 
 from . import (
+    api_flow,
     local_api,
     local_load,
     local_series,
@@ -49,8 +50,9 @@ class Load(BaseModel):
 
 class Plan(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    format: Literal["agent-plan/1"]
+    format: Literal["agent-plan/1", "agent-plan/2"]
     project: bool = False
+    flow: api_flow.Flow | None = None
     api: local_api.ApiPlan | None = None
     records: list[response_records.ResponseRecords] = Field(default_factory=list, max_length=8)
     ui: Tour | None = None
@@ -62,6 +64,10 @@ class Plan(BaseModel):
     def order(self) -> list[str]:
         stages = []
         origins = set()
+        if self.format == "agent-plan/1" and (self.flow or self.ui and self.ui.discover):
+            raise ValueError("Legacy approvals exclude managed API writes and discovery")
+        if self.flow:
+            stages.append("flow")
         if self.project:
             stages.append("project")
         if self.api:
@@ -71,13 +77,16 @@ class Plan(BaseModel):
             ui = self.ui
             if (
                 ui.engines != ["chromium"]
-                or ui.discover
+                or (
+                    ui.discover
+                    and (ui.toggles or len(ui.themes) * len(ui.views) != 1 or ui.max_pages > 8)
+                )
                 or ui.explore
                 or ui.session
                 or not ui.pixels
                 or len(ui.pages) > 8
             ):
-                raise ValueError("Use fixed public Chromium pages with screenshots")
+                raise ValueError("Use bounded public Chromium pages with screenshots")
             stages.append("ui")
             origins.add(ui.origin)
         if self.load:
@@ -90,9 +99,12 @@ class Plan(BaseModel):
             stages.append("verification")
         if (
             not stages
+            or (
+                self.format == "agent-plan/2" and (stages not in (["flow"], ["ui"]) or self.records)
+            )
             or len(origins) > 1
             or (self.fixture and not self.verification)
-            or ((self.form or self.verification) and len(stages) != 1)
+            or ((self.form or self.verification or self.flow) and len(stages) != 1)
         ):
             raise ValueError("Use one origin or one isolated lifecycle")
         return stages
@@ -106,6 +118,8 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
     pins: Row = {}
     runtime: Row = {}
     subject: Row = {}
+    if plan.flow:
+        pins["flow"] = api_flow.bind(root, plan.flow)
     if plan.project:
         from . import project_center, project_suite
 
@@ -142,7 +156,7 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
     record = dict(
         format=plan.format,
         project=str(root),
-        spec=plan.model_dump(mode="json"),
+        spec=plan.model_dump(mode="json", exclude={"flow"} if plan.flow is None else set()),
         order=order,
         pins=pins,
         subject=subject,
@@ -153,6 +167,10 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
 
 def execute(root: Path, folder: Path, kind: str, plan: Plan, record: Row, runtime: Row) -> Row:
     pin = record["pins"][kind]
+    if kind == "flow" and plan.flow:
+        flow_report = api_flow.run(root, plan.flow, pin)
+        write(folder / "flow.json", flow_report)
+        return dict(sha=fingerprint(flow_report))
     if kind == "project":
         from .project_suite import execute as run_suite
 
@@ -190,8 +208,8 @@ def execute(root: Path, folder: Path, kind: str, plan: Plan, record: Row, runtim
 def observed(root: Path, folder: Path, kind: str, plan: Plan, record: Row, ref: Row) -> Row:
     pin = record["pins"][kind]
     sha = ref["sha"]
-    if kind == "api":
-        data = read(folder / "api.json")
+    if kind in {"flow", "api"}:
+        data = read(folder / (kind + ".json"))
         if fingerprint(data) != sha:
             raise ValueError("API observations changed")
         return data
@@ -213,7 +231,23 @@ def observed(root: Path, folder: Path, kind: str, plan: Plan, record: Row, ref: 
         if not re.fullmatch(r"tour-[0-9a-f]{32}", rid):
             raise ValueError("Invalid tour")
         data = ui_report.validate_replay(folder / rid, sha, pin["signature"])
+        extra: Row = {}
+        if plan.ui.discover:
+            from .ui_map import reversible
+
+            nodes = [n for run in data["runs"] for n in run["nodes"]]
+            extra.update(
+                pages_observed=sum(n["navigation"] == "loaded" for n in nodes),
+                candidate_pages=len(
+                    {p for n in nodes for p in n["state"].get("suggested_pages", [])}
+                    - set(plan.ui.pages)
+                ),
+                reversible_candidates=sum(
+                    len(reversible(n["state"], plan.ui.pages[n["page"]])) for n in nodes
+                ),
+            )
         return dict(
+            **extra,
             gate="PASS" if local_verification.ui_complete(plan.ui, data) else "INCONCLUSIVE",
             findings=len(data["findings"]),
             gaps=len(data["gaps"]),
@@ -234,7 +268,9 @@ def observed(root: Path, folder: Path, kind: str, plan: Plan, record: Row, ref: 
 
 def summarize(kind: str, data: Row, plan: Plan) -> Row:
     out: Row = dict(kind=kind, gate=data["gate"])
-    if kind == "api":
+    if kind == "flow":
+        out.update(steps=data["steps"], recovery=data["recovery"])
+    elif kind == "api":
         if not plan.api:
             raise ValueError("API not approved")
         out["steps"] = []
@@ -281,6 +317,9 @@ def summarize(kind: str, data: Row, plan: Plan) -> Row:
             "gaps",
             "findings",
             "profiles",
+            "pages_observed",
+            "candidate_pages",
+            "reversible_candidates",
             "recovery",
             "observations",
             "data_changed",

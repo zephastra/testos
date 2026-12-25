@@ -68,7 +68,16 @@ def explain(report: Row) -> Row:
         if stage["gate"] in ("PASS", "NOT_RUN"):
             continue
         detail: Row = dict(method=kind, category="incomplete_evidence", unrun=unrun)
-        if kind == "api":
+        if kind == "flow":
+            if stage["recovery"] not in ("RESTORED", "UNCHANGED"):
+                detail["category"] = "recovery_required"
+            for step in stage["steps"]:
+                if step["status"] != "PASS":
+                    detail.update(step=step["step"], reason=step.get("reason", "incomplete"))
+                    if detail["category"] != "recovery_required" and step["status"] == "BLOCK":
+                        detail["category"] = "independent_check_failed"
+                    break
+        elif kind == "api":
             for step in stage["steps"]:
                 if step["status"] != "PASS":
                     detail.update(
@@ -163,15 +172,24 @@ class Connection:
             raise ValueError("Connection changed")
         return path
 
-    def propose_test_plan(self, objective: str = "auto", get_step: int | None = None) -> Row:
+    def propose_test_plan(
+        self,
+        objective: str = "auto",
+        get_step: int | None = None,
+        operations: list[int] | None = None,
+        asset: str | None = None,
+    ) -> Row:
         from .agent_proposal import selection
 
-        return selection(self, objective, get_step)[0]
+        return selection(self, objective, get_step, operations, asset)[0]
 
     def analyze_changes(self) -> Row:
+        from .agent_memory import recommend
         from .project_center import analyze
 
-        return analyze(self.bound_project())
+        changes = analyze(self.bound_project())
+        changes["regression_review"] = recommend(self, changes)
+        return changes
 
     def list_capabilities(self) -> Row:
         from .project_insights import capabilities
@@ -181,6 +199,7 @@ class Connection:
         return dict(
             formats=[
                 "agent-plan/1",
+                "agent-plan/2",
                 "data-check/1",
                 "state-check/1",
                 "state-check/2",
@@ -190,6 +209,9 @@ class Connection:
             methods=[
                 "project",
                 "api",
+                "managed_api_flow",
+                "browser_discovery",
+                "reversible_checks",
                 "ui",
                 "form",
                 "verification",
@@ -219,6 +241,7 @@ class Connection:
                 operator_approval=True,
                 attempts=1,
                 api_gets=8,
+                managed_api_steps=8,
                 fixed_ui_pages=8,
                 max_users=5,
                 max_soak_segments=4,
@@ -270,7 +293,7 @@ class Connection:
             diagnostic=diagnostic,
             next_step="Resolve recovery before retrying."
             if recovery
-            else "Keep the checks and evidence. Ask the operator to preview testos recheck.",
+            else "Keep the original evidence. Ask the operator to open TestOS-Review.",
         )
 
     def active(self) -> agent_kit.Session | None:
@@ -426,9 +449,12 @@ def setup(
     typer.echo(
         f"本机项目  {link.project}\n配置目录  {root}\n客户端线索  {', '.join(hints) or '无'}"
     )
-    name = client.lower() or typer.prompt(
-        "选择客户端 (codex / workbuddy / openclaw)", default=next(iter(hints), "codex")
-    ).lower()
+    name = (
+        client.lower()
+        or typer.prompt(
+            "选择客户端 (codex / workbuddy / openclaw)", default=next(iter(hints), "codex")
+        ).lower()
+    )
     if name not in CLIENTS:
         raise typer.BadParameter("Choose codex, workbuddy or openclaw")
     from .link_check import diagnose

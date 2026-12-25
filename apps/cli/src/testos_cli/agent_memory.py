@@ -24,7 +24,7 @@ def identity(record: Row) -> str:
     # The candidate and its receipt change after a fix. Criteria and environment stay fixed.
     fields = (
         ("format", "project", "spec", "order", "pins")
-        if record["format"] == "agent-plan/1"
+        if record["format"] in {"agent-plan/1", "agent-plan/2"}
         else ("format", "criteria")
     )
     return fingerprint({key: record[key] for key in fields})
@@ -162,6 +162,48 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
         execution="NOT_RUN",
         release="UNDECIDED",
     ), regressions
+
+
+def recommend(link: Connection, changes: Row) -> Row:
+    """Prioritize historical regressions. Missing dependency data never excludes a check."""
+    memory, sources = review(link)
+    seen: set[str] = set()
+    ranked = []
+    for asset in reversed(memory["regressions"]):
+        if asset["rules"] in seen:
+            continue
+        seen.add(asset["rules"])
+        methods = asset["methods"]
+        if "project" in methods and changes["previous_failures"]:
+            reason = "prior_project_failure"
+        elif changes["mode"] == "full" or changes["unresolved"] or changes["invalid_history"]:
+            reason = "uncertain_impact"
+        elif "project" in methods and changes["selected"]:
+            reason = "changed_dependencies"
+        else:
+            reason = "no_proven_dependency"
+        src = sources[asset["id"]]
+        ranked.append(
+            dict(
+                asset=asset["id"],
+                methods=methods,
+                reason=reason,
+                plan_present=Path(src.ticket["plan"]).is_file(),
+            )
+        )
+    priority = [
+        "prior_project_failure",
+        "changed_dependencies",
+        "uncertain_impact",
+        "no_proven_dependency",
+    ]
+    ranked.sort(key=lambda x: priority.index(x["reason"]))
+    return dict(
+        candidates=ranked[:32],
+        omitted=max(0, len(ranked) - 32),
+        unverified=memory["unverified"],
+        next_step="Review a regression asset. Unmapped changes never exclude tests.",
+    )
 
 
 def history(connection: Path | None = None) -> None:

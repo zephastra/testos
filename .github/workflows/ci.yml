@@ -51,7 +51,7 @@ jobs:
       - name: Test GUI evidence and real browser execution
         env:
           TESTOS_RUN_GUI_INTEGRATION: "1"
-        run: uv run --no-sync pytest drivers/gui/tests tests/unit/test_spa_attach.py -q
+        run: uv run --no-sync pytest drivers/gui/tests tests/unit/test_spa_attach.py tests/unit/test_agent_review.py -q
       - uses: grafana/setup-k6-action@v1
       - name: Replay ERP-017 with Chromium, k6 and SQL reconciliation
         env:

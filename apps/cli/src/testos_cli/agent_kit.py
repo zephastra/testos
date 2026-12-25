@@ -33,7 +33,7 @@ def runner(kind: str) -> Any:
         from . import trace_check
 
         return trace_check
-    if kind == "agent-plan/1":
+    if kind in {"agent-plan/1", "agent-plan/2"}:
         from . import agent_plan
 
         return agent_plan
@@ -80,7 +80,7 @@ def issue(
             previous=str(previous) if previous else None,
             previous_sha=previous_sha,
         )
-        if preview["format"] == "agent-plan/1":
+        if preview["format"] in {"agent-plan/1", "agent-plan/2"}:
             ticket["methods"] = preview["order"]
         pin = agent_request_hash(request(ticket))
         if approve is None:
@@ -282,8 +282,10 @@ async def serve(session: "Session | Connection") -> None:
         )
         descriptions["propose_test_plan"] = (
             "Choose an objective and optionally an observed GET number from the user's goal. "
-            "For a selection ask the operator to preview testos review-plan. Otherwise ask for "
-            "missing inputs for testos draft-plan. Cannot execute or approve."
+            "Use flow to inspect an API catalog, then choose ordered operation numbers. "
+            "Use discover then expand or interact for observed pages and reversible actions. "
+            "For regression choose a verified asset ID. Ask the operator to open TestOS-Review "
+            "to supply local inputs and review. Never executes or approves."
         )
         descriptions["list_capabilities"] = "List local methods, detected dependencies and limits."
         descriptions["analyze_changes"] = (
@@ -316,7 +318,14 @@ async def serve(session: "Session | Connection") -> None:
     def invoke(name: str, arguments: Row) -> Row:
         # A cancelled stdio request must not unlock a still-running worker.
         with lock:
-            return session.run() if name == TOOL else reads.read(name, arguments)
+            if name == TOOL:
+                return session.run()
+            result = reads.read(name, arguments)
+            if not isinstance(session, Session) and name in {"propose_test_plan", "propose_retest"}:
+                from .agent_review import remember
+
+                remember(session, name, arguments, result, reads.last_audit)
+            return result
 
     @server.call_tool()  # type: ignore[untyped-decorator]
     async def call(name: str, arguments: Row) -> list[types.TextContent]:
