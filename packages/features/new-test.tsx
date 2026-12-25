@@ -59,7 +59,7 @@ import {bindInput,detach,sources,editInputs,inputLabels,inputUsage,valueOfInput,
 import {EditorTabs,type DocumentProps} from "./editor-tabs";
 import {readSamples,sampleKey} from "@testos/platform/sample-data";
 import { WorkflowCanvas, arrange } from "./workflow-canvas";
-import {PlanContext, useAgentPage, ModelPicker} from "./workspace-agent";
+import {PlanContext, useAgentPage, ModelPicker, modelMissing} from "./workspace-agent";
 import { goalUrl } from "./site-intent";
 import { UiStudio } from "./ui-studio";
 import type { TourPort, TourRow } from "@testos/platform/ui-tour";
@@ -308,6 +308,7 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
   const preview = useRef<HTMLDivElement>(null);
   const editor = useRef<HTMLElement>(null);
   const planning = useContext(PlanContext);
+  const needsModel = !paired && modelMissing(planning?.models,modelId);
   const [signal, notify] = useState<{panel:"ai"|"node"|"log";evidence?:boolean}>();
   const [debug, debugNode] = useState<string>();
   const [review, inspect] = useState(false);
@@ -1093,6 +1094,9 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
   }
   async function generate(goal=prompt,profile=modelId) {
     if (!port) return;
+    if(!paired && modelMissing(planning?.models,profile)) {
+      say(tr("请先配置或选择可用模型。内容尚未发送。")); return;
+    }
     busy(true);
     say("");
     propose(null);
@@ -1303,7 +1307,7 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
   useEffect(()=>{
     if(!visible||mode!=="graph"||working)return;
     function shortcut(e:KeyboardEvent){
-      if(e.defaultPrevented||!(e.ctrlKey||e.metaKey)||e.altKey||e.isComposing)return;
+      if(editor.current?.closest("[hidden]")||e.defaultPrevented||!(e.ctrlKey||e.metaKey)||e.altKey||e.isComposing)return;
       if(e.target instanceof Element&&e.target.closest("input,textarea,select,[contenteditable]"))return;
       const key=e.key.toLowerCase();
       if(key!=="z"&&key!=="y")return;
@@ -1654,6 +1658,9 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
           {tr(localOnly?"使用本机配置的模型。":"使用本机执行器配置的兼容模型。团队模型请使用浏览器业务计划。")}
         </small>
       )}
+      {needsModel&&<div role="status" className="wf-model-needed">
+        <Sparkles size={17}/><span>{tr("AI 起草需要可用模型。也可以手动添加步骤，继续本地测试。")}</span>
+      </div>}
       <div className="wf-bar">
         {pairing}
         <button
@@ -1663,6 +1670,8 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
         >
           {tr("手动选择步骤")}
         </button>
+        {needsModel && planning?.settings ?
+          <button type="button" className="button button-primary" disabled={working} onClick={planning.settings}>{tr("配置模型")}</button> :
         <button
           className="button button-primary"
           disabled={working || !port || !prompt.trim() || (!!paired && !code.trim())}
@@ -1670,8 +1679,8 @@ function WorkflowDocument({host:input,visible,initial,resume,guard,opened:otherD
         >
           <Sparkles size={16} />
           {tr(working?"处理中":guided&&mode==="start"?"请 AI 起草计划":"AI 生成工作流")}
-        </button>
-        <ModelPicker id={modelId} onChange={pickModel} disabled={working}/>
+        </button>}
+        {(!needsModel||!!planning?.models?.items.length)&&<ModelPicker id={modelId} onChange={pickModel} disabled={working}/>}
         {rounds>0&&<small>{tr("上次规划调用")} · {rounds}</small>}
         {!guided&&<button className={button} onClick={host.intent}>
           {tr("浏览器业务计划")}

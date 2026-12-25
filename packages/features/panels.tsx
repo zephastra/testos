@@ -9,6 +9,7 @@ const sections = {
   projects: "PROJECTS",
   history: "EXECUTION HISTORY",
   settings: "AI SETTINGS",
+  preferences: "SETTINGS",
   ai: "AI TASKS",
   regression: "REGRESSION",
 };

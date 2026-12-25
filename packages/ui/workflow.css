@@ -400,3 +400,10 @@
 .wf-guided small {line-height:1.55}
 .wf-guided .wf-form-trail {padding:6px 12px 6px 32px; border:1px solid var(--line); border-radius:8px}
 .wf-guided li:last-child {border:0}
+
+.wf-model-needed {
+  display:flex; align-items:center; gap:10px; font-size:13px;
+  border-radius:10px; padding:12px 14px; line-height:1.6;
+  background:var(--primary-soft); color:var(--primary);
+}
+.wf-model-needed svg {flex:none}

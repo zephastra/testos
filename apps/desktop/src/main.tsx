@@ -68,13 +68,13 @@ function App() {
         })),
         scope:"desktop:"+(root||"local"),root,manage:true,pick:()=>call("pick"),visit,page:remote||busy?"":Object.keys(local).find(k=>local[k]===tab)||""}}>
       <Shell windowControls={<>{updates.data?.notify && <button className={secondary}
-        disabled={!!busy} onClick={()=>visit("settings")}>{t("有新版本","Update available")}</button>}<WindowControls/></>}
+        disabled={!!busy} onClick={()=>ui.openSettings("updates")}>{t("有新版本","Update available")}</button>}<WindowControls/></>}
         agent={remote?undefined:{
           scope:root||"local",page:String(tab),
           models:ui.models, pick:()=>call("pick"),
           ask:(payload,digest,profile)=>call("workspace_ask",{payload,digest,profile}),
-          newTest:()=>{if(tab!==10) visit("new")},
-          settings:()=>visit("settings"),
+          newTest:()=>{ui.setSetup(false);if(tab!==10) visit("new")},
+          settings:()=>ui.openSettings("models"),
           fallback:tab===4&&ui.result?{
             id:String(ui.result.report||"report"),title:tr("运行报告"),
             facts:["Gate · "+String(ui.result.gate??"—"),"Cases · "+(ui.result.cases?.length??0),
@@ -91,7 +91,7 @@ function App() {
         platform={{ kind: "desktop", visit }}
         apps={apps}
         active={(a) =>
-          local[a.id] === tab || (tab === 4 && a.id === "evidence")
+          ui.setup ? a.id==="settings" : local[a.id] === tab || (tab === 4 && a.id === "evidence")
         }
         open={launch}
         disabled={!!busy}
@@ -146,7 +146,8 @@ function App() {
           goal={goal}
           openWeb={team}
         />}
-        <div
+        {ui.setup && <div className="model-page"><SettingsPage ui={ui} updates={updates} /></div>}
+        <div hidden={ui.setup} style={ui.setup?{display:"none"}:undefined}
           className={
             tab === 4 && !busy && ui.result
               ? "desktop-workspace"

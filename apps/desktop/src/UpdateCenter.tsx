@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Brand } from "@testos/ui/brand";
 import { ArrowDownToLine, RefreshCw, ShieldCheck } from "lucide-react";
 import { call, invoke, primary, secondary } from "./desktopRuntime";
 import type { DesktopContext } from "./useDesktop";
@@ -66,17 +67,31 @@ export function UpdateCenter({
   const { t } = ui;
   const { data: d, run, pending, error } = updates;
   const [choice, choose] = useState("");
-  if (!d && !error) return null;
+  useEffect(
+    () => choose(""),
+    [d?.offer?.version, d?.offer?.sha256, d?.version],
+  );
+  const version = d?.version;
   const offer = d?.offer;
   const disabled = !!pending || !!ui.busy;
   return (
     <div className="card desktop-updates" aria-busy={!!pending}>
       <div className="update-line">
         <div>
-          <h2>{t("关于与更新", "About & updates")}</h2>
+          <h2>
+            <Brand size={36} />
+            {version && <span>{version}</span>}
+          </h2>
+          {!d && !error && (
+            <small>
+              {pending
+                ? t("正在读取版本…", "Loading version…")
+                : t("版本信息暂不可用", "Version information unavailable")}
+            </small>
+          )}
           {d && (
             <small>
-              TestOS {d.version} · Windows x64 · Alpha ·{" "}
+              Windows x64 · Alpha ·{" "}
               {d.managed ? t("安装版", "Installed") : t("便携版", "Portable")}
             </small>
           )}
@@ -119,7 +134,10 @@ export function UpdateCenter({
           <small>
             {!offer && t("已是最新实验版 · ", "Up to date · ")}
             {t("上次检查", "Last checked")}{" "}
-            {new Date(d.checked * 1000).toLocaleString()}
+            {new Date(d.checked * 1000).toLocaleString(
+              ui.locale === "en-US" ? "en-US" : "zh-CN",
+              { dateStyle: "medium", timeStyle: "short" },
+            )}
           </small>
         ) : null}
       </div>
@@ -213,12 +231,12 @@ export function UpdateCenter({
               )}
             </label>
           </div>
-          <details>
+          <details className="update-builds">
             <summary>
               {t("已安装的版本", "Installed versions")} · {d.builds.length}
             </summary>
             {d.builds.map((b, i) => (
-              <p key={i}>
+              <p key={i} data-active={b.active}>
                 {b.version} {b.active && t("· 当前运行", "· Running")}
               </p>
             ))}

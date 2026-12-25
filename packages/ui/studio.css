@@ -69,6 +69,12 @@
   box-shadow: inset 3px 0 var(--primary);
   font-weight: 650;
 }
+@media (min-width:681px) and (max-width:1179px) {
+  .os-shell:not(:has(.os-main-workspace)) { --os-rail-width: 82px; }
+  .os-shell .os-rail > :is(a,button) { padding-inline:2px; font-size:11px; }
+  .os-shell .os-rail > :is(a,button) span { font-size:11px; line-height:1.2; text-wrap:balance; }
+  .os-shell .os-rail > :is(a,button) svg { flex:none; width:18px; height:18px; }
+}
 @media (min-width: 1180px) {
   .os-shell:not(:has(.os-main-workspace)) { --os-rail-width: 184px; }
   .os-shell:not(:has(.os-main-workspace)) .os-rail { padding: 14px 12px; gap: 4px; }
