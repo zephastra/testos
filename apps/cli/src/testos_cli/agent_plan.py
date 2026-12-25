@@ -14,18 +14,21 @@ from . import (
     api_flow,
     async_observation,
     brokers,
+    example_plan,
     flow_observer,
     local_api,
     local_load,
     local_series,
     local_verification,
     managed_sequence,
+    monitors,
     professional,
     project_scope,
     response_records,
     ui_report,
     ui_tour,
 )
+from .agent_kit import PlanFormat
 from .local_retest import read, write
 from .project_scan import fingerprint
 
@@ -55,14 +58,9 @@ class Load(BaseModel):
 
 class Plan(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    format: Literal[
-        "agent-plan/1",
-        "agent-plan/2",
-        "agent-plan/3",
-        "agent-plan/4",
-        "agent-plan/5",
-        "agent-plan/6",
-    ]
+    format: PlanFormat
+    monitor: monitors.Mode | None = None
+    examples: example_plan.Examples | None = None
     broker: brokers.Mode | None = None
     focus: project_scope.Focus | None = None
     observation: async_observation.Mode | None = None
@@ -82,6 +80,10 @@ class Plan(BaseModel):
         origins = set()
         if self.format == "agent-plan/1" and (self.flow or self.ui and self.ui.discover):
             raise ValueError("Legacy approvals exclude managed API writes and discovery")
+        if self.monitor:
+            stages.append(self.monitor)
+        if self.examples:
+            stages.append("examples")
         if self.broker:
             stages.append(self.broker)
         if self.observation:
@@ -121,6 +123,10 @@ class Plan(BaseModel):
             stages.append("verification")
         if (
             not stages
+            or (self.format == "agent-plan/8") != bool(self.monitor)
+            or (self.monitor and (stages != [self.monitor] or self.records))
+            or (self.format == "agent-plan/7") != bool(self.examples)
+            or (self.examples and (stages != ["examples"] or self.records))
             or (self.format == "agent-plan/6") != bool(self.broker)
             or (self.broker and (stages != [self.broker] or self.records))
             or (self.format == "agent-plan/5") != bool(self.focus)
@@ -148,6 +154,12 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
     pins: Row = {}
     runtime: Row = {}
     subject: Row = {}
+    if plan.monitor:
+        pins[plan.monitor] = monitors.bind(root, plan.monitor)
+    if plan.examples:
+        pins["examples"], subject["examples"], runtime["examples"] = example_plan.bind(
+            root, plan.examples
+        )
     if plan.broker:
         pins[plan.broker] = brokers.bind(root, plan.broker)
     if plan.observation:
@@ -203,7 +215,15 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
             mode="json",
             exclude={
                 k
-                for k in ("flow", "sequence", "observation", "focus", "broker")
+                for k in (
+                    "flow",
+                    "sequence",
+                    "observation",
+                    "focus",
+                    "broker",
+                    "examples",
+                    "monitor",
+                )
                 if getattr(plan, k) is None
             },
         ),
@@ -217,6 +237,14 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
 
 def execute(root: Path, folder: Path, kind: str, plan: Plan, record: Row, runtime: Row) -> Row:
     pin = record["pins"][kind]
+    if plan.monitor and kind == plan.monitor:
+        sample = monitors.run(root, plan.monitor, pin)
+        write(folder / (kind + ".json"), sample)
+        return dict(sha=fingerprint(sample))
+    if plan.examples and kind == "examples":
+        batch = example_plan.run(runtime["examples"])
+        write(folder / "examples.json", batch)
+        return dict(sha=fingerprint(batch))
     if plan.broker and kind == plan.broker:
         counters = brokers.run(root, plan.broker, pin)
         write(folder / (kind + ".json"), counters)
@@ -271,7 +299,16 @@ def execute(root: Path, folder: Path, kind: str, plan: Plan, record: Row, runtim
 def observed(root: Path, folder: Path, kind: str, plan: Plan, record: Row, ref: Row) -> Row:
     pin = record["pins"][kind]
     sha = ref["sha"]
-    if kind in {"flow", "api", "queue", "eventual", "rabbitmq", "kafka"}:
+    if kind in {
+        "flow",
+        "api",
+        "queue",
+        "eventual",
+        "rabbitmq",
+        "kafka",
+        "examples",
+        *monitors.DEPENDENCIES,
+    }:
         data = read(folder / (kind + ".json"))
         if fingerprint(data) != sha:
             raise ValueError("Stage observations changed")
@@ -331,7 +368,9 @@ def observed(root: Path, folder: Path, kind: str, plan: Plan, record: Row, ref: 
 
 def summarize(kind: str, data: Row, plan: Plan) -> Row:
     out: Row = dict(kind=kind, gate=data["gate"])
-    if kind in ("rabbitmq", "kafka"):
+    if kind == "examples":
+        out.update(example_plan.summary(data))
+    elif kind in ("rabbitmq", "kafka", *monitors.DEPENDENCIES):
         out.update({k: data[k] for k in ("reason", "observations", "failed_limits")})
     elif kind in ("eventual", "queue"):
         out.update(
@@ -346,6 +385,8 @@ def summarize(kind: str, data: Row, plan: Plan) -> Row:
         for s, step in zip(data["steps"], plan.api.steps, strict=True):
             rules = {
                 "type": sorted(step.fields),
+                "minimum": sorted(step.bounds),
+                "maximum": sorted(step.bounds),
                 "value": sorted(step.expect),
                 "previous": step.same,
             }

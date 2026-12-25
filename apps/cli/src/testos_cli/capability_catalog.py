@@ -18,6 +18,7 @@ def registry() -> CapabilityRegistry:
         concurrent_method,
         consistency_method,
         file_checks,
+        monitors,
         mysql_reader,
         postgres_reader,
         queue_method,
@@ -39,6 +40,8 @@ def registry() -> CapabilityRegistry:
         "project": "project",
         "change_selection": "changes",
         "requirement_selection": "requirement",
+        "expression_examples": "examples",
+        "verified_template": "reuse",
         "api": "api",
         "managed_api_flow": "flow",
         "browser_discovery": "discover",
@@ -62,6 +65,33 @@ def registry() -> CapabilityRegistry:
     }
     aliases = {"json-records": "json", "csv-export": "csv"}
     return CapabilityRegistry(
+        Capability(
+            "websocket_observer",
+            "observer",
+            "1",
+            "websocket",
+            lambda: monitors.websocket,
+            monitors.DEPENDENCIES["websocket"],
+            lambda root: monitors.present(root, "websocket"),
+        ),
+        Capability(
+            "mongodb_observer",
+            "observer",
+            "1",
+            "mongodb",
+            lambda: monitors.mongodb,
+            monitors.DEPENDENCIES["mongodb"],
+            lambda root: monitors.present(root, "mongodb"),
+        ),
+        Capability(
+            "docker_observer",
+            "observer",
+            "1",
+            "docker",
+            lambda: monitors.docker,
+            monitors.DEPENDENCIES["docker"],
+            lambda root: monitors.present(root, "docker"),
+        ),
         Capability(
             "rabbitmq_observer",
             "observer",
@@ -203,12 +233,15 @@ def suggestions(
     for objective, libraries in {
         "sequence": {"mysql2", "pymysql", "pg", "psycopg", "postgresql"},
         "eventual": {"redis", "ioredis"},
+        "websocket": {"ws", "websockets", "wsproto"},
+        "mongodb": {"pymongo", "mongodb", "mongoose"},
+        "docker": {"docker"},
         "rabbitmq": {"amqplib", "pika"},
         "kafka": {"kafkajs", "kafka-clients", "kafka-python", "confluent-kafka"},
     }.items():
         if tools & libraries and any(e.objective == objective for e in registry().entries()):
             add(objective, "manifest_hint_only")
-            if objective in ("rabbitmq", "kafka", "eventual"):
+            if objective in ("rabbitmq", "kafka", "eventual", "websocket", "mongodb", "docker"):
                 observer = {"eventual": "redis"}.get(objective, objective) + "_observer"
                 options[objective]["installation"] = next(
                     e["installation"] for e in entries if e["id"] == observer

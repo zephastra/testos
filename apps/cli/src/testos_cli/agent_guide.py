@@ -1,0 +1,117 @@
+"""Project-scoped choices for the calling assistant. No independent grants or raw inputs."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+import typer
+
+from . import agent_kit, example_plan
+from .project_scan import fingerprint
+
+if TYPE_CHECKING:
+    from .connection import Connection
+
+Row = dict[str, Any]
+
+
+def guide(link: Connection, inventory: Row, memory: Row) -> Row:
+    candidates = []
+    questions = []
+    targets = example_plan.options(link.bound_project()) if not inventory["tests"] else []
+    options = list(inventory["recommended_checks"])
+    if targets:
+        entry = dict(
+            objective="examples",
+            basis=["expression_inventory"],
+            needs=["independent_examples", "operator_approval"],
+            execution="NOT_RUN",
+        )
+        inventory["recommended_checks"].append(entry)
+        options.insert(0, entry)
+    saved = memory["templates"]
+    for item in reversed(saved[-6:]):
+        candidates.append(
+            dict(
+                arguments=dict(objective="reuse", asset=item["id"]),
+                methods=item["methods"],
+                basis=["verified_prior_scope"],
+                needs=["review_current_scope", "operator_approval"],
+            )
+        )
+    for option in options:
+        obj = option["objective"]
+        args: Row = dict(objective=obj)
+        if obj == "regression":
+            args["asset"] = memory["regressions"][-1]["id"]
+        if obj == "examples" and len(targets) == 1:
+            args["target"] = targets[0]["target"]
+        candidates.append(dict(arguments=args, basis=option["basis"], needs=option["needs"]))
+    if not candidates:
+        questions.append(
+            "Which public contract, trusted tests or observable outcome can be supplied?"
+        )
+    if targets:
+        questions.append("Which target and independently specified results should be checked?")
+    if inventory["signals"]["partial"]:
+        questions.append("Some files were omitted. Confirm scope before claiming coverage.")
+    return dict(
+        format="agent-guide/1",
+        choices=candidates,
+        targets=targets,
+        questions=questions,
+        previous_unverified=memory["unverified"],
+        execution="NOT_RUN",
+        next_step="Choose a relevant proposal, resolve missing evidence, then review locally.",
+    )
+
+
+def reuse(link: Connection, asset: str | None) -> tuple[Row, agent_kit.Session]:
+    from .agent_memory import load_entry, review
+
+    memory, _ = review(link)
+    chosen = next((item for item in memory["templates"] if item["id"] == asset), None)
+    if not chosen:
+        raise ValueError("Choose a verified project template")
+    session, report, record = load_entry(link, link.root / chosen["session"])
+    if report["receipt"] != chosen["receipt"] or fingerprint(record) != session.ticket["plan_pin"]:
+        raise ValueError("Receipt changed")
+    return dict(
+        objective="reuse",
+        asset=asset,
+        scope=chosen,
+        status="DRAFT",
+        execution="NOT_RUN",
+        release="UNDECIDED",
+        next_step="Review the frozen plan again locally.",
+    ), session
+
+
+def project_profile(
+    connection: Path | None = None, project: Path | None = None, details: bool = False
+) -> None:
+    """Rebuild a redacted testing profile and reusable plans from verified local history."""
+    from .connection import selected
+
+    try:
+        link = selected(connection, project)
+        data = link.inspect_project()
+        if details:
+            data["guide"]["local_targets"] = [
+                dict(target=i, **t, inputs=example_plan.probes(t, expr))
+                for i, (t, expr, _) in enumerate(example_plan.inventory(link.project), 1)
+            ]
+        typer.echo(
+            json.dumps(
+                dict(
+                    guide=data["guide"],
+                    history=data["history"],
+                    signals=data["signals"],
+                    capabilities=link.list_capabilities()["methods"],
+                )
+            )
+        )
+    except agent_kit.ERRORS as exc:
+        raise typer.BadParameter("Check this project connection and its records") from exc

@@ -10,6 +10,7 @@ import yaml
 
 from .accept import register_accept
 from .agent_commands import register_agent
+from .agent_guide import project_profile
 from .agent_kit import agent_kit, agent_retest, agent_serve
 from .agent_memory import history as agent_history
 from .agent_memory import regression as agent_regression
@@ -27,6 +28,7 @@ from .browser_case import (
     browser_survey,
 )
 from .browser_setup import browser_bind, browser_setup
+from .client_link import link_client
 from .connection import approve, draft_export, link_serve, recheck, setup
 from .data_agent import data_agent
 from .data_check import data_check, data_result
@@ -44,6 +46,7 @@ from .local_plan import plan_local
 from .local_retest import approve_retest, retest_local, retest_status
 from .local_series import series_result
 from .local_verification import verification_result, verify_local
+from .monitors import setup_monitor
 from .observer_plugins import plugins
 from .project_commands import register_center
 from .project_scope import plan_project
@@ -116,6 +119,7 @@ app.command("trace-plan")(trace_plan)
 app.command("state-result")(state_result)
 app.command("agent-kit")(agent_kit)
 app.command("setup")(setup)
+app.command("link-client")(link_client)
 app.command("check-connection")(check_connection)
 app.command("draft-export")(draft_export)
 app.command("draft-plan")(draft_plan)
@@ -123,6 +127,7 @@ app.command("plan-project")(plan_project)
 app.command("repair-context")(repair_context)
 app.command("review-plan")(review_plan)
 app.command("review-next")(review_next)
+app.command("project-profile")(project_profile)
 app.command("project-history")(agent_history)
 app.command("run-regression")(agent_regression)
 app.command("approve")(approve)
@@ -139,6 +144,7 @@ app.command("form-check")(form_check)
 app.command("form-result")(form_result)
 app.command("confirm-recovery")(confirm_recovery)
 app.command("setup-redis")(setup_redis)
+app.command("setup-monitor")(setup_monitor)
 app.command("setup-broker")(setup_broker)
 app.command("setup-observer")(setup_observer)
 app.command("fixture-copy")(fixture_copy)

@@ -4,7 +4,7 @@ import asyncio
 import json
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 import typer
 from testos_contracts import AgentActionRequest, HumanApproval
@@ -20,6 +20,18 @@ if TYPE_CHECKING:
     from .connection import Connection
 
 Row = dict[str, Any]
+PlanFormat = Literal[
+    "agent-plan/1",
+    "agent-plan/2",
+    "agent-plan/3",
+    "agent-plan/4",
+    "agent-plan/5",
+    "agent-plan/6",
+    "agent-plan/7",
+    "agent-plan/8",
+]
+PLAN_FORMATS = get_args(PlanFormat)
+
 TOOL = "run_test"
 ERRORS = (*state_check.ERRORS, typer.BadParameter, RuntimeError)
 
@@ -33,14 +45,7 @@ def runner(kind: str) -> Any:
         from . import trace_check
 
         return trace_check
-    if kind in {
-        "agent-plan/1",
-        "agent-plan/2",
-        "agent-plan/3",
-        "agent-plan/4",
-        "agent-plan/5",
-        "agent-plan/6",
-    }:
+    if kind in PLAN_FORMATS:
         from . import agent_plan
 
         return agent_plan
@@ -87,14 +92,7 @@ def issue(
             previous=str(previous) if previous else None,
             previous_sha=previous_sha,
         )
-        if preview["format"] in {
-            "agent-plan/1",
-            "agent-plan/2",
-            "agent-plan/3",
-            "agent-plan/4",
-            "agent-plan/5",
-            "agent-plan/6",
-        }:
+        if preview["format"] in PLAN_FORMATS:
             ticket["methods"] = preview["order"]
         pin = agent_request_hash(request(ticket))
         if approve is None:
@@ -296,8 +294,11 @@ async def serve(session: "Session | Connection") -> None:
         )
         descriptions["propose_test_plan"] = (
             "Choose an objective and optionally an observed GET number from the user's goal. "
+            "Use inspect_project.guide choices. Use examples with a target index to propose "
+            "boundary inputs without test files. Use reuse with a verified template asset. "
             "Use changes for affected tests or requirement with a 1-based local rule index. "
             "Use flow to inspect an API catalog, then choose ordered operation numbers. "
+            "Use websocket, mongodb or docker for one approved local observation. "
             "Use rabbitmq for queue counters or kafka for one partition and optional lag. "
             "Use queue for a configured Redis completion log or eventual for a state change. "
             "For live PostgreSQL/MySQL or concurrent writes use sequence. Read its catalog "

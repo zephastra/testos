@@ -217,6 +217,42 @@ def differences(before: Keys, after: Keys) -> Row:
     )
 
 
+def file_details(
+    root: Path, plan: Plan, changed: list[str], before: Tree, after: Tree
+) -> list[Row]:
+    """Explain the first differing byte without retaining any content."""
+    out = []
+    for name in changed[:64]:
+        pair = []
+        for directory, tree in ((plan.reference, before), (plan.candidate, after)):
+            path = root / directory / name
+            regular(path)
+            with path.open("rb") as stream:
+                raw = stream.read(LIMIT + 1)
+            if len(raw) > LIMIT or digest(raw) != tree[name]:
+                raise ValueError("File changed while reading")
+            pair.append(raw)
+        left, right = pair
+        offset = next(
+            (i for i, (x, y) in enumerate(zip(left, right, strict=False)) if x != y),
+            min(len(left), len(right)),
+        )
+        out.append(
+            dict(
+                path=name,
+                expected_bytes=len(left),
+                observed_bytes=len(right),
+                first_difference=offset,
+                change="truncated"
+                if offset == len(right)
+                else "appended"
+                if offset == len(left)
+                else "modified",
+            )
+        )
+    return out
+
+
 def inspect_trees(root: Path, plan: Plan, before: Tree, after: Tree) -> Row:
     facts: Row = {}
     if plan.database:
@@ -244,6 +280,10 @@ def inspect_trees(root: Path, plan: Plan, before: Tree, after: Tree) -> Row:
         expected=len(before),
         observed=len(after),
     )
+    changed = facts["files"]["changed"]
+    if changed:
+        facts["file_details"] = file_details(root, plan, changed, before, after)
+        facts["omitted_file_details"] = max(0, len(changed) - 64)
     return facts
 
 

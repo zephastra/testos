@@ -86,6 +86,40 @@ def evidence(link: connection.Connection, receipt: str = "") -> Row:
         diagnosis=connection.explain(report),
         next_step="Inspect the implementation. Preserve assertions and request a separate recheck.",
     )
+    memory, _ = agent_memory.review(link)
+    entry = next((x for x in memory["runs"] if x["receipt"] == report["receipt"]), None)
+    if entry:
+        output["related"] = [
+            dict(receipt=x["receipt"], gate=x["gate"], parent=x["parent"])
+            for x in memory["runs"]
+            if x["receipt"] != entry["receipt"] and x["rules"] == entry["rules"]
+        ][-8:]
+    if "files" in report:
+        raw = read(session.folder / "receipt.json")
+        if fingerprint(raw) != report["receipt"]:
+            raise ValueError("Changed state evidence")
+        output["snapshots"] = [
+            {k: facts[k] for k in ("files", "file_details", "omitted_file_details") if k in facts}
+            for facts in (raw["facts"], raw["facts"].get("replay", {}))
+            if "files" in facts
+        ]
+    if "examples" in session.ticket.get("methods", []):
+        record = agent_plan.verified(session.folder, report["receipt"])
+        spec = record["spec"]["examples"]
+        raw = read(session.folder / "examples.json")
+        if fingerprint(raw) != read(session.folder / "receipt.json")["sources"]["examples"]["sha"]:
+            raise ValueError("Changed example evidence")
+        output.update(
+            source=spec["source"],
+            function=spec["function"],
+            basis=spec["basis"],
+            original=record["subject"]["examples"],
+            failures=[
+                dict(case=i, **row)
+                for i, row in enumerate(raw["rows"], 1)
+                if row["result"] != "MATCH"
+            ],
+        )
     if "project" in session.ticket.get("methods", []):
         record = agent_plan.verified(session.folder, report["receipt"])
         raw = read(session.folder / "receipt.json")
@@ -110,12 +144,16 @@ def evidence(link: connection.Connection, receipt: str = "") -> Row:
 
 
 def repair_context(
-    connection_path: Path | None = typer.Option(None, "--connection"), receipt: str = ""
+    connection_path: Path | None = typer.Option(None, "--connection"),
+    receipt: str = "",
+    project: Path | None = None,
 ) -> None:
     """Local-only verified failure, test definition lines and observed dependencies."""
     try:
         typer.echo(
-            json.dumps(evidence(connection.operator(connection_path), receipt), ensure_ascii=False)
+            json.dumps(
+                evidence(connection.selected(connection_path, project), receipt), ensure_ascii=False
+            )
         )
     except agent_kit.ERRORS as exc:
         raise typer.BadParameter("Select an intact BLOCK receipt from this connection.") from exc

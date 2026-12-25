@@ -97,6 +97,10 @@ def complete(link: connection.Connection, request: Row, reply: Row) -> Row:
         write(link.root / "target.json", dict(connection=link.pin, origin=origin))
         typer.echo("已绑定本机目标，请让助手重新提出计划。")
         raise typer.Exit()
+    if objective == "examples":
+        from .example_plan import complete as complete_examples
+
+        return complete_examples(link.project, reply)
     if objective in ("queue", "eventual"):
         typer.echo("请先配置本机只读观察，运行 testos setup-redis 后重新提出建议。")
         raise typer.Exit(1)
@@ -135,7 +139,15 @@ def show_scope(review: Row, details: bool) -> None:
     spec = review.get("spec", {})
     flow = spec.get("flow") or spec.get("sequence")
     typer.echo("\n本次执行范围")
-    if mode := spec.get("broker"):
+    if mode := spec.get("monitor"):
+        from . import monitors
+
+        cfg_monitor = monitors.configured(Path(review["project"]), mode)
+        if fingerprint(cfg_monitor.model_dump()) != review["pins"][mode]["profile"]:
+            raise ValueError("Monitor changed")
+        typer.echo("仅限一次本机观察。请核对目标、隔离环境及独立预期。")
+        typer.echo(cfg_monitor.model_dump_json(exclude_none=True))
+    elif mode := spec.get("broker"):
         from . import brokers
 
         cfg_broker = brokers.configured(Path(review["project"]), mode)
@@ -202,11 +214,13 @@ def show_scope(review: Row, details: bool) -> None:
 
 
 def review_next(
-    connection_path: Path | None = typer.Option(None, "--connection"), details: bool = False
+    connection_path: Path | None = typer.Option(None, "--connection"),
+    details: bool = False,
+    project: Path | None = None,
 ) -> None:
     """Review the latest assistant request locally, without pasting a selection or approval ID."""
     try:
-        link = connection.operator(connection_path)
+        link = connection.selected(connection_path, project)
         item, reply, plan = current_request(link)
         typer.echo(f"项目  {link.project}")
         typer.echo("建议  " + reply.get("objective", "复测原计划"))
@@ -222,6 +236,11 @@ def review_next(
         if retry:
             if reply["state"] != "NEEDS_APPROVAL" or "original" not in reply:
                 raise ValueError("Resolve recovery first")
+        elif reply["objective"] == "reuse":
+            from .agent_guide import reuse
+
+            _, source = reuse(link, reply["asset"])
+            retry = True
         elif reply["objective"] == "regression":
             from .agent_memory import review
 
@@ -229,7 +248,15 @@ def review_next(
             source = assets[reply["asset"]]
             retry = True
         else:
-            if not plan and reply["objective"] in {"changes", "requirement", "rabbitmq", "kafka"}:
+            if not plan and reply["objective"] in {
+                "changes",
+                "requirement",
+                "rabbitmq",
+                "kafka",
+                "websocket",
+                "mongodb",
+                "docker",
+            }:
                 raise ValueError("Resolve local project scope first")
             if not plan:
                 plan = complete(link, item, reply)
@@ -248,13 +275,29 @@ def review_next(
         verification = preview["verification"]
         if (
             not retry
-            and reply["objective"] in ("eventual", "queue", "rabbitmq", "kafka")
+            and reply["objective"]
+            in ("eventual", "queue", "rabbitmq", "kafka", "websocket", "mongodb", "docker")
             and verification["pins"][reply["objective"]] != reply["scope"]
         ):
             raise ValueError("Proposed observation changed")
         if not retry and reply["objective"] in ("changes", "requirement"):
             if verification["subject"]["suite"] != reply["scope"]:
                 raise ValueError("Changed test selection")
+        if not retry and reply["objective"] == "examples":
+            if (
+                fingerprint(
+                    [
+                        {
+                            k: v
+                            for k, v in plan["examples"].items()
+                            if k not in ("basis", "samples")
+                        },
+                        verification["subject"]["examples"]["source_sha"],
+                    ]
+                )
+                != reply["selected"]["revision"]
+            ):
+                raise ValueError("Target changed")
         show_scope(verification, details)
         typer.echo("助手可读取检查状态、差异位置和凭据摘要。")
         typer.confirm("仅批准本次执行，十分钟内有效？", default=False, abort=True)

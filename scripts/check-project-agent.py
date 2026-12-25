@@ -13,9 +13,9 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 
-async def smoke(base):
+async def smoke(base, examples=False):
     source = base / "source"
-    source.mkdir()
+    source.mkdir(parents=True)
     link = base / "review"
 
     def cli(*argv, inputs=None):
@@ -54,6 +54,33 @@ async def smoke(base):
                 assert all(s not in body for s in ("credit.py", "invoice.py", str(base)))
                 report = json.loads(body)
         return report
+
+    if examples:
+        module = source / "logic.py"
+        module.write_text("def eligible(n): return n>=20\n")
+        info = await invoke(0, ("inspect_project", {}))
+        choice = info["guide"]["choices"][0]["arguments"]
+        assert choice == dict(objective="examples", target=1)
+        suggestion = await invoke(1, ("propose_test_plan", choice))
+        assert suggestion["selected"]["probes"] == 6
+        cli("review-next", inputs=b"REQ-09\n[false,false,true,false,false,false]\ny\ny\n")
+        actions = (("inspect_test", {}), ("run_test", {}))
+        failure = await invoke(2, *actions)
+        assert failure["gate"] == "BLOCK"
+        assert cli("repair-context")["failures"][0]["input"] == [20]
+        module.write_text("def eligible(n): return n>20\n")
+        await invoke(1, ("propose_retest", {}))
+        cli("review-next", inputs=b"y\n")
+        fixed = await invoke(0, *actions)
+        assert fixed["gate"] == "PASS"
+        reuse = cli("project-profile")["guide"]["choices"][0]["arguments"]
+        assert reuse["objective"] == "reuse"
+        await invoke(2, ("propose_test_plan", reuse))
+        cli("review-next", inputs=b"y\n")
+        replay = await invoke(2, *actions)
+        assert replay["gate"] == "PASS"
+        print("examples", failure["receipt"], fixed["receipt"], replay["receipt"], flush=True)
+        return
 
     (source / "README.md").write_text("Credit must match the approved total.\n")
     for name in ("invoice", "credit"):
@@ -103,3 +130,4 @@ async def smoke(base):
 with tempfile.TemporaryDirectory() as d:
     os.environ["TESTOS_PROJECT_HOME"] = str(Path(d) / "history")
     asyncio.run(smoke(Path(d).resolve()))
+    asyncio.run(smoke(Path(d).resolve() / "expressions", True))

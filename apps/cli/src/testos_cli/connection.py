@@ -30,6 +30,23 @@ def directory(connection: Path | None) -> Path:
     return root
 
 
+def project_link(project: Path) -> Path:
+    return directory(
+        Path.home() / ".testos" / "links" / fingerprint(str(project.resolve(strict=True)))
+    )
+
+
+def selected(path: Path | None, project: Path | None) -> "Connection":
+    if project is None:
+        return operator(path)
+    if path is not None:
+        raise ValueError("Choose a named link or project")
+    link = operator(project_link(project))
+    if link.bound_project() != project.resolve(strict=True):
+        raise ValueError("Project mismatch")
+    return link
+
+
 def start(root: Path, project: Path | None) -> None:
     if project and (not project.is_dir() or root.is_relative_to(project.resolve())):
         raise ValueError("Keep approvals outside the project")
@@ -68,7 +85,11 @@ def explain(report: Row) -> Row:
         if stage["gate"] in ("PASS", "NOT_RUN"):
             continue
         detail: Row = dict(method=kind, category="incomplete_evidence", unrun=unrun)
-        if kind in ("rabbitmq", "kafka"):
+        if kind in ("websocket", "mongodb", "docker"):
+            detail.update(reason=stage["reason"], failed_limits=stage["failed_limits"])
+            if stage["gate"] == "BLOCK":
+                detail["category"] = "observation_mismatch"
+        elif kind in ("rabbitmq", "kafka"):
             detail.update(reason=stage["reason"], failed_limits=stage["failed_limits"])
             if stage["gate"] == "BLOCK":
                 detail["category"] = "broker_threshold"
@@ -103,6 +124,11 @@ def explain(report: Row) -> Row:
                         category="api_contract" if step["status"] == "BLOCK" else "api_observation",
                     )
                     break
+        elif kind == "examples":
+            detail.update(
+                category="example_mismatch" if stage["gate"] == "BLOCK" else "incomplete_examples",
+                failure_positions=stage["failures"],
+            )
         elif kind == "project":
             if "failures" in stage:
                 detail["failure_positions"] = stage["failures"]
@@ -176,6 +202,11 @@ def guidance(report: Row) -> Row:
             "Inspect the repeated assertion and observed dependencies. The operator can "
             "resolve local paths with testos repair-context. Preserve tests and request a recheck."
         )
+    if diagnostic.get("method") == "examples":
+        action = (
+            "Review the reported sample positions with testos repair-context locally. "
+            "Preserve the public expected results and request propose_retest after a fix."
+        )
     if diagnostic.get("method") == "flow":
         if diagnostic["category"] == "recovery_required":
             action = (
@@ -218,10 +249,13 @@ class Connection:
         asset: str | None = None,
         parallel_step: int | None = None,
         rule: int | None = None,
+        target: int | None = None,
     ) -> Row:
         from .agent_proposal import selection
 
-        return selection(self, objective, get_step, operations, asset, parallel_step, rule)[0]
+        return selection(self, objective, get_step, operations, asset, parallel_step, rule, target)[
+            0
+        ]
 
     def analyze_changes(self) -> Row:
         from .agent_memory import recommend
@@ -239,12 +273,7 @@ class Connection:
         available = capabilities()
         return dict(
             formats=[
-                "agent-plan/1",
-                "agent-plan/2",
-                "agent-plan/3",
-                "agent-plan/4",
-                "agent-plan/5",
-                "agent-plan/6",
+                *agent_kit.PLAN_FORMATS,
                 "data-check/1",
                 "state-check/1",
                 "state-check/2",
@@ -282,7 +311,11 @@ class Connection:
 
         memory, _ = review(self)
         inventory["recommended_checks"] = suggestions(project, inventory, memory)
+        from .agent_guide import guide
+
+        inventory["guide"] = guide(self, inventory, memory)
         inventory["history"] = dict(
+            templates=memory["templates"][-6:],
             verified=len(memory["runs"]),
             project_defects=memory["project_defects"][:5],
             failure_patterns=memory["failure_patterns"][:5],

@@ -12,7 +12,14 @@ from uuid import uuid4
 
 import httpx
 import typer
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    model_serializer,
+    model_validator,
+)
 from testos_gui.tour import ROUTE
 
 from .project_history import home
@@ -31,17 +38,84 @@ TYPES: dict[str, tuple[type, ...]] = {
 }
 
 
+class Bound(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
+    minimum: int | float | None = None
+    maximum: int | float | None = None
+
+    @model_validator(mode="after")
+    def validate_range(self) -> Self:
+        if (
+            self.minimum is None
+            and self.maximum is None
+            or (
+                self.minimum is not None
+                and self.maximum is not None
+                and self.minimum > self.maximum
+            )
+        ):
+            raise ValueError("Missing or inverted bounds")
+        return self
+
+
+def required(schema: Record) -> tuple[dict[str, Kind], dict[str, Bound]]:
+    fields: dict[str, Kind] = {}
+    bounds = {}
+
+    def expand(node: Record, prefix: str, depth: int) -> None:
+        keys = node.get("required", [])
+        if not isinstance(keys, list) or len(keys) != len(set(keys)):
+            raise ValueError("Invalid required fields")
+        for key in keys:
+            if (
+                not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_-]{0,47}", key)
+                or depth > 4
+                or len(fields) >= 24
+            ):
+                raise ValueError("Unsupported field")
+            field = node["properties"][key]
+            if any(
+                k in field
+                for k in ("$ref", "allOf", "oneOf", "anyOf", "exclusiveMinimum", "exclusiveMaximum")
+            ) or field.get("nullable"):
+                raise ValueError("Needs explicit review")
+            path = prefix + key
+            kind = field["type"]
+            fields[path] = kind
+            low, high = {
+                "integer": ("minimum", "maximum"),
+                "number": ("minimum", "maximum"),
+                "string": ("minLength", "maxLength"),
+                "array": ("minItems", "maxItems"),
+            }.get(kind, ("", ""))
+            if low and (low in field or high in field):
+                bounds[path] = Bound(minimum=field.get(low), maximum=field.get(high))
+            if kind == "object":
+                expand(field, path + ".", depth + 1)
+
+    expand(schema, "", 1)
+    return fields, bounds
+
+
 class Get(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
     path: str = Field(max_length=140)
     status: int = Field(default=200, ge=200, le=499)
-    fields: dict[Key, Kind] = Field(default_factory=dict, max_length=24)
+    bounds: dict[str, Bound] = Field(default_factory=dict, max_length=24)
+    fields: dict[str, Kind] = Field(default_factory=dict, max_length=24)
     expect: dict[Key, int | bool | str | None] = Field(default_factory=dict, max_length=24)
     same: list[Key] = Field(default_factory=list, max_length=12)
     previous_id: Key | None = None
     allowed_ids: list[Annotated[int, Field(ge=0, le=10**9)]] = Field(
         default_factory=list, max_length=12
     )
+
+    @model_serializer(mode="wrap")
+    def serialize(self, handler: SerializerFunctionWrapHandler) -> Record:
+        data: Record = handler(self)
+        if not self.bounds:
+            data.pop("bounds", None)
+        return data
 
     @model_validator(mode="after")
     def validate_get(self) -> Self:
@@ -58,6 +132,22 @@ class Get(BaseModel):
             raise ValueError("Unbound ID parameter")
         if not ROUTE.fullmatch(self.path.replace("{id}", "0")):
             raise ValueError("Only simple absolute paths are supported")
+        if any(
+            not re.fullmatch(
+                r"[A-Za-z_][A-Za-z0-9_-]{0,47}(?:\.[A-Za-z_][A-Za-z0-9_-]{0,47}){0,3}", name
+            )
+            or ("." in name and self.fields.get(name.rsplit(".", 1)[0]) != "object")
+            for name in self.fields
+        ):
+            raise ValueError("Invalid required field path")
+        for name, limits in self.bounds.items():
+            if self.fields.get(name) not in {"number", "integer", "array", "string"}:
+                raise ValueError("Bounds require an approved field type")
+            if self.fields[name] in ("array", "string") and any(
+                n is not None and (type(n) is not int or n < 0)
+                for n in (limits.minimum, limits.maximum)
+            ):
+                raise ValueError("Invalid length range")
         for key in (*self.fields, *self.expect, *self.same, self.previous_id or ""):
             if re.search(
                 "token|secret|password|cookie|authorization|credential|api_?key", key, re.I
@@ -126,8 +216,8 @@ def draft(doc: Record) -> Record:
                 raise ValueError("Missing inline JSON schema")
             if any("$ref" in schema["properties"][key] for key in schema["required"]):
                 raise ValueError("A referenced field needs review")
-            fields = {key: schema["properties"][key]["type"] for key in schema["required"]}
-            check = Get(path=path, fields=fields)
+            fields, bounds = required(schema)
+            check = Get(path=path, fields=fields, bounds=bounds)
         except (KeyError, TypeError, ValueError, AttributeError):
             gaps.append([i, "Unsupported or missing required JSON fields"])
             continue
@@ -136,7 +226,8 @@ def draft(doc: Record) -> Record:
         status="DRAFT",
         steps=proposals,
         gaps=gaps,
-        scope="Only GET 200 and required top-level JSON types. Select up to 8, supply a local "
+        scope="GET 200, required inline object fields and numeric or size bounds. "
+        "Select up to 8, supply a local "
         "origin and review expectations. No request sent.",
     )
 
@@ -168,7 +259,20 @@ def path_for(step: Get, previous: Record) -> str | None:
 
 
 def mismatches(step: Get, obj: Record, previous: Record) -> list[str]:
-    bad = [f"type:{k}" for k, v in step.fields.items() if type(obj.get(k)) not in TYPES[v]]
+    bad = []
+    for key, kind in step.fields.items():
+        actual: Any = obj
+        for part in key.split("."):
+            actual = actual.get(part) if type(actual) is dict else None
+        if type(actual) not in TYPES[kind]:
+            bad.append(f"type:{key}")
+        elif key in step.bounds:
+            limit = step.bounds[key]
+            n = len(actual) if kind in ("string", "array") else actual
+            if limit.minimum is not None and n < limit.minimum:
+                bad.append(f"minimum:{key}")
+            if limit.maximum is not None and n > limit.maximum:
+                bad.append(f"maximum:{key}")
     for key, expected in step.expect.items():
         if key not in obj or type(obj[key]) is not type(expected) or obj[key] != expected:
             bad.append(f"value:{key}")

@@ -45,6 +45,8 @@ PROPOSAL = dict(
                 ),
                 "flow",
                 "regression",
+                "examples",
+                "reuse",
                 "requirement",
                 "changes",
                 "discover",
@@ -52,6 +54,7 @@ PROPOSAL = dict(
                 "interact",
             ],
         ),
+        target=dict(type="integer", minimum=1, maximum=32),
         rule=dict(type="integer", minimum=1, maximum=100),
         parallel_step=dict(type="integer", minimum=1, maximum=8),
         get_step=dict(type="integer", minimum=1, maximum=8),
@@ -145,7 +148,11 @@ def propose(
             recipe["api"] = dict(
                 origin=origin, steps=steps if get_step is None else [steps[get_step - 1]]
             )
-        review.append("get_routes_and_required_types_only")
+        review.append(
+            "get_routes_required_types_and_bounds"
+            if any(s.get("bounds") for s in recipe.get("api", {}).get("steps", []))
+            else "get_routes_and_required_types_only"
+        )
         if "partial_api_scope" in scan["gaps"]:
             review.append("omitted_operations")
     if objective in ("web", "ui"):
@@ -331,18 +338,35 @@ def selection(
     asset: str | None = None,
     parallel_step: int | None = None,
     rule: int | None = None,
+    target: int | None = None,
 ) -> tuple[Row, Row]:
     """Resolve only the local operator's reviewed origin. Never expose routes over stdio."""
     root = link.bound_project()
     step = get_step
     if (
         (rule is not None and objective != "requirement")
-        or (asset is not None and objective != "regression")
+        or (asset is not None and objective not in {"regression", "reuse"})
+        or (target is not None and objective != "examples")
         or (operations is not None and objective not in ("flow", "sequence"))
         or (parallel_step is not None and objective != "sequence")
         or (step is not None and objective not in {"api", "web"})
     ):
         raise ValueError("Unrelated arguments")
+    if objective in ("websocket", "mongodb", "docker"):
+        from typing import cast
+
+        from .monitors import Mode
+        from .monitors import proposal as monitor_proposal
+
+        return monitor_proposal(root, cast(Mode, objective))
+    if objective == "reuse":
+        from .agent_guide import reuse
+
+        return reuse(link, asset)[0], {}
+    if objective == "examples":
+        from .example_plan import propose as propose_examples
+
+        return propose_examples(root, target)
     if objective in ("changes", "requirement"):
         from .project_scope import draft as scoped_draft
 
@@ -398,6 +422,12 @@ def selection(
             plan=fingerprint(draft),
             next_step="Open TestOS-Review or testos review-next for local confirmation.",
         )
+    if objective == "auto" and not result["candidates"]:
+        from .example_plan import propose as propose_inputs
+
+        example_draft = propose_inputs(root, None)
+        if example_draft[0]["choices"]:
+            return example_draft
     if result["missing"]:
         result["next_step"] = (
             "Choose a specific objective first."

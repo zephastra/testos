@@ -22,6 +22,9 @@ dependencies = [
 testos = "testos_cli.main:app"
 
 [project.optional-dependencies]
+docker = ["docker>=7.1,<8"]
+websocket = ["wsproto>=1.2,<2"]
+mongodb = ["pymongo>=4.10,<5"]
 redis = ["redis>=6.2,<7"]
 postgres = ["psycopg[binary]>=3.2"]
 mcp = [

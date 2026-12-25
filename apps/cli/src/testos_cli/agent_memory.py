@@ -24,15 +24,7 @@ def identity(record: Row) -> str:
     # The candidate and its receipt change after a fix. Criteria and environment stay fixed.
     fields = (
         ("format", "project", "spec", "order", "pins")
-        if record["format"]
-        in {
-            "agent-plan/1",
-            "agent-plan/2",
-            "agent-plan/3",
-            "agent-plan/4",
-            "agent-plan/5",
-            "agent-plan/6",
-        }
+        if record["format"] in agent_kit.PLAN_FORMATS
         else ("format", "criteria")
     )
     return fingerprint({key: record[key] for key in fields})
@@ -144,6 +136,8 @@ def location(report: Row) -> Row:
             output["assertions"] = next(
                 (s.get("failures", []) for s in stage["steps"] if s["step"] == detail["step"]), []
             )
+        elif stage["kind"] == "examples":
+            output["cases"] = [f["case"] for f in stage["failures"]]
         elif stage["kind"] == "project":
             output["cases"] = stage["failed_cases"]
     return output
@@ -195,6 +189,7 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
     runs = []
     assets = {}
     regressions: dict[str, agent_kit.Session] = {}
+    templates: dict[str, Row] = {}
     baseline: dict[str, tuple[float, str]] = {}
     previous: dict[str, Row] = {}
     for session, report, record in completed:
@@ -269,10 +264,18 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
                 methods=item_report["methods"],
             )
             regressions[ident] = session
+        if report["gate"] == "PASS" and record["format"] in agent_kit.PLAN_FORMATS:
+            templates[key] = dict(
+                id=fingerprint([link.pin, key, report["receipt"]]),
+                session=session.root.name,
+                receipt=report["receipt"],
+                methods=item_report["methods"],
+            )
         runs.append(item_report)
         previous[report["receipt"]] = item_report
     return dict(
         runs=runs,
+        templates=list(templates.values()),
         project_defects=defect_history(runs, list(assets.values())),
         failure_patterns=failure_patterns(runs, list(assets.values())),
         regressions=list(assets.values()),
