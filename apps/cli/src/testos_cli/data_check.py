@@ -200,13 +200,13 @@ def verified(folder: Path, pin: str) -> Row:
     return record
 
 
-def data_check(
+def perform(
     plan: Path,
     folder: Path,
     approve: str | None = None,
     previous: Path | None = None,
     previous_sha: str | None = None,
-) -> None:
+) -> Row:
     """Preview or approve one local data check. Use a new result folder for each run."""
     folder = folder.absolute()
     try:
@@ -276,8 +276,7 @@ def data_check(
             raise ValueError("Changed project")
         pin = fingerprint(binding)
         if approve is None:
-            typer.echo(json.dumps(dict(status="PREVIEW", digest=pin, **binding)))
-            return
+            return dict(status="PREVIEW", digest=pin, **binding)
         if approve != pin or folder.resolve() != folder:
             raise ValueError("Changed plan")
         folder.mkdir()
@@ -308,7 +307,21 @@ def data_check(
         facts["error"] = type(exc).__name__
     report: Row = dict(approval=pin, gate=evaluate(facts), release="UNDECIDED", facts=facts)
     write(folder / "receipt.json", report)
-    typer.echo(json.dumps(dict(digest=fingerprint(report), **report)))
+    return dict(digest=fingerprint(report), **report)
+
+
+def data_check(
+    plan: Path,
+    folder: Path,
+    approve: str | None = None,
+    previous: Path | None = None,
+    previous_sha: str | None = None,
+) -> None:
+    """Preview or approve one local data check. Use a new result folder for each run."""
+    report = perform(plan, folder, approve, previous, previous_sha)
+    typer.echo(json.dumps(report))
+    if approve is None:
+        return
     raise typer.Exit({"PASS": 0, "BLOCK": 1}.get(report["gate"], 2))
 
 

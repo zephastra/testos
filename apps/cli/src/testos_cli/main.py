@@ -10,6 +10,7 @@ import yaml
 
 from .accept import register_accept
 from .agent_commands import register_agent
+from .agent_kit import agent_kit, agent_retest, agent_serve
 from .autonomous import register_flow
 from .browser_case import (
     browser_history,
@@ -45,6 +46,7 @@ from .spa_scope import spa_scope
 from .spa_setup import spa_draft
 from .spa_start import spa_agent, spa_start
 from .start import register_start
+from .state_check import state_check, state_result
 from .ui_agent import ui_agent
 from .ui_connect import connect as connect_ui
 from .ui_explore import ui_explore
@@ -93,6 +95,11 @@ app.command("file-plugins")(file_plugins)
 app.command("data-check")(data_check)
 app.command("data-agent")(data_agent)
 app.command("data-result")(data_result)
+app.command("state-check")(state_check)
+app.command("state-result")(state_result)
+app.command("agent-kit")(agent_kit)
+app.command("agent-retest")(agent_retest)
+app.command("agent-serve", hidden=True)(agent_serve)
 app.command("file-check")(file_check)
 app.command("spa-config")(spa_config)
 app.command("spa-draft")(spa_draft)

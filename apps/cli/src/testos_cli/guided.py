@@ -29,12 +29,14 @@ Row = dict[str, Any]
 
 
 class Reads:
-    def __init__(self, root: Path, tools: dict[str, Callable[[], Row]]) -> None:
+    def __init__(
+        self, root: Path, tools: dict[str, Callable[[], Row]], *, limit: int = 2
+    ) -> None:
         self.id = uuid4().hex
         self.folder = root / "agent-audit" / self.id
         self.folder.mkdir(parents=True)
         self.trace: list[str] = []
-        self.executor = ToolExecutor(AgentBudget(ExecutionBudget(max_tool_calls=2)))
+        self.executor = ToolExecutor(AgentBudget(ExecutionBudget(max_tool_calls=limit)))
         self.resource = ResourceRef(kind=ResourceKind.SCENARIO, id=self.id, tenant_id="local")
         self.profile = AgentProfile(
             id=self.id,

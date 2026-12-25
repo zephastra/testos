@@ -224,6 +224,14 @@ def test_review_and_retest_are_separate(files, monkeypatch):
     assert public["sources"] == {"main.js": "fix me"} and "private-marker" not in json.dumps(public)
     assert str(files) not in json.dumps(public)
     cli(*share, "--offer", "0" * 64, expected=2)
+    clients = files / "clients"
+    cli(*share, "--clients", clients, expected=2)
+    assert not clients.exists()
+    conf = cli(*share, "--offer", public["offer"], "--clients", clients)
+    assert conf["executed"] is False
+    for config_file in ("codex.toml", "workbuddy.json", "openclaw.json"):
+        text = (clients / config_file).read_text(encoding="utf8")
+        assert "data-agent" in text and "main.js" in text and "unused.js" not in text
     assert not (files / "session").exists()
     (files / "session").mkdir()
     draft = dict(offer=public["offer"], edits=[dict(source="main.js", old="fix me", new="fixed")])

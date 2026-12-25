@@ -7,6 +7,7 @@ from typing import Annotated, Any
 
 import typer
 
+from .agent_profiles import profiles
 from .data_check import sample, verified
 from .data_job import Job, digest
 from .guided import Reads
@@ -155,6 +156,7 @@ def data_agent(
     share: Annotated[list[str], typer.Option("--share")],
     offer: str | None = None,
     patch: str | None = None,
+    clients: Path | None = None,
 ) -> None:
     """Review a public failure packet, then serve exactly that packet over MCP stdio."""
     try:
@@ -162,6 +164,28 @@ def data_agent(
         session = session.absolute()
         if session.resolve() != session:
             raise ValueError("Local directory required")
+        if clients is not None:
+            if not offer or offer != view["offer"] or patch is not None or session.exists():
+                raise ValueError("Review the exact offer first")
+            clients = clients.absolute()
+            if clients.resolve() != clients or clients == session:
+                raise ValueError("Use separate fresh directories")
+            clients.mkdir(mode=0o700)
+            profiles(
+                clients,
+                [
+                    "data-agent",
+                    str(project.absolute()),
+                    str(folder.absolute()),
+                    pin,
+                    str(session),
+                    *(arg for name in share for arg in ("--share", name)),
+                    "--offer",
+                    offer,
+                ],
+            )
+            typer.echo(json.dumps(dict(status="CONFIGURED", executed=False)))
+            return
         if patch is not None:
             if offer is not None:
                 raise ValueError("Choose one operation")

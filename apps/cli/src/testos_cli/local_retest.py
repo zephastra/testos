@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -75,13 +76,13 @@ def original(root: Path, rid: str, sha: str) -> tuple[Record, Verification, str]
     return result, plan, scope.get("fixture", {}).get("id", "")
 
 
-def request(rid: str, sha: str, pin: str) -> AgentActionRequest:
+def request(rid: str, sha: str, pin: str, tool: str = NAME) -> AgentActionRequest:
     return AgentActionRequest(
         request_id=rid,
         agent_principal_id=AGENT,
         capability=AgentCapability.RUN_SUBMIT,
         resource=ResourceRef(kind=ResourceKind.SCENARIO, id=pin, tenant_id="local"),
-        parameters=dict(run=rid, sha=sha, plan=pin, tool=NAME, attempts=1, minutes=MINUTES),
+        parameters=dict(run=rid, sha=sha, plan=pin, tool=tool, attempts=1, minutes=MINUTES),
     )
 
 
@@ -104,19 +105,8 @@ def issue(root: Path, rid: str, sha: str, approved: str) -> Record:
         )
     if approved != digest:
         raise ValueError("Retest approval scope mismatch")
-    now = datetime.now(UTC)
-    auth = HumanApproval(
-        approval_id=uuid4().hex,
-        request_hash=digest,
-        tenant_id="local",
-        requester_principal_id=AGENT,
-        requested_at=now,
-        approved_at=now,
-        expires_at=now + timedelta(minutes=MINUTES),
-        status=ApprovalStatus.APPROVED,
-        approved_by="local-cli-operator",
-        approver_kind=PrincipalKind.HUMAN,
-        reason="Operator explicitly confirmed one fixed local retest by digest.",
+    auth = operator_approval(
+        digest, "Operator explicitly confirmed one fixed local retest by digest."
     )
     payload = auth.model_dump(mode="json")
     grant = fingerprint(payload)
@@ -131,6 +121,23 @@ def issue(root: Path, rid: str, sha: str, approved: str) -> Record:
         grant=grant,
         expires=auth.expires_at.isoformat(),
         attempts=1,
+    )
+
+
+def operator_approval(digest: str, reason: str) -> HumanApproval:
+    now = datetime.now(UTC)
+    return HumanApproval(
+        approval_id=uuid4().hex,
+        request_hash=digest,
+        tenant_id="local",
+        requester_principal_id=AGENT,
+        requested_at=now,
+        approved_at=now,
+        expires_at=now + timedelta(minutes=MINUTES),
+        status=ApprovalStatus.APPROVED,
+        approved_by="local-cli-operator",
+        approver_kind=PrincipalKind.HUMAN,
+        reason=reason,
     )
 
 
@@ -180,6 +187,31 @@ def status(root: Path, rid: str, sha: str, grant: str) -> Record:
     folder, auth = _approval(root, grant)
     before, _, _ = original(root, rid, sha)
     req = request(rid, sha, before["plan"])
+    state = reconcile(folder, auth, req, NAME)
+    if state["state"] != "COMPLETED":
+        return state
+    result = state["result"]
+    if (
+        result["original"] != rid
+        or result["original_sha"] != sha
+        or result["id"] == rid
+        or result["plan"] != before["plan"]
+        or result["release"] != "UNDECIDED"
+        or result != dict(summary(root, result["id"], result["sha"]), sha=result["sha"])
+    ):
+        raise ValueError("Unverified retest")
+    return dict(
+        state="COMPLETED",
+        id=result["id"],
+        sha=result["sha"],
+        gate=result["gate"],
+        recovery=result["recovery"],
+        release="UNDECIDED",
+    )
+
+
+def reconcile(folder: Path, auth: HumanApproval, req: AgentActionRequest, name: str) -> Record:
+    """Validate the exclusive claim, audit and result before exposing a saved response."""
     if (
         auth.status != ApprovalStatus.APPROVED
         or auth.request_hash != agent_request_hash(req)
@@ -216,7 +248,7 @@ def status(root: Path, rid: str, sha: str, grant: str) -> Record:
     if (
         record.invocation_id != iid
         or record.request_hash != auth.request_hash
-        or record.tool_name != NAME
+        or record.tool_name != name
         or record.agent_principal_id != AGENT
         or record.tenant_id != "local"
         or record.resource != req.resource
@@ -236,22 +268,9 @@ def status(root: Path, rid: str, sha: str, grant: str) -> Record:
         or record.outcome != AgentActionOutcome.ALLOW
         or record.approval_id != auth.approval_id
         or record.result_digest != tool_result_digest(result)
-        or result["original"] != rid
-        or result["original_sha"] != sha
-        or result["id"] == rid
-        or result["plan"] != before["plan"]
-        or result["release"] != "UNDECIDED"
-        or result != dict(summary(root, result["id"], result["sha"]), sha=result["sha"])
     ):
         raise ValueError("Unverified retest")
-    return dict(
-        state="COMPLETED",
-        id=result["id"],
-        sha=result["sha"],
-        gate=result["gate"],
-        recovery=result["recovery"],
-        release="UNDECIDED",
-    )
+    return dict(state="COMPLETED", result=result)
 
 
 def retest_status(
@@ -274,6 +293,23 @@ def repeat(root: Path, rid: str, sha: str, grant: str) -> Record:
     folder, approval = _approval(root, grant)
     result, plan, fixture = original(root, rid, sha)
     req = request(rid, sha, result["plan"])
+
+    def run_once() -> Record:
+        parent = dict(id=rid, sha=sha)
+        run = verify(root, plan, result["plan"], fixture=fixture, parent=parent)
+        return dict(summary(root, run["id"], run["sha"]), sha=run["sha"], original=rid)
+
+    return execute_once(folder, req, approval, NAME, run_once)
+
+
+def execute_once(
+    folder: Path,
+    req: AgentActionRequest,
+    approval: HumanApproval,
+    name: str,
+    action: Callable[[], Record],
+) -> Record:
+    """Share the approval, exclusive claim and audit path across fixed local tools."""
     resource = req.resource
     assert resource is not None
     profile = AgentProfile(
@@ -298,7 +334,7 @@ def repeat(root: Path, rid: str, sha: str, grant: str) -> Record:
         ),
     )
     executor = ToolExecutor(AgentBudget(ExecutionBudget(max_tool_calls=1)))
-    invocation = ToolInvocation(invocation_id=uuid4().hex, request=req, tool_name=NAME)
+    invocation = ToolInvocation(invocation_id=uuid4().hex, request=req, tool_name=name)
     outcome: Record = {}
 
     def consume(auth: HumanApproval) -> HumanApproval:
@@ -313,14 +349,12 @@ def repeat(root: Path, rid: str, sha: str, grant: str) -> Record:
     def handle(call: ToolInvocation, ctx: AccessContext) -> Record:
         if req != call.request or ctx != context:
             raise ValueError("Invocation changed")
-        parent = dict(id=rid, sha=sha)
-        run = verify(root, plan, result["plan"], fixture=fixture, parent=parent)
-        outcome.update(summary(root, run["id"], run["sha"]), sha=run["sha"], original=rid)
+        outcome.update(action())
         return outcome
 
     executor.register(
         ToolDefinition(
-            name=NAME,
+            name=name,
             enabled=True,
             capability=AgentCapability.RUN_SUBMIT,
             required_permission=Permission.RUN_SUBMIT,
