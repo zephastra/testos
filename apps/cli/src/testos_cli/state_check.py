@@ -33,7 +33,7 @@ class Strict(BaseModel):
 
 
 class Plan(Strict):
-    format: Literal["state-check/1", "state-check/2"]
+    format: Literal["state-check/1", "state-check/2", "state-check/3"]
     reference: str
     candidate: str
     repeated: str | None = None
@@ -44,7 +44,10 @@ class Plan(Strict):
     @model_validator(mode="after")
     def validate_plan(self) -> Self:
         names = [self.reference, self.candidate]
-        if (self.repeated is not None) != (self.format == "state-check/2"):
+        if self.format == "state-check/3":
+            if not self.database or not self.database.endswith(".testos-db.json"):
+                raise ValueError("Provide a reviewed logical database projection")
+        elif (self.repeated is not None) != (self.format == "state-check/2"):
             raise ValueError("Use state-check/2 for a distinct snapshot after replay")
         if self.repeated is not None:
             names.append(self.repeated)
@@ -212,12 +215,15 @@ def inspect_trees(root: Path, plan: Plan, before: Tree, after: Tree) -> Row:
     facts: Row = {}
     if plan.database:
         name = plan.database
-        schema, invalid, expected = database(
+        from .relational_snapshot import projection
+
+        capture = projection if plan.format == "state-check/3" else database
+        schema, invalid, expected = capture(
             root / plan.reference / name, before.pop(name), plan.keys
         )
         if invalid:
             raise ValueError("Reference violates a foreign key")
-        observed, violations, actual = database(
+        observed, violations, actual = capture(
             root / plan.candidate / name, after.pop(name), plan.keys
         )
         facts["database"] = dict(
@@ -260,6 +266,10 @@ def compare_state(facts: Row, plan: Plan) -> str:
     if plan.database:
         db = facts["database"]
         if set(db["tables"]) != set(plan.keys):
+            return "INCONCLUSIVE"
+        if plan.format == "state-check/3" and (
+            not db["same_schema"] or db["foreign_key_violations"] is not None
+        ):
             return "INCONCLUSIVE"
         if not db["same_schema"] or db["foreign_key_violations"]:
             return "BLOCK"

@@ -146,6 +146,127 @@ def test_draft_from_contract_and_missing_input(link, site):
     assert link.run()["gate"] == "PASS"
 
 
+def test_generated_plan_review_and_unchanged_contract(link, site):
+    from testos_cli.main import app
+    from typer.testing import CliRunner
+
+    origin, state = site
+    contract(link)
+    cli = CliRunner()
+    args = ["--connection", str(link.root)]
+    assert cli.invoke(app, ["setup", *args, "--origin", origin]).exit_code == 0
+    draft = link.propose_test_plan("api", 1)
+    assert origin not in json.dumps(draft) and "amount" not in json.dumps(draft)
+    assert draft["status"] == "DRAFT" and not draft["saved"]
+    review = ["review-plan", draft["selection"], *args]
+    assert cli.invoke(app, review).exit_code == 0
+    assert not link.active() and not state["requests"]
+    assert cli.invoke(app, [*review, "--confirm"], input="n\n").exit_code != 0
+    assert not list(link.project.glob("testos-*.json"))
+    assert cli.invoke(app, [*review, "--confirm"], input="y\ny\n").exit_code == 0
+    assert not state["requests"] and link.inspect()["state"] == "AVAILABLE"
+    assert link.run()["gate"] == "PASS" and state["requests"] == 1
+    schema = link.project / "openapi.json"
+    schema.write_text(schema.read_text().replace("totals", "other"))
+    assert cli.invoke(app, review).exit_code != 0
+
+
+def test_reviewed_regression_after_switch_and_tamper(link, site):
+    from testos_cli import agent_memory
+    from testos_cli.main import app
+    from typer.testing import CliRunner
+
+    origin, state = site
+    state["total"] = 1
+    path = link.project / "testos.json"
+    write(path, dict(format="agent-plan/1", api=api(origin)))
+    grant(link)
+    failed = link.run()
+    assert failed["gate"] == "BLOCK"
+    state["total"] = 3
+    grant(link, True)
+    fixed = link.run()
+    assert fixed["gate"] == "PASS"
+    history = link.inspect_project()["history"]
+    assert history["verified"] == 2 and history["total_regressions"] == 1
+    assert origin not in json.dumps(history) and "/totals" not in json.dumps(history)
+    asset = history["regressions"][0]
+    assert asset["failure"] == failed["receipt"] and asset["verified_retest"] == fixed["receipt"]
+    parent = link.active().folder
+    grant(link)
+    assert link.run()["gate"] == "PASS"
+    cli = CliRunner()
+    args = ["run-regression", asset["id"], "--connection", str(link.root)]
+    preview = cli.invoke(app, args)
+    assert preview.exit_code == 0, preview.output
+    pin = json.loads(preview.output)["approval_digest"]
+    assert state["requests"] == 3
+    assert cli.invoke(app, [*args, "--approve", pin]).exit_code == 0
+    assert link.run()["state"] == "INSPECT_FIRST"
+    assert link.inspect()["previous"] == fixed["receipt"]
+    assert link.run()["gate"] == "PASS" and state["requests"] == 4
+    path.write_text(path.read_text().replace('"amount": 3', '"amount": 1'))
+    assert cli.invoke(app, args).exit_code != 0
+    (parent / "receipt.json").write_text("{}")
+    report, assets = agent_memory.review(link)
+    assert not assets and report["unverified"] >= 1 and cli.invoke(app, args).exit_code != 0
+
+
+def test_assistant_selection_survives_client_change(link, site):
+    pytest.importorskip("mcp")
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    from testos_cli.main import app
+    from typer.testing import CliRunner
+
+    origin, state = site
+    state["total"] = "wrong-type"
+    contract(link)
+    cli = CliRunner()
+    args = ["--connection", str(link.root)]
+    assert cli.invoke(app, ["setup", *args, "--origin", origin]).exit_code == 0
+
+    async def actions(server, requests):
+        results = []
+        async with (
+            stdio_client(StdioServerParameters(**server)) as streams,
+            ClientSession(*streams) as client,
+        ):
+            await client.initialize()
+            for name, params in requests:
+                result = await client.call_tool(name, params)
+                assert not result.isError
+                text = result.content[0].text
+                assert all(
+                    v not in text for v in [origin, "wrong-type", "/totals", str(link.project)]
+                )
+                results.append(json.loads(text))
+        return results
+
+    first = read(link.root / "workbuddy.json")["mcpServers"]["testos"]
+    other = read(link.root / "openclaw.json")["mcp"]["servers"]["testos"]
+    (draft,) = asyncio.run(
+        actions(first, [("propose_test_plan", dict(objective="api", get_step=1))])
+    )
+    assert (
+        cli.invoke(
+            app, ["review-plan", draft["selection"], *args, "--confirm"], input="y\ny\n"
+        ).exit_code
+        == 0
+    )
+    assert state["requests"] == 0
+    _, failed = asyncio.run(actions(first, [("inspect_test", {}), ("run_test", {})]))
+    assert failed["gate"] == "BLOCK"
+    state["total"] = 10
+    grant(link, True)
+    _, fixed, history = asyncio.run(
+        actions(other, [("inspect_test", {}), ("run_test", {}), ("inspect_project", {})])
+    )
+    assert fixed["gate"] == "PASS" and state["requests"] == 2
+    asset = history["history"]["regressions"][0]
+    assert asset["failure"] == failed["receipt"] and asset["verified_retest"] == fixed["receipt"]
+
+
 def test_live_stdio_eight_tools(link, site):
     pytest.importorskip("mcp")
     from mcp import ClientSession, StdioServerParameters

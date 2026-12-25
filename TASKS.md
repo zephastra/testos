@@ -6,6 +6,8 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT [助手选择、项目历史与受审复测](docs/implementation-status.md#w4-project-history) 及离线数据库、资源、队列和性能核验。本机限定验证。独立试用与真实客户端复核继续保留。
+
 - [x] W4.UI / P7 [Windows 更新与连接迁移](docs/implementation-status.md#w4-desktop-updates) 的本机实现。验证签名、手动安装确认、旧配置保留、固定入口、回退和本机连接。
 - [ ] W4.UI / P7 待干净 Windows 验证真实用户安装、首次覆盖升级、快捷方式和三款客户端重连。需独立试用者提供版本与脱敏记录。
 

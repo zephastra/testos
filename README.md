@@ -1,6 +1,6 @@
 # <img src="packages/ui/testos.svg" width="30" height="30" alt=""> TestOS
 
-**Windows x64 developer preview** · [Download v0.2.0-alpha.2](https://github.com/zephastra/testos/releases/tag/v0.2.0-alpha.2) · [Quick start](docs/alpha.md). Unpack to a fixed directory and run `TestOS-Connect.cmd` to verify a CSV mismatch with your assistant. Experimental build without Windows code signing. Desktop team controls are hidden.
+**Windows x64 developer preview** · [Download v0.2.0-alpha.3](https://github.com/zephastra/testos/releases/tag/v0.2.0-alpha.3) · [Quick start](docs/alpha.md). Unpack to a fixed directory and run `TestOS-Connect.cmd` to verify a CSV mismatch with your assistant. Experimental build without Windows code signing. Desktop team controls are hidden.
 
 **AI builds. TestOS verifies.** Run browser and load tests locally, check the results against business rules you approve, and give your coding agent a failure it can reproduce.
 

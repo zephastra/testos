@@ -106,6 +106,8 @@ def explain(report: Row) -> Row:
     if report["gate"] == "BLOCK":
         if "difference" in report:
             category = "record_difference"
+        elif "trace" in report:
+            category = "trace_limit_or_delivery_failure"
         elif "database" in report or "files" in report:
             category = "state_difference"
         elif "job" in report:
@@ -158,9 +160,9 @@ class Connection:
         return path
 
     def propose_test_plan(self, objective: str = "auto", get_step: int | None = None) -> Row:
-        from .agent_proposal import propose
+        from .agent_proposal import selection
 
-        return propose(self.bound_project(), objective, get_step)
+        return selection(self, objective, get_step)[0]
 
     def analyze_changes(self) -> Row:
         from .project_center import analyze
@@ -173,7 +175,14 @@ class Connection:
         self.bound_project()
         available = capabilities()
         return dict(
-            formats=["agent-plan/1", "data-check/1", "state-check/1", "state-check/2"],
+            formats=[
+                "agent-plan/1",
+                "data-check/1",
+                "state-check/1",
+                "state-check/2",
+                "state-check/3",
+                "trace-check/1",
+            ],
             methods=[
                 "project",
                 "api",
@@ -187,6 +196,11 @@ class Connection:
                 "json-lines",
                 "files",
                 "sqlite",
+                "postgresql_projection",
+                "mysql_projection",
+                "latency_trace",
+                "queue_trace",
+                "process_trace",
                 "overlap",
                 "repeated_state",
                 "response_records",
@@ -207,8 +221,18 @@ class Connection:
         )
 
     def inspect_project(self) -> Row:
+        from .agent_memory import review
+
         project = self.bound_project()
         inventory = professional.inspect(project)
+        memory, _ = review(self)
+        inventory["history"] = dict(
+            verified=len(memory["runs"]),
+            unverified=memory["unverified"],
+            recent=memory["runs"][-5:],
+            regressions=memory["regressions"][-5:],
+            total_regressions=len(memory["regressions"]),
+        )
         candidates = []
         if (project / "testos.json").is_file():
             candidates.append("review_local_plan")
@@ -331,7 +355,10 @@ def draft_export(reference: str, actual: str, key: str, connection: Path | None 
 
 
 def setup(
-    project: Path | None = None, connection: Path | None = None, wizard: bool = False
+    project: Path | None = None,
+    connection: Path | None = None,
+    wizard: bool = False,
+    origin: str = "",
 ) -> None:
     """Create a reusable connection outside PROJECT. Omit --project for a local CSV demo."""
     try:
@@ -341,6 +368,18 @@ def setup(
         link = operator(root)
         if project and project.resolve() != link.project:
             raise ValueError("Different project")
+        if origin:
+            from .quick_performance import local_path
+
+            local_path(origin)
+            if "/" in origin.removeprefix("http://"):
+                raise ValueError("Supply a local origin without a path")
+            target = root / "target.json"
+            entry = dict(connection=link.pin, origin=origin)
+            if not target.exists():
+                write(target, entry)
+            elif read(target) != entry:
+                raise ValueError("Create a new link to change origins")
         snippets = root
         if installed_launcher() and "TestOS-MCP.exe" not in (root / CLIENTS["codex"]).read_text(
             "utf8"
@@ -395,23 +434,34 @@ def setup(
 
 
 def publish(
-    link: Connection, plan: Path | None, retry: bool, pin: str | None, confirm: bool
+    link: Connection,
+    plan: Path | None,
+    retry: bool,
+    pin: str | None,
+    confirm: bool,
+    *,
+    source: agent_kit.Session | None = None,
 ) -> Row:
     old = link.active()
     previous = None
     parent = None
     if old and old.status()["state"] in {"AVAILABLE", "CLAIMED_UNKNOWN"}:
         raise ValueError("Another attempt is pending")
+    if source is not None and not retry:
+        raise ValueError("Regression requires the frozen check")
     if retry:
-        if not old or old.result()["state"] != "COMPLETED":
+        base = source or old
+        if not base or base.root.parent != link.root or base.result()["state"] != "COMPLETED":
             raise ValueError("No completed run")
-        plan = Path(old.ticket["plan"])
-        previous = old.folder
-        parent = old.result()["receipt"]
+        plan = Path(base.ticket["plan"])
+        previous = base.folder
+        parent = base.result()["receipt"]
     plan = plan.absolute() if plan else link.project / "testos.json"
     if plan.parent != link.project or plan.resolve(strict=True) != plan:
         raise ValueError("Plan outside project")
     ident = fingerprint([link.pin, old.grant if old else None, str(plan), retry])
+    if source:
+        ident = fingerprint([ident, source.grant])
     folder = link.root / ident
     if pin is None:
         preview = agent_kit.issue(plan, folder, None, previous, parent)

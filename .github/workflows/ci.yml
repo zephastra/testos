@@ -15,6 +15,26 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  logical-snapshots:
+    name: Logical snapshots on PostgreSQL and MySQL
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          python-version: "3.12"
+          enable-cache: true
+      - run: uv sync --all-packages --dev --extra mcp
+      - name: Read bounded projections from isolated database copies
+        env:
+          TESTOS_CHECK_DOCKER: "1"
+        run: |
+          docker pull postgres:18-alpine
+          uv run --no-sync python scripts/check-relational.py postgresql postgres:18-alpine
+          docker pull mysql:8.4
+          uv run --no-sync python scripts/check-relational.py mysql mysql:8.4
+
   gui-browser:
     name: Local GUI browser integration
     runs-on: ubuntu-latest

@@ -123,14 +123,12 @@ def test_signature_before_start_and_busy(release, monkeypatch, tmp_path):
     assert started[1][1:] == ["--rollback", "1"]
 
 
-def test_fallback_and_invalid_feed(release, monkeypatch):
+def test_github_only_and_invalid_feed(release, monkeypatch):
     monkeypatch.setattr(app, "latest", fetch_latest)
     _, sign, _ = release
     chosen = sign()
 
     def get(url, limit):
-        if url == app.FEED:
-            raise httpx.ConnectError("offline")
         if "api.github.com" in url:
             return json.dumps(
                 [

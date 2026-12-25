@@ -29,11 +29,15 @@ def request(ticket: Row) -> AgentActionRequest:
 
 
 def runner(kind: str) -> Any:
+    if kind == "trace-check/1":
+        from . import trace_check
+
+        return trace_check
     if kind == "agent-plan/1":
         from . import agent_plan
 
         return agent_plan
-    if kind in ("state-check/1", "state-check/2"):
+    if kind in ("state-check/1", "state-check/2", "state-check/3"):
         return state_check
     if kind == "data-check/1":
         return data_check
@@ -157,6 +161,8 @@ def public(report: Row) -> Row:
             i for i, check in enumerate(facts["checks"], 1) if check["passed"] is not True
         ]
     result.update(state_counts(facts))
+    if "trace" in facts:
+        result["trace"] = facts["trace"]
     if "batch" in facts:
         result["batch"] = facts["batch"]
     if "replay" in facts:
@@ -276,7 +282,8 @@ async def serve(session: "Session | Connection") -> None:
         )
         descriptions["propose_test_plan"] = (
             "Choose an objective and optionally an observed GET number from the user's goal. "
-            "Read missing inputs and review rules for testos draft-plan. Cannot execute or approve."
+            "For a selection ask the operator to preview testos review-plan. Otherwise ask for "
+            "missing inputs for testos draft-plan. Cannot execute or approve."
         )
         descriptions["list_capabilities"] = "List local methods, detected dependencies and limits."
         descriptions["analyze_changes"] = (

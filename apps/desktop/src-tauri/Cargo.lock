@@ -3265,7 +3265,7 @@ dependencies = [
 
 [[package]]
 name = "testos-desktop"
-version = "0.2.0-alpha.2"
+version = "0.2.0-alpha.3"
 dependencies = [
  "rfd",
  "serde_json",

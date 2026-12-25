@@ -1,8 +1,18 @@
 # TestOS 实现状态
 
+<a id="w4-project-history"></a>
+
+### 2026-12-25 · W4.P3 / P5 / P7 / P9 与 W4.EXT · 受审选择和历史复用
+
+仅开发分支，见[使用说明](agent-kit.md)与[兼容边界](adr/0077-verifiable-project-history.md)。在 Windows x64 上用一个本机接口、两份客户端配置与实际 stdio 连接，核对生成草案、操作员确认、类型失败、独立批准复测、重新连接读取历史。按项目连接派生回归项，重用前复核原始证据和规则。没有启动收费模型或真实 WorkBuddy、OpenClaw 账户会话。
+
+在断网容器中分别验证 PostgreSQL 18 和 MySQL 8.4 的两表导出。相同数据两次一致，改变一行高精度小数，两次实库试验各识别一条变化。验证范围为声明的列。离线检查队列时限、重复结果、进程采样、退出码、残留数量和性能基线，未接管主机进程或消息队列。测试记录位于 `work/w108` 的 postgres.log、mysql.log、combined.log、alltarget.log、mypy.log、default.log。默认套件 1045 通过、231 跳过、1 条警告，另跑包含 Chromium、k6 的 30 项专项全部通过，两组有重叠。
+
 <a id="w4-desktop-updates"></a>
 
 ### 2026-12-25 · W4.UI / P7 · Windows 个人版更新
+
+[alpha.2](https://github.com/zephastra/testos/releases/tag/v0.2.0-alpha.2) 已按合并点 d273b83 发布，主分支六项 CI 通过。以校验过的 alpha.1 原 ZIP 演练安装、切换至 alpha.2、回退、再次切换和保留用户文件。公开安装包 217651712 字节已回下载并验签核对。见 `work/w107/upgrade-result.txt` 和 `work/w107/live.log`。按用户选择不更改官网，已发布客户端从官网 404 转到 GitHub，后续开发版直接使用 GitHub。
 
 alpha.2 候选版沿用现有安装器，[更新与回退](adr/0076-desktop-updates.md)只在安装版切换。alpha.1 首次需要手动安装。连接向导保留旧配置，提供固定入口片段。设置支持每日检查、手动检查、稍后提醒、可选后台下载与确认后安装。仅 Alpha。官网清单需要独立运维发布，GitHub 预发布清单为后备来源。
 
