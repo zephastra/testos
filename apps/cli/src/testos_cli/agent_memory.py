@@ -24,7 +24,15 @@ def identity(record: Row) -> str:
     # The candidate and its receipt change after a fix. Criteria and environment stay fixed.
     fields = (
         ("format", "project", "spec", "order", "pins")
-        if record["format"] in {"agent-plan/1", "agent-plan/2", "agent-plan/3", "agent-plan/4"}
+        if record["format"]
+        in {
+            "agent-plan/1",
+            "agent-plan/2",
+            "agent-plan/3",
+            "agent-plan/4",
+            "agent-plan/5",
+            "agent-plan/6",
+        }
         else ("format", "criteria")
     )
     return fingerprint({key: record[key] for key in fields})
@@ -119,6 +127,8 @@ def location(report: Row) -> Row:
             [k for k in ("missing_effects", "unexpected_effects", "wrong_operation") if row.get(k)]
             for row in detail["differences"]
         ]
+    if "failed_limits" in detail:
+        output["failed_limits"] = detail["failed_limits"]
     if "observations" in detail:
         output["delivery_failures"] = [
             k
@@ -137,6 +147,28 @@ def location(report: Row) -> Row:
         elif stage["kind"] == "project":
             output["cases"] = stage["failed_cases"]
     return output
+
+
+def defect_history(runs: list[Row], assets: list[Row]) -> list[Row]:
+    """Recognize the same pinned test across different subsets and subsequent commits."""
+    repaired = {a["failure"]: a for a in assets}
+    groups: dict[str, Row] = {}
+    for run in runs:
+        for key in run.get("failed_test_ids", []):
+            item = groups.setdefault(
+                key, dict(id=key, occurrences=0, first=run["receipt"], reopened=0, verified_fixes=0)
+            )
+            fix = repaired.get(run["receipt"])
+            if item.get("state") == "verified_retest":
+                item["reopened"] += 1
+            item.update(
+                latest=run["receipt"],
+                occurrences=item["occurrences"] + 1,
+                state="verified_retest" if fix else "needs_review",
+            )
+            if fix:
+                item.update(asset=fix["id"], verified_fixes=item["verified_fixes"] + 1)
+    return sorted(groups.values(), key=lambda r: (r["state"] != "needs_review", -r["occurrences"]))
 
 
 def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
@@ -179,6 +211,16 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
         )
         if report["gate"] == "BLOCK":
             item_report["location"] = location(report)
+            if record["format"] == "agent-plan/5":
+                tests = record["pins"]["project"]["suite"]["test_hashes"]
+                names = sorted(tests)
+                item_report["failed_test_ids"] = sorted(
+                    {
+                        fingerprint([link.pin, names[i - 1], tests[names[i - 1]]])
+                        for failure in stages[0]["failures"]
+                        for i in failure["test_indices"]
+                    }
+                )
         if record["format"] == "agent-plan/3" and item_report["category"] == "recovery_required":
             from .flow_observer import confirmed
 
@@ -231,6 +273,7 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
         previous[report["receipt"]] = item_report
     return dict(
         runs=runs,
+        project_defects=defect_history(runs, list(assets.values())),
         failure_patterns=failure_patterns(runs, list(assets.values())),
         regressions=list(assets.values()),
         unverified=skipped,

@@ -14,6 +14,7 @@ def registry() -> CapabilityRegistry:
     from . import (
         async_method,
         async_observation,
+        brokers,
         concurrent_method,
         consistency_method,
         file_checks,
@@ -36,6 +37,8 @@ def registry() -> CapabilityRegistry:
     drivers = file_checks.catalog(b"")
     legacy: dict[str, str | None] = {
         "project": "project",
+        "change_selection": "changes",
+        "requirement_selection": "requirement",
         "api": "api",
         "managed_api_flow": "flow",
         "browser_discovery": "discover",
@@ -59,6 +62,22 @@ def registry() -> CapabilityRegistry:
     }
     aliases = {"json-records": "json", "csv-export": "csv"}
     return CapabilityRegistry(
+        Capability(
+            "rabbitmq_observer",
+            "observer",
+            "1",
+            "rabbitmq",
+            lambda: brokers.rabbitmq,
+            configured=lambda root: brokers.present(root, "rabbitmq"),
+        ),
+        Capability(
+            "kafka_observer",
+            "observer",
+            "1",
+            "kafka",
+            lambda: brokers.kafka,
+            configured=lambda root: brokers.present(root, "kafka"),
+        ),
         Capability(
             "redis_observer",
             "observer",
@@ -122,9 +141,13 @@ def registry() -> CapabilityRegistry:
 
 
 def describe(root: Path) -> list[dict[str, Any]]:
+    from .observer_plugins import bundled, status
+
+    observers = bundled()
     return [
         dict(
             id=item.id,
+            installation=status(root, item.id) if item.id in observers else "builtin",
             kind=item.kind,
             version=item.version,
             objective=item.objective,
@@ -154,9 +177,51 @@ def suggestions(
         add("project", "detected_tests")
     if inventory["candidate_gets"]:
         add("api", "observed_contract_get")
-    for entry in describe(root):
-        if entry["configured"] and entry["dependency_present"] and entry["objective"]:
+    entries = describe(root)
+    for entry in entries:
+        if (
+            entry["configured"]
+            and entry["dependency_present"]
+            and entry["objective"]
+            and entry["installation"] in ("active", "builtin")
+            and (
+                entry["objective"] not in ("eventual", "queue")
+                or next(d["installation"] for d in entries if d["id"] == "redis_observer")
+                == "active"
+            )
+        ):
             add(entry["objective"], "bound_" + entry["id"])
     if inventory["signals"]["browser_checks"]:
         add("discover", "browser_tool_detected")
+    tools = set(inventory["signals"]["tools"])
+    if tools & {"react", "next", "vue", "svelte", "angular", "nuxt"}:
+        add("discover", "frontend_dependency")
+    if inventory["tests"]:
+        add("changes", "dependency_and_history_analysis")
+        if inventory["rules"]:
+            add("requirement", "local_rule_and_tests")
+    for objective, libraries in {
+        "sequence": {"mysql2", "pymysql", "pg", "psycopg", "postgresql"},
+        "eventual": {"redis", "ioredis"},
+        "rabbitmq": {"amqplib", "pika"},
+        "kafka": {"kafkajs", "kafka-clients", "kafka-python", "confluent-kafka"},
+    }.items():
+        if tools & libraries and any(e.objective == objective for e in registry().entries()):
+            add(objective, "manifest_hint_only")
+            if objective in ("rabbitmq", "kafka", "eventual"):
+                observer = {"eventual": "redis"}.get(objective, objective) + "_observer"
+                options[objective]["installation"] = next(
+                    e["installation"] for e in entries if e["id"] == observer
+                )
+    for item in options.values():
+        basis = item["basis"]
+        item["needs"] = {
+            "discover": ["reviewed_loopback_target"],
+            "api": ["reviewed_loopback_target"],
+            "requirement": ["local_rule_index"],
+            "regression": ["verified_asset_id"],
+        }.get(item["objective"], ["local_profile"] if basis == ["manifest_hint_only"] else [])
+        if item.get("installation", "active") != "active":
+            item["needs"].insert(0, "install_compatible_observer")
+        item["needs"].append("operator_approval")
     return list(options.values())

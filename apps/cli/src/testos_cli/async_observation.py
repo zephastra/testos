@@ -114,6 +114,9 @@ def setup_redis(
 
 def bind(root: Path, mode: Mode) -> Row:
     cfg = configured(root, mode)
+    from .observer_plugins import require
+
+    require(root, "redis_observer")
     names = ["redis_observer", "async_poll"]
     if mode == "queue":
         names.append("queue_delivery")
@@ -131,7 +134,9 @@ def bind(root: Path, mode: Mode) -> Row:
 
 
 def proposal(root: Path, mode: Mode) -> tuple[Row, Row]:
-    if not present(root, mode) or not registry().spec("redis_observer").installed:
+    from .observer_plugins import status
+
+    if not present(root, mode) or status(root, "redis_observer") != "active":
         return dict(
             status="NEEDS_INPUT",
             objective=mode,

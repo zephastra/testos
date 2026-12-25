@@ -135,7 +135,17 @@ def show_scope(review: Row, details: bool) -> None:
     spec = review.get("spec", {})
     flow = spec.get("flow") or spec.get("sequence")
     typer.echo("\n本次执行范围")
-    if mode := spec.get("observation"):
+    if mode := spec.get("broker"):
+        from . import brokers
+
+        cfg_broker = brokers.configured(Path(review["project"]), mode)
+        if fingerprint(cfg_broker.model_dump()) != review["pins"][mode]["profile"]:
+            raise ValueError("Changed broker")
+        typer.echo("本机只读观测，仅核对计数或偏移量。")
+        typer.echo(
+            json.dumps(cfg_broker.model_dump(exclude_none=True, exclude={"user", "password_file"}))
+        )
+    elif mode := spec.get("observation"):
         from .async_observation import configured
 
         cfg = configured(Path(review["project"]), mode)
@@ -219,6 +229,8 @@ def review_next(
             source = assets[reply["asset"]]
             retry = True
         else:
+            if not plan and reply["objective"] in {"changes", "requirement", "rabbitmq", "kafka"}:
+                raise ValueError("Resolve local project scope first")
             if not plan:
                 plan = complete(link, item, reply)
             if not plan.get("flow") and not plan.get("sequence"):
@@ -236,10 +248,13 @@ def review_next(
         verification = preview["verification"]
         if (
             not retry
-            and reply["objective"] in ("eventual", "queue")
+            and reply["objective"] in ("eventual", "queue", "rabbitmq", "kafka")
             and verification["pins"][reply["objective"]] != reply["scope"]
         ):
             raise ValueError("Proposed observation changed")
+        if not retry and reply["objective"] in ("changes", "requirement"):
+            if verification["subject"]["suite"] != reply["scope"]:
+                raise ValueError("Changed test selection")
         show_scope(verification, details)
         typer.echo("助手可读取检查状态、差异位置和凭据摘要。")
         typer.confirm("仅批准本次执行，十分钟内有效？", default=False, abort=True)

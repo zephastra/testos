@@ -45,11 +45,14 @@ PROPOSAL = dict(
                 ),
                 "flow",
                 "regression",
+                "requirement",
+                "changes",
                 "discover",
                 "expand",
                 "interact",
             ],
         ),
+        rule=dict(type="integer", minimum=1, maximum=100),
         parallel_step=dict(type="integer", minimum=1, maximum=8),
         get_step=dict(type="integer", minimum=1, maximum=8),
         operations=dict(
@@ -327,17 +330,27 @@ def selection(
     operations: list[int] | None = None,
     asset: str | None = None,
     parallel_step: int | None = None,
+    rule: int | None = None,
 ) -> tuple[Row, Row]:
     """Resolve only the local operator's reviewed origin. Never expose routes over stdio."""
     root = link.bound_project()
     step = get_step
     if (
-        (asset is not None and objective != "regression")
+        (rule is not None and objective != "requirement")
+        or (asset is not None and objective != "regression")
         or (operations is not None and objective not in ("flow", "sequence"))
         or (parallel_step is not None and objective != "sequence")
         or (step is not None and objective not in {"api", "web"})
     ):
         raise ValueError("Unrelated arguments")
+    if objective in ("changes", "requirement"):
+        from .project_scope import draft as scoped_draft
+
+        return scoped_draft(link, objective, rule)
+    if objective in ("rabbitmq", "kafka"):
+        from .brokers import proposal as broker_proposal
+
+        return broker_proposal(root, "rabbitmq" if objective == "rabbitmq" else "kafka")
     if objective in ("queue", "eventual"):
         from .async_observation import proposal as observation_proposal
 

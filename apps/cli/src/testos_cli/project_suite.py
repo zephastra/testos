@@ -19,9 +19,7 @@ Record = dict[str, Any]
 
 # A test directory also contains setup files and fixtures. Do not schedule those
 # or a different framework's specs as standalone Node test programs.
-NODE_IMPORT = re.compile(
-    rb"""\b(?:from\s*|(?:import|require)\s*\(\s*)['"]node:test['"]"""
-)
+NODE_IMPORT = re.compile(rb"""\b(?:from\s*|(?:import|require)\s*\(\s*)['"]node:test['"]""")
 
 
 def prepare(row: Record, files: dict[str, bytes]) -> Record:
@@ -31,9 +29,11 @@ def prepare(row: Record, files: dict[str, bytes]) -> Record:
     unmatched_node = 0
     cases: list[Record] = []
     selected = set(impact["selected"])
-    node_pin = node_selection()[1] if any(
-        Path(t).suffix in runtime_review.SUFFIXES for t in selected
-    ) else None
+    node_pin = (
+        node_selection()[1]
+        if any(Path(t).suffix in runtime_review.SUFFIXES for t in selected)
+        else None
+    )
     options = suite_options(files[SUITE_CONFIG]) if SUITE_CONFIG in files else {}
     for name in sorted(set(options) - set(row["tests"])):
         gaps.append("未识别配置的测试入口 · " + name)
@@ -157,11 +157,18 @@ def execute(
         raise ValueError("空计划或计划已变化")
     files: dict[str, bytes] = {}
     runtime = plan.get("runtime") or {}
-    row = inspect(root, plan["base"] or "HEAD", inventory=files, python=runtime.get("override"))
-    if prepare(row, files) != plan:
+    if "focus" in plan:
+        from .project_scope import Focus, build
+
+        current = build(root, Focus.model_validate(plan["focus"]), files)
+        priority = []
+    else:
+        row = inspect(root, plan["base"] or "HEAD", inventory=files, python=runtime.get("override"))
+        current = prepare(row, files)
+        priority = row["impact"]["history_first"]
+    if current != plan:
         raise ValueError("文件、选择范围或执行器已变化，请重新审查")
     outcomes: list[Record] = []
-    priority = row["impact"]["history_first"]
     for c in sorted(plan["cases"], key=lambda c: c["test"] not in priority):
         test = c["test"]
         driver = c["driver"]

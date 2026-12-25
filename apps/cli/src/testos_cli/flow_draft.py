@@ -211,7 +211,9 @@ def proposal(
         engine = "sqlite"
         descriptor = ""
         if flow_observer.registered(link.project):
+            from .observer_plugins import require
             cfg = flow_observer.configured(link.project, origin or None)
+            require(link.project,cfg.engine+"_live_projection")
             descriptor = fingerprint(cfg.model_dump())
             engine = cfg.engine
         return dict(

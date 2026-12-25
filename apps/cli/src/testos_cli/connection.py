@@ -68,7 +68,11 @@ def explain(report: Row) -> Row:
         if stage["gate"] in ("PASS", "NOT_RUN"):
             continue
         detail: Row = dict(method=kind, category="incomplete_evidence", unrun=unrun)
-        if kind in ("queue", "eventual"):
+        if kind in ("rabbitmq", "kafka"):
+            detail.update(reason=stage["reason"], failed_limits=stage["failed_limits"])
+            if stage["gate"] == "BLOCK":
+                detail["category"] = "broker_threshold"
+        elif kind in ("queue", "eventual"):
             detail.update(reason=stage["reason"], observations=stage["observations"])
             if stage["gate"] == "BLOCK":
                 detail["category"] = "delivery_mismatch"
@@ -100,6 +104,8 @@ def explain(report: Row) -> Row:
                     )
                     break
         elif kind == "project":
+            if "failures" in stage:
+                detail["failure_positions"] = stage["failures"]
             detail["category"] = "failed_test" if stage["failed_cases"] else "incomplete_suite"
         elif kind == "ui":
             detail["category"] = (
@@ -165,6 +171,11 @@ def guidance(report: Row) -> Row:
             f"Inspect {diagnostic['method']} evidence for {diagnostic['category']}. "
             "Fix the implementation, preserve the checks, then ask for testos recheck --confirm."
         )
+    if diagnostic.get("failure_positions"):
+        action = (
+            "Inspect the repeated assertion and observed dependencies. The operator can "
+            "resolve local paths with testos repair-context. Preserve tests and request a recheck."
+        )
     if diagnostic.get("method") == "flow":
         if diagnostic["category"] == "recovery_required":
             action = (
@@ -206,16 +217,17 @@ class Connection:
         operations: list[int] | None = None,
         asset: str | None = None,
         parallel_step: int | None = None,
+        rule: int | None = None,
     ) -> Row:
         from .agent_proposal import selection
 
-        return selection(self, objective, get_step, operations, asset, parallel_step)[0]
+        return selection(self, objective, get_step, operations, asset, parallel_step, rule)[0]
 
     def analyze_changes(self) -> Row:
         from .agent_memory import recommend
         from .project_center import analyze
 
-        changes = analyze(self.bound_project())
+        changes = analyze(self.bound_project(), self)
         changes["regression_review"] = recommend(self, changes)
         return changes
 
@@ -231,6 +243,8 @@ class Connection:
                 "agent-plan/2",
                 "agent-plan/3",
                 "agent-plan/4",
+                "agent-plan/5",
+                "agent-plan/6",
                 "data-check/1",
                 "state-check/1",
                 "state-check/2",
@@ -270,6 +284,7 @@ class Connection:
         inventory["recommended_checks"] = suggestions(project, inventory, memory)
         inventory["history"] = dict(
             verified=len(memory["runs"]),
+            project_defects=memory["project_defects"][:5],
             failure_patterns=memory["failure_patterns"][:5],
             total_patterns=len(memory["failure_patterns"]),
             unverified=memory["unverified"],

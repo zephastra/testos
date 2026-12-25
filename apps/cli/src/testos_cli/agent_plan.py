@@ -13,6 +13,7 @@ from testos_gui.tour import Tour
 from . import (
     api_flow,
     async_observation,
+    brokers,
     flow_observer,
     local_api,
     local_load,
@@ -20,6 +21,7 @@ from . import (
     local_verification,
     managed_sequence,
     professional,
+    project_scope,
     response_records,
     ui_report,
     ui_tour,
@@ -53,7 +55,16 @@ class Load(BaseModel):
 
 class Plan(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    format: Literal["agent-plan/1", "agent-plan/2", "agent-plan/3", "agent-plan/4"]
+    format: Literal[
+        "agent-plan/1",
+        "agent-plan/2",
+        "agent-plan/3",
+        "agent-plan/4",
+        "agent-plan/5",
+        "agent-plan/6",
+    ]
+    broker: brokers.Mode | None = None
+    focus: project_scope.Focus | None = None
     observation: async_observation.Mode | None = None
     project: bool = False
     flow: api_flow.Flow | None = None
@@ -71,6 +82,8 @@ class Plan(BaseModel):
         origins = set()
         if self.format == "agent-plan/1" and (self.flow or self.ui and self.ui.discover):
             raise ValueError("Legacy approvals exclude managed API writes and discovery")
+        if self.broker:
+            stages.append(self.broker)
         if self.observation:
             stages.append(self.observation)
         if self.sequence:
@@ -108,6 +121,10 @@ class Plan(BaseModel):
             stages.append("verification")
         if (
             not stages
+            or (self.format == "agent-plan/6") != bool(self.broker)
+            or (self.broker and (stages != [self.broker] or self.records))
+            or (self.format == "agent-plan/5") != bool(self.focus)
+            or (self.focus and (stages != ["project"] or self.records))
             or (self.format == "agent-plan/4") != bool(self.observation)
             or (self.observation and (stages != [self.observation] or self.records))
             or (self.format == "agent-plan/3") != bool(self.sequence)
@@ -131,6 +148,8 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
     pins: Row = {}
     runtime: Row = {}
     subject: Row = {}
+    if plan.broker:
+        pins[plan.broker] = brokers.bind(root, plan.broker)
     if plan.observation:
         pins[plan.observation] = async_observation.bind(root, plan.observation)
     if plan.sequence:
@@ -140,7 +159,14 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
     if plan.project:
         from . import project_center, project_suite
 
-        key = project_center.inspect(root)["suite"]["id"]
+        if plan.focus:
+            files: dict[str, bytes] = {}
+            scoped = project_scope.build(root, plan.focus, files)
+            project_suite.persist(root, scoped)
+            key = fingerprint(scoped)
+            subject["file_hashes"] = project_scope.hashes(files)
+        else:
+            key = project_center.inspect(root)["suite"]["id"]
         suite = project_suite.checked_suite(root, key)
         if len(suite["cases"]) > 64:
             raise ValueError("Narrow this project suite")
@@ -175,7 +201,11 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
         project=str(root),
         spec=plan.model_dump(
             mode="json",
-            exclude={k for k in ("flow", "sequence", "observation") if getattr(plan, k) is None},
+            exclude={
+                k
+                for k in ("flow", "sequence", "observation", "focus", "broker")
+                if getattr(plan, k) is None
+            },
         ),
         order=order,
         pins=pins,
@@ -187,6 +217,10 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
 
 def execute(root: Path, folder: Path, kind: str, plan: Plan, record: Row, runtime: Row) -> Row:
     pin = record["pins"][kind]
+    if plan.broker and kind == plan.broker:
+        counters = brokers.run(root, plan.broker, pin)
+        write(folder / (kind + ".json"), counters)
+        return dict(sha=fingerprint(counters))
     if plan.observation and kind == plan.observation:
         observed_batch = async_observation.run(root, plan.observation, pin)
         write(folder / (kind + ".json"), observed_batch)
@@ -237,7 +271,7 @@ def execute(root: Path, folder: Path, kind: str, plan: Plan, record: Row, runtim
 def observed(root: Path, folder: Path, kind: str, plan: Plan, record: Row, ref: Row) -> Row:
     pin = record["pins"][kind]
     sha = ref["sha"]
-    if kind in {"flow", "api", "queue", "eventual"}:
+    if kind in {"flow", "api", "queue", "eventual", "rabbitmq", "kafka"}:
         data = read(folder / (kind + ".json"))
         if fingerprint(data) != sha:
             raise ValueError("Stage observations changed")
@@ -297,7 +331,9 @@ def observed(root: Path, folder: Path, kind: str, plan: Plan, record: Row, ref: 
 
 def summarize(kind: str, data: Row, plan: Plan) -> Row:
     out: Row = dict(kind=kind, gate=data["gate"])
-    if kind in ("eventual", "queue"):
+    if kind in ("rabbitmq", "kafka"):
+        out.update({k: data[k] for k in ("reason", "observations", "failed_limits")})
+    elif kind in ("eventual", "queue"):
         out.update(
             {k: data[k] for k in ("reason", "observations", "samples", "elapsed_ms") if k in data}
         )
@@ -386,7 +422,15 @@ def collect(folder: Path, record: Row, plan: Plan, refs: Row, runtime: Row | Non
         if runtime is not None:
             refs[kind] = execute(root, folder, kind, plan, record, runtime)
         data = observed(root, folder, kind, plan, record, refs[kind])
-        stages.append(summarize(kind, data, plan))
+        summary = summarize(kind, data, plan)
+        if plan.focus:
+            from .repair_context import positions
+
+            summary["failures"] = positions(data, record["pins"]["project"]["suite"])
+            summary["scope"] = plan.focus.mode
+            summary["tests_selected"] = len(plan.focus.tests)
+            summary["tests_total"] = len(record["pins"]["project"]["suite"]["test_hashes"])
+        stages.append(summary)
         gate = data["gate"]
         if gate not in ("PASS", "BLOCK", "INCONCLUSIVE"):
             raise ValueError("Invalid outcome")

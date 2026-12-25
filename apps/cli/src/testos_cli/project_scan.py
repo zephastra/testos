@@ -307,6 +307,22 @@ def scan(
                     "next",
                     "spring-boot",
                     "express",
+                    "angular",
+                    "svelte",
+                    "nuxt",
+                    "mysql2",
+                    "pymysql",
+                    "psycopg",
+                    "postgresql",
+                    "pg",
+                    "ioredis",
+                    "redis",
+                    "amqplib",
+                    "pika",
+                    "kafkajs",
+                    "kafka-python",
+                    "confluent-kafka",
+                    "kafka-clients",
                 ):
                     if re.search(r"(?<![\w-])" + dep + r"(?![\w-])", text, re.I):
                         tools.add(dep)

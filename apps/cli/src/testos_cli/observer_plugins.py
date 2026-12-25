@@ -1,0 +1,155 @@
+"""Operator-owned project installations of trusted, bundled observer plugins."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+from typing import Any, Literal
+from uuid import uuid4
+
+import typer
+from pydantic import Field
+
+from .local_retest import read, write
+from .project_history import home
+from .project_scan import fingerprint
+from .state_check import ERRORS, Strict
+
+Row = dict[str, Any]
+# Pre-existing observers stay active for legacy plans unless explicitly disabled.
+LEGACY = {"redis_observer", "postgresql_live_projection", "mysql_live_projection"}
+
+
+class Install(Strict):
+    state: Literal["active", "disabled", "removed"]
+    version: str = Field(pattern=r"^[0-9]{1,5}$")
+    protocol: Literal["observer/1"] = "observer/1"
+
+
+class Slot(Strict):
+    project: str
+    plugin: str
+    current: Install
+    previous: Install | None = None
+
+
+def bundled() -> dict[str, str]:
+    from .capability_catalog import registry
+
+    return {s.id: s.version for s in registry().entries() if s.factory and s.kind == "observer"}
+
+
+def location(root: Path, name: str) -> Path:
+    if name not in bundled():
+        raise ValueError("Only trusted observers are installable")
+    path = home(root) / "observers" / (name + ".json")
+    if path.resolve() != path or path.is_relative_to(root.resolve()):
+        raise ValueError("Keep installation state outside project")
+    return path
+
+
+def load(root: Path, name: str) -> Slot:
+    path = location(root, name)
+    pin = fingerprint(str(root.resolve()))
+    if not os.path.lexists(path):
+        return Slot(
+            project=pin,
+            plugin=name,
+            current=Install(state="active" if name in LEGACY else "removed", version="1"),
+        )
+    slot = Slot.model_validate(read(path))
+    if slot.project != pin or slot.plugin != name:
+        raise ValueError("Installation does not belong to project")
+    return slot
+
+
+def status(root: Path, name: str) -> str:
+    from .capability_catalog import registry
+
+    try:
+        cfg = load(root, name).current
+        if cfg.state != "active":
+            return cfg.state
+        spec = registry().spec(name)
+        if cfg.version != spec.version or spec.version != "1":
+            return "incompatible"
+        if not spec.installed:
+            return "missing_dependency"
+        return "active"
+    except ERRORS:
+        return "invalid"
+
+
+def require(root: Path, name: str) -> None:
+    if status(root, name) != "active":
+        raise ValueError("Observer not active or incompatible")
+
+
+def manage(root: Path, action: str, name: str, version: str | None = None) -> Row:
+    from .capability_catalog import registry
+
+    path = location(root, name)
+    if version is not None and action != "install":
+        raise ValueError("Version is only for install")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lock = path.with_suffix(".lock")
+    lock.mkdir()
+    try:
+        slot = load(root, name)
+        old = slot.current
+        if action == "install":
+            new = Install(state="active", version=version or bundled()[name])
+        elif action == "enable" and old.state == "disabled":
+            new = old.model_copy(update={"state": "active"})
+        elif action == "disable" and old.state == "active":
+            new = old.model_copy(update={"state": "disabled"})
+        elif action == "remove" and old.state != "removed":
+            new = old.model_copy(update={"state": "removed"})
+        elif action == "rollback" and slot.previous:
+            new = slot.previous
+        else:
+            raise ValueError("Unsupported transition")
+        if new.state == "active":
+            if new.version != "1":
+                raise ValueError("Unsupported protocol")
+            registry().resolve(name, "observer", new.version)
+        if old != new or not path.exists():
+            slot.current, slot.previous = new, old
+            tmp = path.with_name(uuid4().hex + ".tmp")
+            write(tmp, slot.model_dump())
+            tmp.replace(path)
+        return dict(id=name, version=new.version, state=status(root, name), execution="NOT_RUN")
+    finally:
+        lock.rmdir()
+
+
+def plugins(
+    action: str = typer.Argument("list"),
+    name: str = typer.Argument(""),
+    connection: Path | None = None,
+    version: str | None = None,
+) -> None:
+    """list, doctor, install, disable, enable, remove or rollback a bundled observer."""
+    from .capability_catalog import describe
+    from .connection import operator
+
+    try:
+        root = operator(connection).bound_project()
+        if action in {"list", "doctor"}:
+            entries = [
+                e for e in describe(root) if e["id"] in bundled() and (not name or e["id"] == name)
+            ]
+            if not entries or version is not None:
+                raise ValueError("Unknown observer")
+            typer.echo(json.dumps(entries))
+            if action == "doctor" and any(
+                e["installation"] in ("invalid", "incompatible", "missing_dependency")
+                or (e["installation"] == "active" and not e["configured"])
+                for e in entries
+            ):
+                raise typer.Exit(2)
+            return
+        typer.echo(json.dumps(manage(root, action, name, version)))
+    except ERRORS as exc:
+        raise typer.BadParameter("Check the bundled ID, state, dependency and version.") from exc

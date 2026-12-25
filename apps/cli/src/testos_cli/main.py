@@ -17,6 +17,7 @@ from .agent_proposal import draft_plan, review_plan
 from .agent_review import review_next
 from .async_observation import setup_redis
 from .autonomous import register_flow
+from .brokers import setup_broker
 from .browser_case import (
     browser_history,
     browser_plan,
@@ -43,8 +44,11 @@ from .local_plan import plan_local
 from .local_retest import approve_retest, retest_local, retest_status
 from .local_series import series_result
 from .local_verification import verification_result, verify_local
+from .observer_plugins import plugins
 from .project_commands import register_center
+from .project_scope import plan_project
 from .relational_snapshot import snapshot_sql
+from .repair_context import repair_context
 from .review import register_review
 from .runtime_commands import register_runtime
 from .spa import spa_result
@@ -102,6 +106,7 @@ app.command("spa-scope")(spa_scope)
 app.command("spa-start")(spa_start)
 app.command("spa-agent")(spa_agent)
 app.command("file-plugins")(file_plugins)
+app.command("plugins")(plugins)
 app.command("data-check")(data_check)
 app.command("data-agent")(data_agent)
 app.command("data-result")(data_result)
@@ -114,6 +119,8 @@ app.command("setup")(setup)
 app.command("check-connection")(check_connection)
 app.command("draft-export")(draft_export)
 app.command("draft-plan")(draft_plan)
+app.command("plan-project")(plan_project)
+app.command("repair-context")(repair_context)
 app.command("review-plan")(review_plan)
 app.command("review-next")(review_next)
 app.command("project-history")(agent_history)
@@ -132,6 +139,7 @@ app.command("form-check")(form_check)
 app.command("form-result")(form_result)
 app.command("confirm-recovery")(confirm_recovery)
 app.command("setup-redis")(setup_redis)
+app.command("setup-broker")(setup_broker)
 app.command("setup-observer")(setup_observer)
 app.command("fixture-copy")(fixture_copy)
 app.command("fixture-reset")(fixture_reset)

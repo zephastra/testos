@@ -135,6 +135,8 @@ def setup_observer(
 
 
 def reader(cfg: Observer) -> Any:
+    from .observer_plugins import require
+    require(Path(cfg.project),cfg.engine+"_live_projection")
     return registry().resolve(cfg.engine + "_live_projection", "observer")
 
 

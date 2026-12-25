@@ -93,7 +93,9 @@ def validate(flow: Sequence, keys: Fields, types: Row) -> None:
 
 
 def configuration(root: Path, flow: Sequence) -> remote.Observer:
+    from .observer_plugins import require
     cfg = remote.configured(root, flow.origin)
+    require(root,cfg.engine+"_live_projection")
     if cfg.engine != flow.observer:
         raise ValueError("Observer mismatch")
     return cfg

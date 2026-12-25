@@ -33,7 +33,14 @@ def runner(kind: str) -> Any:
         from . import trace_check
 
         return trace_check
-    if kind in {"agent-plan/1", "agent-plan/2", "agent-plan/3", "agent-plan/4"}:
+    if kind in {
+        "agent-plan/1",
+        "agent-plan/2",
+        "agent-plan/3",
+        "agent-plan/4",
+        "agent-plan/5",
+        "agent-plan/6",
+    }:
         from . import agent_plan
 
         return agent_plan
@@ -80,7 +87,14 @@ def issue(
             previous=str(previous) if previous else None,
             previous_sha=previous_sha,
         )
-        if preview["format"] in {"agent-plan/1", "agent-plan/2", "agent-plan/3", "agent-plan/4"}:
+        if preview["format"] in {
+            "agent-plan/1",
+            "agent-plan/2",
+            "agent-plan/3",
+            "agent-plan/4",
+            "agent-plan/5",
+            "agent-plan/6",
+        }:
             ticket["methods"] = preview["order"]
         pin = agent_request_hash(request(ticket))
         if approve is None:
@@ -282,7 +296,9 @@ async def serve(session: "Session | Connection") -> None:
         )
         descriptions["propose_test_plan"] = (
             "Choose an objective and optionally an observed GET number from the user's goal. "
+            "Use changes for affected tests or requirement with a 1-based local rule index. "
             "Use flow to inspect an API catalog, then choose ordered operation numbers. "
+            "Use rabbitmq for queue counters or kafka for one partition and optional lag. "
             "Use queue for a configured Redis completion log or eventual for a state change. "
             "For live PostgreSQL/MySQL or concurrent writes use sequence. Read its catalog "
             "and candidates, choose operations and optionally a 1-based parallel_step "
