@@ -1,12 +1,20 @@
 # TestOS · Windows x64 个人实验版
 
-目的很简单。让开发助手用同一份独立预期发现两条错误数据，修正候选输出，再用原计划复测。第一次建议只用随附的虚构样例。这个流程无需 TestOS 账号或单独的模型密钥。开发助手本身可能使用账号额度。
+目的很简单。让开发助手用同一份独立预期发现两条错误数据，修正候选输出，再用原计划复测。第一次建议在连接向导里创建一份独立的虚构 CSV 样例。便携包根目录只保留启动入口、说明和三个运行目录。这个流程无需 TestOS 账号或单独的模型密钥。开发助手本身可能使用账号额度。
 
 ## alpha.4 本地候选的审核入口
 
 在默认连接下，请助手用 TestOS 提出测试计划。使用 Windows 开始菜单中的 **TestOS Review**，或双击便携目录中的 **TestOS-Review.cmd**，检查建议并按提示确认。无需复制选择编号。保存计划不会自动运行。批准后请助手重新核对授权，再执行一次。修复后让助手申请复测，再次打开审核入口。
 
-独立连接目录用 `testos review-next --connection <连接目录>`。接口序列可使用受管 SQLite，或绑定本机 PostgreSQL、MySQL 只读观察账号。外部数据库由操作者恢复并确认。异步检查支持本机 Redis 合成状态和消息回执，须事先通过 testos setup-redis 绑定。服务必须由你确认连接到专用副本，且没有其他外部副作用。浏览器探索及可恢复控件检查需逐轮批准。详细步骤见仓库 docs/agent-kit.md。回退到 alpha.3 前请结束测试并保留原连接和凭据。alpha.3 无法读取 v2 到 v4 的计划。
+独立连接目录用 `testos review-next --connection <连接目录>`。接口序列可使用受管 SQLite，或绑定本机 PostgreSQL、MySQL 只读观察账号。外部数据库由操作者恢复并确认。异步检查支持本机 Redis 合成状态和消息回执，须事先通过 testos setup-redis 绑定。服务必须由你确认连接到专用副本，且没有其他外部副作用。浏览器探索及可恢复控件检查需逐轮批准。详细步骤见仓库 docs/agent-kit.md。回退到 alpha.3 前请结束测试并保留原连接和凭据。alpha.3 无法读取 v2 到 v6 的计划。清理版将内部文件移至 resources，请整包解压到新目录，避免覆盖旧版。
+
+### 按需求或变更复测
+
+对已连接的可信项目运行 `testos plan-project` 查看本地需求编号。使用 `testos plan-project --rule 1 --save` 或 `testos plan-project --changes --save` 生成独立计划，使用 `testos approve --plan <计划文件路径> --confirm` 核对范围。也可让助手提议 requirement 或 changes，再用 TestOS Review 审核。遇到失败可用 `testos repair-context` 查看本地线索。只运行已选中的现有测试，未选范围不作结论。
+
+### 只读观察插件
+
+`testos plugins list` 查看当前项目，`testos plugins install kafka_observer --version 1` 或 `testos plugins install rabbitmq_observer --version 1` 安装随包提供的观察器。使用 `testos setup-broker <项目外私有配置文件>` 绑定本机隔离副本，核对阈值后另行批准。插件只读取队列计数或分区偏移量。
 
 ## 升级与恢复
 

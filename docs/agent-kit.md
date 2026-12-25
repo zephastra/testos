@@ -2,6 +2,49 @@
 
 操作员在客户端之外批准一次测试。使用可信的本地环境，保护配置和凭据目录，助手不应获得审批终端、测试基准或记录目录的写权限。另见[JSON、CSV、受限 GET 与隔离脚本](extensions.md#data-agent)。
 
+## alpha.4 清理版 · 从需求或改动选择测试
+
+先用 `testos setup --project <可信项目目录>` 建立连接。以下命令默认使用该连接，独立连接需在每一步使用同一个 `--connection <目录>`。自定义 TESTOS_PROJECT_HOME 时还要给助手的本地服务进程配置同一路径，否则无法复核项目证据。
+
+- 让助手调用 `inspect_project`。语言、模块、前后端、数据库和消息客户端的线索来自静态扫描。返回的 recommended_checks 分开列出推荐依据和运营人员仍需提供的条件。依赖名只是提示，实际服务、安装状态、读取权限都需另行核对。
+- 运行 `testos plan-project` 在本机核对需求编号、来源和行号。可要求助手用 `propose_test_plan` 提交 `{"objective":"requirement","rule":1}`，再打开 TestOS Review。助手只收到编号、选中和未选数量及摘要。目标文字与源码留在本地。
+- 没有编号时，可在本地执行 `testos plan-project --goal "credit"` 预览，再加 `--save` 生成新文件，使用 `testos approve --plan <文件路径> --confirm` 逐项审核。目标只做测试文件和直接依赖路径的标识符匹配，包含英文拆词及中文相邻双字。不会据此编造断言或声称已覆盖该业务。无匹配返回 NEEDS_INPUT，请补充现有可执行测试或调整目标。
+- 改动后使用 `testos plan-project --changes` 或助手的 `{"objective":"changes"}`。优先对比本连接最近一次能核验且覆盖全部识别测试的 v5 通过记录。没有该记录时用 Git HEAD。结合依赖、运行观察与既往失败。删除、无法定位、未解析依赖或历史损坏时倾向全量，扫描不完整、历史失败用例已修改、缺少驱动或超过 64 个文件时不生成可运行草案。支持现有 pytest、Node test 和符合原有条件的 Django 组。
+- 每次执行只使用审核过的集合，在临时副本重复两次。临时目录不能阻止项目进程访问本机或网络，请仅批准可信项目。BLOCK 后用 `testos repair-context` 核对本地失败文件、可解析的 pytest 顶层函数定义行和两次都观测到的依赖。这些线索不能单独证明根因。也可指定 `--receipt <原始失败摘要>`。修复后让助手申请复测并重新审核。复测固定原范围。要覆盖其他变化，另起 changes 计划。
+- `testos project-history` 中 project_defects 按连接、测试路径和测试内容摘要归组。使用同一测试文件的不同断言可能合并。修复后再次失败会增加 reopened。regressions 中的 asset 可用于已有 regression 提案。独立运行通过不替代失败记录。
+
+## 随包观察插件
+
+安装是为当前项目启用随包提供的受信实现。不会下载代码或安装服务。状态保存在项目外。PostgreSQL、MySQL 和 Redis 延续原有默认启用状态。RabbitMQ、Kafka 按项目显式安装。配置和授权分别管理，卸载不删除配置或历史。
+
+```text
+testos plugins list
+testos plugins install rabbitmq_observer --version 1
+testos plugins install kafka_observer --version 1
+testos setup-broker <项目外的配置文件>
+testos plugins doctor kafka_observer
+testos plugins disable kafka_observer
+testos plugins enable kafka_observer
+testos plugins remove kafka_observer
+testos plugins rollback kafka_observer
+```
+
+doctor 只检查版本、依赖与本机配置，不连接服务。rollback 交换最近两个安装状态，不恢复业务环境。只支持 observer/1 与当前实现版本 1。禁用、缺依赖、损坏或不兼容时不能发起新观察。旧报告可继续复核。
+
+每个服务单独准备一份私有 JSON。下面是两个独立的合成示例。仅支持 127.0.0.1 上的可销毁副本。仅在获得相应授权时使用。示例阈值需按独立业务预期改写。
+
+```json
+{"mode":"rabbitmq","port":15672,"vhost":"/","name":"fixture-queue","user":"reader","password_file":"C:/LocalOnly/reader.txt","max_ready":0,"max_unacked":0,"min_consumers":1}
+```
+
+RabbitMQ 需已启用管理 HTTP API，专用账号仅获准查看指定队列统计，口令文件在项目外。让助手提出 `{"objective":"rabbitmq"}`。核对待取、未确认和消费者计数，管理统计可能延迟。参见 [RabbitMQ HTTP API](https://www.rabbitmq.com/docs/http-api-reference)。
+
+```json
+{"mode":"kafka","port":9092,"name":"fixture-stream","partition":0,"group":"fixture-reader","max_lag":0,"min_end_offset":2}
+```
+
+Kafka 仅支持本机单节点隔离环境的明文监听端口，目标必须同时能回答该分区和消费组的请求。使用 [ListOffsets v1 和 OffsetFetch v2](https://kafka.apache.org/41/design/protocol/)。可仅检查最小末端偏移量，或成对给出 group 和 max_lag。让助手提出 `{"objective":"kafka"}`。缺少提交位置、位置越界或读不到指标都返回 INCONCLUSIVE。偏移量差不等于成功交付消息数。两种插件均不读取正文、不消费、不确认、不提交偏移量，统计值满足阈值不能证明逐条业务处理正确。
+
 ## alpha.4 本机候选 · 能力发现和 Redis 异步检查
 
 在已经连接的项目里，可以直接对助手说「先列出 TestOS 能做的检查，结合项目和上次的失败告诉我值得跑什么，等我审核」。`list_capabilities` 按注册记录列出能力、对应的提案目标和依赖。依赖可见、项目已绑定、实际运行成功是三个不同状态。空值表示这项元数据未提供或不适用。清单不会连接数据库、启动服务或执行项目代码。
@@ -221,7 +264,7 @@ uv run --no-sync testos setup --project $project --connection $link
 | --- | --- |
 | `inspect_project` | 查看项目、测试、接口候选数 |
 | `list_capabilities` | 查看可选方法、已检测的依赖和上限。运行前重新核对实际引擎 |
-| `analyze_changes` | 相对 HEAD 读取依赖、历史失败和运行观察。无法可靠定位、扫描不全或存在删除时扩大到已识别的全部测试。最多返回 64 条匿名索引，执行选择不按此截断 |
+| `analyze_changes` | 优先对比同一连接最近可核实的完整 v5 通过记录，没有时对比 HEAD。读取依赖、历史失败和运行观察。无法可靠定位、扫描不全或存在删除时扩大到已识别的全部测试。最多返回 64 条匿名索引，执行选择不按此截断 |
 | `propose_test_plan` | 从受限目标和可选 GET 序号生成建议，列出缺项。只读，不写文件 |
 | `inspect_test` | 核对当前审批、方法、有效期和上一轮凭据 |
 | `run_test` | 检查后领取一次授权，再次请求只读结果 |

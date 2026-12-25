@@ -1,5 +1,18 @@
 # TestOS 实现状态
 
+<a id="w4-scoped-checks"></a>
+
+### 2026-12-26 · W4.UI / P3 / P5 / P7 / P9、W4.EXT · 项目回归和观察插件
+
+本机 Windows x64，Python 3.12，WebView2，Podman。见 [决策和回退](adr/0081-project-scope.md)、[操作说明](agent-kit.md)。仅为 dev/next 本地开发候选，未发布或部署。下列 work/w113 证据保存在本机，不随 Git 分发。
+
+- 清理前后便携 ZIP 从 221558521 到 217676624 字节，安装器从 221640704 到 217759232 字节。ZIP 从 4921 到 4797 项。离线 Chromium 约 133.44 MB，Python 运行环境约 79.76 MB，保留。移除了 PythonWin IDE 与帮助文件，保留许可。三组开发样例改由维护脚本在临时目录生成。启动入口和说明保留在根目录，内部文件移至 resources。
+- 安装器内嵌归档与便携 ZIP 的清单和文件内容由 `scripts/check-distribution.py` 核对。参考 `work/w113/final/payload.log`、`candidate/SHA256SUMS.txt`、`installer.log` 和 `upgrade.log`。隔离新装、与既有 alpha.3 ZIP 升级回退、拒绝已修改旧版、卸载保留额外文件均通过。解压后运行 check_native、check_agent_link、check_personal 与 check_alpha 的 code/missing 分支，启动、项目报告、重启和缺依赖提示通过。早期临时样例缩进错误、个人模式自检引用已移除的路径已修复。实际用户目录、线上更新、干净机器和原生选择器未验。
+- `scripts/check-project-agent.py` 用打包解释器、本机生成数据和三个 stdio 配置验证。两模块按一条需求选中一个，错误结果 BLOCK，定位到定义行，修正实现后原计划 PASS。另批准全量通过后修改另一个模块，只选中第 2 项并得到 BLOCK。初次独立进程没有继承自定义历史目录，读取不到失败凭据。明确传递同一个临时目录后通过。记录在 `work/w113/final/project.log`、`project3.log`。单测还覆盖未命中、跨计划再现和改动已失败测试后拒绝复测。匹配局限于标识符，未验证任意自然语言生成新测试或 AI 自动改代码。
+- 现有助手八项工具可发现能力与本地状态。可管理五种随包观察器。Redis、PostgreSQL 18、MySQL 8.4 的隔离检查与旧 CSV 回归由打包环境再次跑通。两库均发现并发后的库存偏差，恢复后按原计划通过。见 `work/w113/final/` 的 package、pg、mysql 和 redis 日志。
+- `scripts/check-brokers.py` 在一次性 RabbitMQ 4 管理版与 Kafka 3.9.1 上验证。RabbitMQ 待取 1 条，分别在上限 0 和 1 的两次独立计划得到 BLOCK 和 PASS，队列未消耗。缺失队列为 INCONCLUSIVE。初次一次性队列创建被拒，改用持久队列。测试中缺失队列名称与错误类别子串重叠，改用独立合成标识后复测。Kafka 连续两次观察末端 2、提交 1、积压 1，均 BLOCK。独立推进至 2 后 PASS。未知分区为 INCONCLUSIVE。仅限队列计数或单机单分区偏移量，见 `work/w113/final/rabbitmq.log` 和 `kafka.log`。
+- 默认 pytest 1113 通过，232 按条件跳过，1 项既有 FastAPI/Starlette 弃用提示。另开 Chromium 与 k6 的相关选择集 84 通过，与默认集有重叠。Ruff、mypy 和离线锁文件核对通过。见 `work/w113/default.log`、`focused.log`、`types.log`。没有调用付费模型、外部开发助手客户端或客户环境。W4.P7 / P9 仍等用户提供独立试用记录和已授权的复现实例，Phase 4 未结项。
+
 <a id="w4-observer-plugins"></a>
 
 ### 2026-12-25 · W4.P3 / P5 / P7 / P9、W4.EXT · 内置能力与异步回执

@@ -6,6 +6,10 @@
 
 ## W4 专业测试
 
+- [x] W4.UI / P7 · [Windows 交付包清理与依赖审核](docs/implementation-status.md#w4-scoped-checks)。本机核对 ZIP、安装器内嵌文件及隔离安装。三组开发样例移出，内部支持文件移至 resources，保留离线浏览器，核对原版升级回退。未发布。
+- [x] W4.P3 / P5 / P7 / P9 · [静态推荐、按需求选测、失败定位、变化回归与历史复用](docs/implementation-status.md#w4-scoped-checks)。限已识别的可信测试与同一连接的核验记录，三种本地协议配置验证。真实客户端另验。
+- [x] W4.EXT · [RabbitMQ 和 Kafka 观察与项目插件管理](docs/implementation-status.md#w4-scoped-checks)。仅限随包受信观察器及本机隔离副本，已核对版本不兼容、停用、移除、回退与保留历史。多节点和第三方代码不在此范围。
+
 - [x] W4.P3 / P5 / P7 / P9、W4.EXT [受信插件、助手发现、异步回执与 alpha.4 候选](docs/implementation-status.md#w4-observer-plugins)。仅覆盖本机隔离验证。旧计划兼容、两种关系库、Redis、项目记忆及安装回退已核对。真实客户端和用户试用仍按下方待验项处理。
 
 - [x] W4.P3 / P5 / P7、W4.EXT [多步与并发接口的实库观察](docs/implementation-status.md#w4-live-sequence)。两种可恢复本机副本、观察者权限、受控失败、恢复重验、同计划复测和三套助手配置的本地协议均已核对。外部试用及首次接入计时仍独立待验。
