@@ -2,6 +2,59 @@
 
 操作员在客户端之外批准一次测试。使用可信的本地环境，保护配置和凭据目录，助手不应获得审批终端、测试基准或记录目录的写权限。另见[JSON、CSV、受限 GET 与隔离脚本](extensions.md#data-agent)。
 
+## 开发分支 · 从项目直接接入助手
+
+下面的入口尚未随公开版本交付。已安装的 alpha.3 仍可使用下文的 setup 向导。用本机开发环境时可以将 `testos` 换成 `uv run --no-sync testos`。以下操作都在可信项目副本中进行。
+
+```powershell
+testos link-client . --client codex
+testos link-client . --client codex --apply
+testos project-profile --project .
+```
+
+- 第一次只预览，确认路径和项目后才加 `--apply`。客户端线索来自命令和用户目录。省略客户端时，只有一个线索才会预选。Codex 默认使用 CODEX_HOME 或用户目录下 .codex 中的 config.toml。OpenClaw 使用 ~/.openclaw/openclaw.json。自定义位置请给出 `--config <文件>`。WorkBuddy 用 `--client workbuddy --config <本机MCP配置.json>`，只支持手填的版本请继续使用 setup。客户端文件放在项目外。不要把用户配置发给模型。
+- 只处理 TOML 或严格 JSON。JSON 会重新排版。连接通过本机 MCP 握手后才写入，保留其他条目。同目录的 .testos-link 后缀文件只保存该条目指纹。切换项目可在新目录重复上述命令。遇到 CONFLICT，核对原有条目与标记，不会覆盖手工配置。修改前建议自行备份客户配置。恢复时移除本次生成的 testos 条目和对应 .testos-link，或恢复配对备份，重载客户端。旧进程需关闭，切换不会撤销旧授权。
+- 安装版沿用稳定启动器。便携版移动或更换解释器后请检查配置。启动失败请检查路径和依赖。已有连接内的片段不匹配时保留记录，使用 setup 复查安装目录。握手只说明本机可以列出工具。真实客户端须在重载后调用 inspect_project 验证。
+- 默认按项目绝对路径分配 ~/.testos/links 下的独立目录。连接目录在命令结果的 connection 中。下文其他命令使用 `--connection <该目录>`。若在 link-client 手动指定了该选项，后续请始终使用相同目录，省略 `--project`。
+
+### 从需求、样本到复测
+
+可以对编程助手说“用 TestOS 检查当前项目中与本次修改相关的行为。先列出测试选择和缺口，等我审核后执行。发现失败先保留证据，再修复实现并申请原计划复测。”
+
+1. 让助手读取 inspect_project 的 guide。根据需求选择 choices 中的 arguments 调用 propose_test_plan。开发助手使用自己的模型。TestOS 不会为此转发代码、调用默认模型或自动授权。
+2. 找不到现有测试时，examples 提供匿名候选编号、语言、参数个数和探针数量。只有一个候选时可以直接提案。多个候选先在本地用 `testos project-profile --project . --details` 查看名称、文件和拟用输入，再提供目标编号。没有合适的目标时请提供可信测试或独立接口契约。
+3. 用 `testos review-next --project .` 查看并确认。样本检查只解释受限的 Python、JavaScript、TypeScript 整数表达式。系统围绕比较常数和零值建议最多 12 个输入，操作者填写独立需求引用以及按顺序排列的 JSON 预期数组。也可提供完整样本，如 `[{"args":[3,4],"expected":7}]`。最多 32 组不重复的公开合成样本。预期仅限整数和布尔值。版本化计划保存在项目目录，禁止填入秘密或私人数据。
+4. 由助手先 inspect_test，再 run_test 和 test_result。失败后助手看到样本编号、类型和数值偏差方向。本地 `testos repair-context --project .` 可查看失败的输入、预期、实际值、目标位置、相关凭据。修复实现后让助手调用 propose_retest，重新审核。reuse 使用当前连接里已核验通过的历史模板，regression 使用有失败和复测记录的资产。每次都要重新授权，修改判据或替换引擎需要新计划。
+
+项目配置按需重建，不另存密钥、审批或整份源码。结果只适用于这些表达式和样本，不能证明应用运行时、所有分支或完整项目正确。多参数输入组合和复杂业务断言需要独立补充。
+
+### 接口与文件
+
+OpenAPI 草案可提取内联 JSON 对象中最多 4 层、共 24 个必填字段的类型，以及数值上下界、字符串长度、数组长度。仍需核对省略项。引用、正则、枚举、数组项、可选字段等不在自动验收范围内。文件快照比较仍覆盖全部获准文件。本地保留前 64 个内容差异的字节长度、首个不同偏移量（从 0 起）及追加、截断或修改类型。助手仅收到数量。不会追踪两次快照之间发生又撤销的修改。
+
+### WebSocket、MongoDB 和 Docker 观察
+
+在独立目录准备一份 JSON 配置，以下每行是一份单独的示例。将容器 ID 替换为本机获准的完整 ID。不要使用生产环境或凭据。
+
+```jsonl
+{"mode":"websocket","port":8090,"path":"/events","fields":{"count":"integer"},"bounds":{"count":{"minimum":1}}}
+{"mode":"mongodb","port":27017,"database":"sample","collection":"items","expected_count":2}
+{"mode":"docker","container":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","running":true,"max_restarts":0}
+```
+
+```powershell
+testos plugins install websocket_observer --version 1 --connection $link
+testos setup-monitor $profile --connection $link
+testos plugins doctor websocket_observer --connection $link
+```
+
+将 `$link` 设为私有连接目录，`$profile` 设为项目外的配置文件。其余两个观察器为 mongodb_observer 和 docker_observer。由助手选择同名 mode 提案，走 review-next。配置、插件版本、依赖或执行器变化后要重新核对，不会自动扩权。源码版需要相应的 testos-cli 可选依赖。项目级 install 只激活已提供的受信代码，不联网下载。
+
+- WebSocket 限 127.0.0.1 明文公开事件流。接收首个文本 JSON 对象，预算 4 秒和 64 KiB，含握手。无业务消息发送，不跟随跳转。握手及协议级 Pong 仍会触及服务。
+- MongoDB 仅限本机隔离、无认证副本。核对已存在的普通集合总数，期望上限 10000，达到 10001 后只表示超限。无任意查询、无文档内容比对，不提供事务快照。
+- Docker 只从本地默认管道或套接字读取指定容器的运行、重启次数及可选健康状态。进程需已有守护进程访问权限。仅保留状态摘要，不采集日志。外部服务不可达、集合缺失或所需状态缺失均不通过。
+
+
 ## alpha.4 清理版 · 从需求或改动选择测试
 
 先用 `testos setup --project <可信项目目录>` 建立连接。以下命令默认使用该连接，独立连接需在每一步使用同一个 `--connection <目录>`。自定义 TESTOS_PROJECT_HOME 时还要给助手的本地服务进程配置同一路径，否则无法复核项目证据。

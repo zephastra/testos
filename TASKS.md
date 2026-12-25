@@ -6,6 +6,9 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7 / P9 · [助手接入、规划、无测试样本、修复证据与项目复用](docs/implementation-status.md#w4-guide)。三类配置独立进程切换，匿名目标、独立预期、原计划复测及模板再次运行通过。本轮验收到本机协议，真实客户端和独立用户计时保留待验。
+- [x] W4.P5 / W4.EXT · [增强 GET 契约和快照差异，增加三种本机只读观察](docs/implementation-status.md#w4-guide)。已核对 WebSocket 首条事件、MongoDB 普通集合数量、Podman 提供的 Docker 兼容接口。原生 Docker 和真实业务服务未验。
+
 - [x] W4.UI / P7 · [Windows 交付包清理与依赖审核](docs/implementation-status.md#w4-scoped-checks)。本机核对 ZIP、安装器内嵌文件及隔离安装。三组开发样例移出，内部支持文件移至 resources，保留离线浏览器，核对原版升级回退。未发布。
 - [x] W4.P3 / P5 / P7 / P9 · [静态推荐、按需求选测、失败定位、变化回归与历史复用](docs/implementation-status.md#w4-scoped-checks)。限已识别的可信测试与同一连接的核验记录，三种本地协议配置验证。真实客户端另验。
 - [x] W4.EXT · [RabbitMQ 和 Kafka 观察与项目插件管理](docs/implementation-status.md#w4-scoped-checks)。仅限随包受信观察器及本机隔离副本，已核对版本不兼容、停用、移除、回退与保留历史。多节点和第三方代码不在此范围。

@@ -1,5 +1,18 @@
 # TestOS 实现状态
 
+<a id="w4-guide"></a>
+
+### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT · 从项目到独立核对
+
+Windows x64，Python 3.12.11，本地 dev/next。见[操作步骤](agent-kit.md)、[决策与回退](adr/0082-agent-project-guide.md)。本轮证据在工作区 work/w114，不纳入 Git。未推送、发布、部署，未改真实客户端配置。
+
+- 接入和规划。link-client 在三份隔离的客户端配置中走通预览、握手、安装和项目切换，保留其他配置，阻止未知或手改条目。最初在捕获标准流的测试进程里握手失败（link.log、link2.log），改成独立进程调用后成功（link3.log）。project-profile 由当前能力、清单、缺口和已核验历史重建。助手决定采用哪项已观察方案，所有执行仍需本地单次授权。
+- 无测试文件。test_agent_examples.py 以 Python、JavaScript、TypeScript 的受限单函数样本核对严格边界。生成 6 个输入，按独立预期定位第 2 项不符，修正后同计划 PASS，重新引入错误后模板复用 BLOCK。多目标歧义停下，目标改变拒绝旧提案。仅解释整数样本，无任意代码生成或导入。repair-context 在本机核对预期、实际、目标和关联历史。
+- 接口与文件。test_extended_contracts.py 检查内联对象嵌套类型、数值与长度上下界、字段位置脱敏、旧序列化及三类文件差异。只核对声明范围，临时写入未捕获。
+- 插件。test_agent_monitors.py 通过本机真实 WebSocket 分片、字段越界、满足契约和断连。scripts/check-monitors.py 使用新建一次性容器。MongoDB 7.0 预期两条，实测一条 BLOCK，两条 PASS，缺失集合 INCONCLUSIVE。Podman 的 Docker 兼容接口对停止的 Redis 临时容器返回 BLOCK，启动同一容器后 PASS。证据见 mongo-final.log 和 docker-final.log。容器已移除，虚拟机已停止。未实测原生 Docker 守护进程、外部认证和客户数据。
+- 单独组装 Windows CLI 运行目录，首次复用旧目录缺少 anyio，按交付脚本的基础依赖清单重新构建后通过。scripts/check-project-agent.py 在该目录与三个 stdio 配置间切换，列出 8 个工具，核对已有测试失败、原计划复测、增量测试，另以无测试文件项目核对失败、复测和复用（stdio.log）。没有生成新版安装包。未调用真实模型、Codex、WorkBuddy 或 OpenClaw 客户端。
+- 默认回归 final.log 为 1136 通过、232 跳过、1 条 Starlette 弃用警告。补充启用隔离 Chromium、k6 的 focus-final.log 为 136 通过，与默认回归部分重合。Ruff、mypy 336 个源文件、离线依赖锁检查通过。初次类型检查的标注冲突已修正。当前阶段不变，W4.P7 / P9 等待获准的真实客户端和独立试用者完成接入耗时、干预及复测记录。
+
 <a id="w4-scoped-checks"></a>
 
 ### 2026-12-26 · W4.UI / P3 / P5 / P7 / P9、W4.EXT · 项目回归和观察插件
