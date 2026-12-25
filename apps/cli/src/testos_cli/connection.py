@@ -103,6 +103,11 @@ def explain(report: Row) -> Row:
             for step in stage["steps"]:
                 if step["status"] != "PASS":
                     detail.update(step=step["step"], reason=step.get("reason", "incomplete"))
+                    if "observer" in step:
+                        detail.update(
+                            observer=step["observer"]["mode"],
+                            failed_limits=step["observer"]["failed_limits"],
+                        )
                     if "calls" in step:
                         detail["failed_tables"] = [
                             r["table"] for r in step.get("tables", []) if not r["matched"]
@@ -360,7 +365,7 @@ class Connection:
             return dict(state=report["state"], execution="NOT_RUN")
         diagnostic = explain(report)
         recovery = diagnostic["category"] == "recovery_required"
-        if recovery and current.ticket["format"] == "agent-plan/3":
+        if recovery and current.ticket["format"] in ("agent-plan/3", "agent-plan/10"):
             from .flow_observer import confirmed
 
             pin = read(current.folder / "approval.json")["pins"]["flow"]

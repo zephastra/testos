@@ -14,7 +14,12 @@ from .ui_report import validate_replay
 Row = dict[str, Any]
 
 
-def propose_browser(link: connection.Connection, objective: str) -> tuple[Row, Row]:
+def propose_browser(
+    link: connection.Connection,
+    objective: str,
+    operations: list[int] | None = None,
+    asset: str | None = None,
+) -> tuple[Row, Row]:
     result: Row = dict(
         objective=objective,
         status="NEEDS_INPUT",
@@ -71,13 +76,60 @@ def propose_browser(link: connection.Connection, objective: str) -> tuple[Row, R
                 next_step="No eligible observed change. Review the discovery.",
             )
             return result, {}
+        # Use only indexes scoped to this verified observation. Never accept a new path or selector.
+        catalog: list[Row]
         if objective == "interact":
+            catalog = [
+                dict(
+                    index=i, page=tour.pages.index(op.path) + 1, kind=getattr(op, "kind", "toggle")
+                )
+                for i, op in enumerate(tour.toggles[:32], 1)
+            ]
+        else:
+            catalog = [
+                dict(
+                    index=i,
+                    kind="observed_link",
+                    parents=[
+                        node["page"] + 1
+                        for node in data["runs"][0]["nodes"]
+                        if p in node["state"].get("suggested_pages", [])
+                    ],
+                )
+                for i, p in enumerate(tour.pages[len(previous.pages) :], 1)
+            ]
+        if operations is not None:
+            if (
+                asset != source["sha"]
+                or not 1 <= len(operations) <= min(len(catalog), 8)
+                or any(type(i) is not int or not 1 <= i <= len(catalog) for i in operations)
+                or len(set(operations)) != len(operations)
+            ):
+                raise ValueError("Select distinct candidates from this discovery")
+            chosen = operations
+        else:
+            if asset is not None:
+                raise ValueError("Select candidates with the discovery ID")
+            chosen = list(range(1, min(len(catalog), 10) + 1))
+        if objective == "interact":
+            toggles = tour.model_dump()["toggles"]
             tour = Tour.model_validate(
-                dict(tour.model_dump(), toggles=tour.model_dump()["toggles"][:10], discover=False)
+                dict(tour.model_dump(), toggles=[toggles[i - 1] for i in chosen], discover=False)
             )
+            total = details["checks"]
+        else:
+            additions = tour.pages[len(previous.pages) :]
+            tour = Tour.model_validate(
+                dict(
+                    tour.model_dump(), pages=[*previous.pages, *(additions[i - 1] for i in chosen)]
+                )
+            )
+            total = len(additions)
         result.update(
             source=source["sha"],
-            omitted=details["omitted_by_budget"] + max(0, details["checks"] - 10),
+            catalog=catalog,
+            selected=chosen,
+            omitted=details["omitted_by_budget"] + total - len(chosen),
         )
     draft = dict(format="agent-plan/2", ui=tour.model_dump(mode="json"))
     result.update(

@@ -103,6 +103,28 @@ def evidence(link: connection.Connection, receipt: str = "") -> Row:
             for facts in (raw["facts"], raw["facts"].get("replay", {}))
             if "files" in facts
         ]
+    if session.ticket["format"] == "agent-plan/10":
+        record = agent_plan.verified(session.folder, report["receipt"])
+        stored = record["spec"]
+        basis = stored["journey"]
+        position = output["diagnosis"]["step"]
+        failed = report["stages"][0]["steps"][position - 1]
+        expected = stored["sequence"]["steps"][position - 1]
+        output.update(
+            citation={k: basis[k] for k in ("document", "line", "quote")},
+            failure_step=position,
+            method=expected["method"],
+            path=expected["check"]["path"],
+            expected_response=expected["check"]["expect"],
+            expected_effects=expected["effects"],
+            differences=failed.get("tables", []),
+            calls=failed.get("calls", []),
+            observer=failed.get("observer"),
+            recovery=report["stages"][0]["recovery"],
+            unrun_steps=[
+                r["step"] for r in report["stages"][0]["steps"] if r["status"] == "NOT_RUN"
+            ],
+        )
     if "contract" in session.ticket.get("methods", []):
         record = agent_plan.verified(session.folder, report["receipt"])
         rule = record["spec"]["contract"]

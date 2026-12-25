@@ -44,6 +44,7 @@ PROPOSAL = dict(
                     }
                 ),
                 "flow",
+                "journey",
                 "regression",
                 "contract",
                 "examples",
@@ -346,9 +347,9 @@ def selection(
     step = get_step
     if (
         (rule is not None and objective != "requirement")
-        or (asset is not None and objective not in {"regression", "reuse"})
+        or (asset is not None and objective not in {"regression", "reuse", "interact", "expand"})
         or (target is not None and objective != "examples")
-        or (operations is not None and objective not in ("flow", "sequence"))
+        or (operations is not None and objective not in ("flow", "sequence", "interact", "expand"))
         or (parallel_step is not None and objective != "sequence")
         or (step is not None and objective not in {"api", "web"})
     ):
@@ -360,6 +361,10 @@ def selection(
         from .monitors import proposal as monitor_proposal
 
         return monitor_proposal(root, cast(Mode, objective))
+    if objective == "journey":
+        from .journey import proposed
+
+        return proposed(link)[0], {}
     if objective == "contract":
         from .rule_check import propose as contract_proposal
 
@@ -407,7 +412,7 @@ def selection(
     if objective in {"discover", "expand", "interact"}:
         from .agent_browser import propose_browser
 
-        return propose_browser(link, objective)
+        return propose_browser(link, objective, operations, asset)
     path = link.root / "target.json"
     origin = ""
     if path.exists() and objective in ("api", "web", "ui", "auto"):

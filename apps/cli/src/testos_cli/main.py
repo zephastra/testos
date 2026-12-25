@@ -55,6 +55,7 @@ from .relational_snapshot import snapshot_sql
 from .repair_context import repair_context
 from .review import register_review
 from .runtime_commands import register_runtime
+from .schema_samples import schema_samples
 from .spa import spa_result
 from .spa_attach import spa_attach
 from .spa_flow import spa_config
@@ -130,6 +131,7 @@ app.command("review-plan")(review_plan)
 app.command("review-next")(review_next)
 app.command("project-profile")(project_profile)
 app.command("ci-check")(ci_check)
+app.command("schema-samples")(schema_samples)
 app.command("project-history")(agent_history)
 app.command("run-regression")(agent_regression)
 app.command("approve")(approve)

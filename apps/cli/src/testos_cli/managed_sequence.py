@@ -11,7 +11,7 @@ from uuid import uuid4
 import httpx
 from pydantic import Field, model_validator
 
-from . import api_flow, local_api, state_check
+from . import api_flow, local_api, monitors, state_check
 from . import flow_observer as remote
 from .capability_catalog import registry
 from .consistency_method import identity
@@ -94,8 +94,9 @@ def validate(flow: Sequence, keys: Fields, types: Row) -> None:
 
 def configuration(root: Path, flow: Sequence) -> remote.Observer:
     from .observer_plugins import require
+
     cfg = remote.configured(root, flow.origin)
-    require(root,cfg.engine+"_live_projection")
+    require(root, cfg.engine + "_live_projection")
     if cfg.engine != flow.observer:
         raise ValueError("Observer mismatch")
     return cfg
@@ -139,7 +140,13 @@ def bind(root: Path, flow: Sequence) -> Row:
     return pin
 
 
-def run(root: Path, flow: Sequence, pin: Row) -> Row:
+def run(
+    root: Path,
+    flow: Sequence,
+    pin: Row,
+    *,
+    checkpoints: dict[int, tuple[monitors.Mode, Row]] | None = None,
+) -> Row:
     attempt = registry().resolve("concurrent_api_sequence", "method")
     compare = registry().resolve("row_consistency", "method")
     fx = Fixture(root, flow.fixture) if flow.fixture else None
@@ -223,12 +230,22 @@ def run(root: Path, flow: Sequence, pin: Row) -> Row:
                 if step.workers > 1 and row["batch"]["overlap_ns"] <= 0:
                     row.update(reason="no_overlap")
                     break
+                if checkpoints and row["step"] in checkpoints:
+                    mode, monitor_pin = checkpoints[row["step"]]
+                    row["reason"] = "observation_unavailable"
+                    finding = monitors.run(root, mode, monitor_pin)
+                    row["observer"] = dict(mode=mode, **finding)
+                    if finding["gate"] != "PASS" or not finding.get("observations"):
+                        gate = "BLOCK" if finding["gate"] == "BLOCK" else "INCONCLUSIVE"
+                        row.update(status=gate, reason=mode + "_" + finding["reason"])
+                        break
+                    row.pop("reason")
                 row["status"] = "PASS"
                 responses.append(response)
                 old = new
             else:
                 gate = "PASS"
-        except (*state_check.ERRORS, httpx.HTTPError, RuntimeError):
+        except (*state_check.ERRORS, httpx.HTTPError, RuntimeError, ImportError):
             gate = "INCONCLUSIVE"
             row.setdefault(
                 "reason", "request_uncertain" if uncertain else "observation_unavailable"

@@ -29,6 +29,9 @@ from . import (
     ui_report,
     ui_tour,
 )
+from . import (
+    journey as journeys,
+)
 from .agent_kit import PlanFormat
 from .local_retest import read, write
 from .project_scan import fingerprint
@@ -69,6 +72,7 @@ class Plan(BaseModel):
     project: bool = False
     flow: api_flow.Flow | None = None
     sequence: managed_sequence.Sequence | None = None
+    journey: journeys.Basis | None = None
     api: local_api.ApiPlan | None = None
     records: list[response_records.ResponseRecords] = Field(default_factory=list, max_length=8)
     ui: Tour | None = None
@@ -139,7 +143,8 @@ class Plan(BaseModel):
             or (self.focus and (stages != ["project"] or self.records))
             or (self.format == "agent-plan/4") != bool(self.observation)
             or (self.observation and (stages != [self.observation] or self.records))
-            or (self.format == "agent-plan/3") != bool(self.sequence)
+            or (self.format in ("agent-plan/3", "agent-plan/10")) != bool(self.sequence)
+            or (self.format == "agent-plan/10") != bool(self.journey)
             or (self.sequence and (stages != ["flow"] or self.records))
             or (
                 self.format == "agent-plan/2" and (stages not in (["flow"], ["ui"]) or self.records)
@@ -175,6 +180,14 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
     if plan.observation:
         pins[plan.observation] = async_observation.bind(root, plan.observation)
     if plan.sequence:
+        if plan.journey:
+            pins["journey"] = journeys.bind(root, plan.journey, plan.sequence)
+            if plan.journey.sources:
+                from .project_scan import scan
+
+                inventory: dict[str, bytes] = {}
+                scan(root, inventory=inventory)
+                subject["journey"] = journeys.implementation(inventory, plan.journey)
         pins["flow"] = managed_sequence.bind(root, plan.sequence)
     if plan.flow:
         pins["flow"] = api_flow.bind(root, plan.flow)
@@ -228,6 +241,7 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
                 for k in (
                     "flow",
                     "sequence",
+                    "journey",
                     "observation",
                     "focus",
                     "broker",
@@ -270,7 +284,16 @@ def execute(root: Path, folder: Path, kind: str, plan: Plan, record: Row, runtim
         return dict(sha=fingerprint(observed_batch))
     if kind == "flow":
         if plan.sequence:
-            flow_report = managed_sequence.run(root, plan.sequence, pin)
+            checkpoints = {}
+            if plan.journey:
+                if journeys.bind(root, plan.journey, plan.sequence) != record["pins"]["journey"]:
+                    raise ValueError("Changed journey")
+                checkpoints = {
+                    i: (s.observe, record["pins"]["journey"]["observations"][s.observe])
+                    for i, s in enumerate(plan.journey.steps, 1)
+                    if s.observe
+                }
+            flow_report = managed_sequence.run(root, plan.sequence, pin, checkpoints=checkpoints)
         elif plan.flow:
             flow_report = api_flow.run(root, plan.flow, pin)
         else:

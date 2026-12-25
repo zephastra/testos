@@ -218,7 +218,10 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
                         for i in failure["test_indices"]
                     }
                 )
-        if record["format"] == "agent-plan/3" and item_report["category"] == "recovery_required":
+        if (
+            record["format"] in ("agent-plan/3", "agent-plan/10")
+            and item_report["category"] == "recovery_required"
+        ):
             from .flow_observer import confirmed
 
             pin = record["pins"]["flow"]
@@ -293,13 +296,36 @@ def recommend(link: Connection, changes: Row) -> Row:
     memory, sources = review(link)
     seen: set[str] = set()
     ranked = []
+    journey_inventory: dict[str, bytes] | None = None
     for asset in reversed(memory["regressions"]):
         if asset["rules"] in seen:
             continue
         seen.add(asset["rules"])
         methods = asset["methods"]
         src = sources[asset["id"]]
-        if "contract" in methods:
+        if src.ticket["format"] == "agent-plan/10":
+            import hashlib
+
+            from .journey import Basis, implementation
+            from .project_scan import scan
+
+            original = read(src.folder / "approval.json")
+            basis = Basis.model_validate(original["spec"]["journey"])
+            try:
+                if journey_inventory is None:
+                    journey_inventory = {}
+                    scan(link.bound_project(), inventory=journey_inventory)
+                if hashlib.sha256(journey_inventory[basis.document]).hexdigest() != basis.sha:
+                    reason = "scope_changed"
+                elif implementation(journey_inventory, basis) != original["subject"].get(
+                    "journey", {}
+                ):
+                    reason = "changed_journey_source"
+                else:
+                    reason = "uncertain_impact" if not basis.sources else "no_proven_dependency"
+            except (*agent_kit.ERRORS, ImportError):
+                reason = "scope_changed"
+        elif "contract" in methods:
             from .rule_check import Rule, bind
 
             try:
@@ -331,6 +357,7 @@ def recommend(link: Connection, changes: Row) -> Row:
             )
         )
     priority = [
+        "changed_journey_source",
         "changed_rule_target",
         "scope_changed",
         "prior_project_failure",

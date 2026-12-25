@@ -30,6 +30,7 @@ PlanFormat = Literal[
     "agent-plan/7",
     "agent-plan/8",
     "agent-plan/9",
+    "agent-plan/10",
 ]
 PLAN_FORMATS = get_args(PlanFormat)
 
@@ -298,6 +299,7 @@ async def serve(session: "Session | Connection") -> None:
         )
         descriptions["propose_test_plan"] = (
             "Choose an objective and optionally an observed GET number from the user's goal. "
+            "For multi-step API writes follow inspect_project.guide.journey and propose journey. "
             "For a documented behavior use inspect_project.guide.contract to draft public "
             "testos-rule.json in the workspace, then propose objective contract. "
             "Use inspect_project.guide choices. Use examples with a target index to propose "
@@ -311,6 +313,8 @@ async def serve(session: "Session | Connection") -> None:
             "and candidates, choose operations and optionally a 1-based parallel_step "
             "for duplicate submissions. Never infer permission from a suggestion. "
             "Use discover then expand or interact for observed pages and reversible actions. "
+            "For expand/interact inspect catalog first, then pass a subset of its indexes in "
+            "operations with asset=source to narrow the next proposal before review. "
             "For regression choose a verified asset ID. Ask the operator to open TestOS-Review "
             "to supply local inputs and review. Never executes or approves."
         )

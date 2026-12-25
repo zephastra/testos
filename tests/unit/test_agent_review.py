@@ -261,6 +261,17 @@ def test_observed_browser_steps(service):
         assert draft["status"] == "DRAFT", draft
         if goal == "interact":
             assert draft["checks"] >= 1
+            assert draft["catalog"][0]["kind"] == "checkbox"
+        if goal != "discover":
+            assert "/two" not in json.dumps(draft)
+            with pytest.raises(ValueError):
+                link.propose_test_plan(goal, asset="0" * 64, operations=[1])
+            with pytest.raises(ValueError):
+                link.propose_test_plan(goal, asset=draft["source"], operations=[1, 1])
+            selected = suggest(link, objective=goal, asset=draft["source"], operations=[1])
+            assert selected["selected"] == [1]
+            if goal == "interact":
+                assert selected["checks"] == 1
         review(link, ["y", "y"])
         link.inspect()
         result = link.run()

@@ -82,6 +82,7 @@ def complete(link: connection.Connection, request: Row, reply: Row) -> Row:
     objective = reply["objective"]
     if "loopback_origin" in reply["missing"] and objective in {
         "flow",
+        "journey",
         "contract",
         "sequence",
         "discover",
@@ -98,6 +99,10 @@ def complete(link: connection.Connection, request: Row, reply: Row) -> Row:
         write(link.root / "target.json", dict(connection=link.pin, origin=origin))
         typer.echo("已绑定本机目标，请让助手重新提出计划。")
         raise typer.Exit()
+    if objective == "journey":
+        from .journey import complete as complete_journey
+
+        return complete_journey(link, reply)
     if objective == "contract":
         raise ValueError("Complete the local rule proposal first")
     if objective == "examples":
@@ -192,6 +197,19 @@ def show_scope(review: Row, details: bool) -> None:
         )
         typer.echo("仅观察。请在首次采样后由独立程序写入合成数据，重测前还原起点。")
     elif flow:
+        basis = spec.get("journey")
+        if basis:
+            typer.echo(f"独立需求  {basis['document']} · 第 {basis['line']} 行")
+            typer.echo(basis["quote"])
+            if basis["sources"]:
+                typer.echo("回归关联文件  " + ", ".join(basis["sources"]))
+            for mode, frozen in review["pins"]["journey"]["observations"].items():
+                from . import monitors
+
+                profile = monitors.configured(Path(review["project"]), mode)
+                if fingerprint(profile.model_dump()) != frozen["profile"]:
+                    raise ValueError("Changed observer")
+                typer.echo("附加只读检查（不自动恢复外部状态）  " + profile.model_dump_json())
         pin = review["pins"]["flow"]
         typer.echo(f"服务  {flow['origin']}")
         if flow.get("observer"):
@@ -205,6 +223,8 @@ def show_scope(review: Row, details: bool) -> None:
         for i, step in enumerate(flow["steps"], 1):
             check = step["check"]
             typer.echo(f"{i}  {step['method']} {check['path']}  →  {check['status']}")
+            if basis and (observer := basis["steps"][i - 1]["observe"]):
+                typer.echo(f"   步骤后独立核对  {observer}")
             if step.get("workers", 1) > 1:
                 typer.echo(
                     f"   同时发出 {step['workers']} 次，预期 {step['conflicts']} 次 HTTP 409"
@@ -328,6 +348,12 @@ def review_next(
             ):
                 raise ValueError("Target changed")
         show_scope(verification, details)
+        if verification.get("spec", {}).get("journey") and not retry:
+            typer.confirm(
+                "已核实独立需求、允许的操作和数据变化，确认服务仅写入上述测试副本？",
+                default=False,
+                abort=True,
+            )
         if verification.get("spec", {}).get("contract") and not retry:
             typer.confirm("已对照独立需求核实上述规则和全部样本预期？", default=False, abort=True)
         typer.echo("助手可读取检查状态、差异位置和凭据摘要。")

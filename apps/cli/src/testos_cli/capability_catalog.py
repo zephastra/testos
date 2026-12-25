@@ -23,6 +23,7 @@ def registry() -> CapabilityRegistry:
         postgres_reader,
         queue_method,
         redis_reader,
+        schema_samples,
     )
 
     def bound(root: Path, engine: str) -> bool:
@@ -45,6 +46,7 @@ def registry() -> CapabilityRegistry:
         "verified_template": "reuse",
         "api": "api",
         "managed_api_flow": "flow",
+        "cited_api_journey": "journey",
         "browser_discovery": "discover",
         "reversible_checks": "interact",
         "ui": "ui",
@@ -66,6 +68,14 @@ def registry() -> CapabilityRegistry:
     }
     aliases = {"json-records": "json", "csv-export": "csv"}
     return CapabilityRegistry(
+        Capability(
+            "schemathesis_samples",
+            "method",
+            "1",
+            None,
+            lambda: schema_samples.generate,
+            "schemathesis",
+        ),
         Capability(
             "websocket_observer",
             "observer",
