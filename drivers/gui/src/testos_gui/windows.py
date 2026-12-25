@@ -1,8 +1,11 @@
 import asyncio
+import os
 import platform
 import subprocess
 from pathlib import Path
 from typing import Any
+
+from testos_contracts.ui_state import ToggleObservation
 
 from .actions import action_type
 from .base import DriverContext, DriverError, StepExecutionResult
@@ -35,6 +38,13 @@ class WindowsUIADriver:
             except subprocess.TimeoutExpired:
                 process.kill()
                 await asyncio.to_thread(process.wait, timeout=5)
+
+    @staticmethod
+    def check_owned_checkbox(parent: int, control_id: int) -> ToggleObservation:
+        """Run inside an isolated native test host, only against its own process."""
+        from .native_toggle import exercise_owned_checkbox
+
+        return exercise_owned_checkbox(os.getpid(), parent, control_id)
 
     async def get_snapshot(self, session_id: str) -> dict[str, Any]:
         self._session(session_id)

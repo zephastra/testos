@@ -10,6 +10,8 @@
     "lint": "next lint"
   },
   "dependencies": {
+    "@xyflow/react": "12.12.1",
+    "fflate": "0.8.2",
     "lucide-react": "^0.468.0",
     "next": "15.5.29",
     "react": "19.3.1",

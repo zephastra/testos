@@ -12,7 +12,8 @@
 .site .nav,.site footer,.bar,.result{display:flex;align-items:center;justify-content:space-between}
 .site .nav{height:86px;gap:28px;font-size:14px;border-bottom:1px solid var(--line)}
 .nav .brand{margin-right:auto;font-size:23px;font-weight:750;letter-spacing:-1px}
-.brand svg,.steps svg,.start a,.bar span{color:var(--aqua)}
+.brand strong{font-weight:inherit}
+.steps svg,.start a,.bar span{color:var(--aqua)}
 .nav nav{display:flex;gap:32px;color:#bfccde}
 .nav .login{border:1px solid #485972;padding:7px 15px;border-radius:9px}
 .hero,.start{display:grid;grid-template-columns:1.07fr 1fr;align-items:center;gap:7%;padding:clamp(62px,7vw,106px) 0}

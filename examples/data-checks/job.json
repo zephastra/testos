@@ -1,0 +1,19 @@
+{
+  "reference": "expected.csv",
+  "job": {
+    "input": "input.csv",
+    "script": "summary.sh",
+    "image": "925ff61909aebae4bcc9bc04bb96a8bd15cd2271f13159fe95ce4338824531dd",
+    "wsl": "Ubuntu"
+  },
+  "rules": {
+    "kind": "csv-export",
+    "columns": {
+      "region": "string",
+      "total": "integer"
+    },
+    "unique": [
+      "region"
+    ]
+  }
+}

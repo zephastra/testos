@@ -1,0 +1,34 @@
+{
+  "source": "sample_policy_v1",
+  "role": "editor",
+  "page": "/new",
+  "submit": "/samples",
+  "readback": "/summary",
+  "form_id": "add",
+  "output_id": "sum",
+  "fields": {
+    "score": 7,
+    "note": "synthetic-text"
+  },
+  "table": "samples",
+  "key": "id",
+  "column": "score",
+  "api_field": [
+    "stats",
+    "sum"
+  ],
+  "metric": "total",
+  "operation": "create",
+  "record": 3,
+  "before": null,
+  "after": 7,
+  "expected_status": 201,
+  "journey": {
+    "entry": "/home",
+    "form_link": "create",
+    "result_link": "overview",
+    "result": "/overview",
+    "output_id": "counted",
+    "sample": "example_v1"
+  }
+}

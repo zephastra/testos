@@ -1,0 +1,45 @@
+# TestOS · Windows x64 个人实验版
+
+目的很简单。让开发助手用同一份独立预期发现两条错误数据，修正候选输出，再用原计划复测。第一次建议只用随附的虚构样例。这个流程无需 TestOS 账号或单独的模型密钥。开发助手本身可能使用账号额度。
+
+## 开始
+
+1. 从 [GitHub 预发布页](https://github.com/zephastra/testos/releases/tag/v0.2.0-alpha.1) 下载 Windows x64 压缩包或安装程序，使用同页的 SHA256SUMS.txt 核对文件。预发布文件未做代码签名。压缩包请完整解压到固定短目录，例如 `D:\TestOS`。安装版可从开始菜单的 TestOS 快捷方式打开文件所在位置，进入快捷方式目标目录。桌面窗口使用 WebView2。
+2. 双击 `TestOS-Connect.cmd`。它列出本机客户端线索，创建独立样例并显示所选助手的连接配置。默认目录为 `%USERPROFILE%\.testos\alpha`。它不会自动改动客户端设置。直接打开 `TestOS.exe` 可试用本地桌面功能。
+3. 在助手中只添加一个名为 testos 的 MCP 服务，保留其他设置。Codex 用户把 `codex.toml` 的段落合入用户配置，WorkBuddy 用户导入 `workbuddy.json` 或逐项填写 stdio 的 command 和 args，OpenClaw 用户把 `openclaw.json` 的 testos 项合入 mcp.servers。已有同名条目时先备份，避免重复键。重载助手。客户端是否可用以实际连接为准。
+4. 回到连接窗口检查计划。核对 expected.csv 是独立预期、actual.csv 是待测输出，按 Y 确认一次。首次调用需在批准后十分钟内开始。取消或过期后可重新打开向导。授权操作由人完成，请勿把授权目录或修改基准的权限交给助手。
+5. 在助手中发送下面这句话。
+
+> 请用 TestOS 调用 inspect_project 和 inspect_test。若已批准，调用 run_test 一次并用 test_result 核对。用中文告诉我差异位置、证据摘要和建议改法。不要改动预期、授权或证据。
+
+## 看到失败后
+
+第一轮应返回 **BLOCK**，第 1、2 条数据的金额互换。打开向导显示的项目目录，只把 `actual.csv` 改为下列内容，保留 `expected.csv` 和原记录。
+
+```csv
+region,total
+A,15
+B,30
+```
+
+再开一次向导，选择预览复测，核对上轮凭据后确认。向同一助手发上面那句话。应看到 **PASS** 和新的凭据。重复读取不会启动新测试。结果仅代表本次数据核对。若出现 INCONCLUSIVE、CLAIMED_UNKNOWN 或 FAILED，请保留现场，先查证据，勿按通过处理。
+
+## 换成自己的测试
+
+在程序目录的 PowerShell 运行以下示例，把两处目录换成本机路径。使用可丢弃的项目副本和独立的授权目录。先检查导出文件或两个数据目录，禁止使用客户数据和线上系统。
+
+如果项目里只有两份 CSV，先运行 setup，再运行 `.\testos.cmd draft-export expected.csv actual.csv region --connection D:\approvals\demo`，把文件名和唯一键换成你的。该命令用独立基准的表头生成 testos.json 草案，逐列比较非空文本，保留前导零。候选文件额外的列不参与核对。它不会覆盖已有计划，也不会执行测试。
+
+```powershell
+.\testos.cmd setup --project D:\sample --connection D:\approvals\demo
+.\testos.cmd approve --connection D:\approvals\demo --confirm
+.\testos.cmd recheck --connection D:\approvals\demo --confirm
+```
+
+项目根目录提供一份 `testos.json`，可复制样例的结构，或使用[数据与状态检查示例](https://github.com/zephastra/testos/tree/v0.2.0-alpha.1/examples/data-checks)。第二条命令批准首次核验，第三条在收到结果并修正之后运行。切换项目时重配客户端连接。复测同一项目不必重配。此入口只执行数据和状态计划，不能直接授权整站操作或压力测试。容器任务等另需外部运行环境。
+
+## 停用与反馈
+
+在助手里移除 testos 服务并重启，即可停用连接。移动程序或更换版本后请先重新生成配置。卸载前保留授权目录下的原始失败和复测凭据。连接通过本地标准输入输出通信，工具会返回统计、状态、差异位置和摘要。助手自身可能把结果发给其模型服务。
+
+请用[反馈入口](https://github.com/zephastra/testos/issues/new)记录 Windows 版本、客户端、接入用时、卡在哪一步、是否需人工协助和是否愿意再用。仅提供脱敏描述，不要上传配置、账号、项目文件、截图或原始运行记录。

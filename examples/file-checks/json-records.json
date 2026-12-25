@@ -1,0 +1,16 @@
+{
+  "kind": "json-records",
+  "path": [
+    "data",
+    "results"
+  ],
+  "columns": {
+    "id": "integer",
+    "name": "string",
+    "enabled": "boolean"
+  },
+  "unique": [
+    "id"
+  ],
+  "min_rows": 2
+}

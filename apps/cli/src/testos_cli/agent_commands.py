@@ -8,7 +8,7 @@ from typing import Annotated, Any
 import typer
 from testos_kernel.strength import Contract
 
-from .agent_hook import FILES, configure, disconnect, execute, read, registered, state_dir
+from .agent_hook import FILES, agent_status, configure, disconnect, execute, read, state_dir
 from .local_check import repository
 
 Folder = Annotated[Path, typer.Argument()]
@@ -26,7 +26,9 @@ def show(data: dict[str, Any]) -> None:
     typer.echo(json.dumps(data, indent=2, ensure_ascii=False))
 
 
-def trial(folder: Path, agent: str) -> Path:
+def trial(folder: Path, agent: str, *, workbuddy_desktop: bool = False) -> Path:
+    if workbuddy_desktop and agent != "workbuddy":
+        raise ValueError("Use --agent workbuddy for this desktop probe")
     chosen = agents(agent)
     root = folder.resolve()
     root.mkdir(parents=True, exist_ok=False)
@@ -60,7 +62,9 @@ def trial(folder: Path, agent: str) -> Path:
     )
     (root / ".git" / "info").mkdir(exist_ok=True)
     with (root / ".git" / "info" / "exclude").open("a", encoding="utf8") as f:
-        f.write("\n/.codex/hooks.json\n/.codebuddy/settings.local.json\n/.workbuddy/memory/\n")
+        f.write(
+            "\n/.codex/hooks.json\n/.codebuddy/settings.local.json\n/.workbuddy/settings.local.json\n/.workbuddy/memory/\n"
+        )
     subprocess.run(["git", "-C", str(root), "add", "README.md", "checkout.py"], check=True)
     subprocess.run(
         [
@@ -79,7 +83,7 @@ def trial(folder: Path, agent: str) -> Path:
         ],
         check=True,
     )
-    configure(root, chosen, "checkout.py", path, True, True)
+    configure(root, chosen, "checkout.py", path, True, True, workbuddy_desktop=workbuddy_desktop)
     execute(root, "manual")
     return state / "report.html"
 
@@ -93,10 +97,26 @@ def register_agent(app: typer.Typer) -> None:
         contract: Path | None = None,
         apply: bool = False,
         feedback: bool = False,
+        review_plan: str | None = None,
+        workbuddy_desktop: bool = typer.Option(
+            False,
+            help="Use WorkBuddy desktop settings. With --feedback, append findings after edits.",
+        ),
     ) -> None:
         """Preview a project Stop hook. --apply writes it, --feedback requests a correction."""
         try:
-            show(configure(repository(folder), agents(agent), source, contract, apply, feedback))
+            show(
+                configure(
+                    repository(folder),
+                    agents(agent),
+                    source,
+                    contract,
+                    apply,
+                    feedback,
+                    review_plan,
+                    workbuddy_desktop=workbuddy_desktop,
+                )
+            )
         except (OSError, ValueError, subprocess.SubprocessError) as exc:
             raise typer.BadParameter(str(exc)) from exc
 
@@ -124,24 +144,32 @@ def register_agent(app: typer.Typer) -> None:
         """Show installation state and last completed check."""
         root = repository(folder)
         state = state_dir(root)
-        policy = state / "policy.json"
         last = state / "latest.json"
+        info = agent_status(root)
+        try:
+            previous = read(last) if last.exists() else None
+        except (ValueError, OSError):
+            previous = None
         show(
             {
-                "connected": policy.exists() and registered(root, read(policy)),
-                "running": (state / "running").exists(),
+                **info,
                 "project": str(root),
-                "agents": read(policy)["agents"] if policy.exists() else [],
-                "last": read(last) if last.exists() else None,
-                "report": str(state / "report.html") if last.exists() else None,
+                "last": previous,
+                "report": str(state / "report.html") if (state / "report.html").is_file() else None,
             }
         )
 
     @app.command("agent-trial")
-    def start(folder: Folder, agent: str = "both") -> None:
+    def start(
+        folder: Folder,
+        agent: str = "both",
+        workbuddy_desktop: bool = typer.Option(
+            False, help="Use desktop settings and experimental feedback after edits."
+        ),
+    ) -> None:
         """Create an isolated Git exercise with project hooks and a known failing rule."""
         try:
-            report = trial(folder, agent)
+            report = trial(folder, agent, workbuddy_desktop=workbuddy_desktop)
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             raise typer.BadParameter(str(exc)) from exc
         show(

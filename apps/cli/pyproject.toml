@@ -8,9 +8,11 @@ version = "0.1.0"
 description = "TestOS command line interface"
 requires-python = ">=3.12"
 dependencies = [
+    "testos-driver-sdk",
     "testos-gui",
     "testos-evidence",
     "testos-kernel",
+    "testos-policy",
     "httpx>=0.27",
     "pyyaml>=6.0",
     "typer>=0.12",
@@ -20,6 +22,7 @@ dependencies = [
 testos = "testos_cli.main:app"
 
 [project.optional-dependencies]
+postgres = ["psycopg[binary]>=3.2"]
 mcp = [
     "mcp>=1.28,<2",
 ]

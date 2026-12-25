@@ -3,7 +3,8 @@ import { ReleaseLab } from "./erp-replay";
 import { PaymentReplay } from "./payment-replay";
 import Link from "next/link";
 import { useState } from "react";
-import { ArrowRight, ArrowUpRight, Layers, GitPullRequest, ScanLine, Workflow, Check, Copy } from "lucide-react";
+import { ArrowRight, ArrowUpRight, GitPullRequest, ScanLine, Workflow, Check, Copy } from "lucide-react";
+import { Brand } from "@testos/ui/brand";
 import { useAuth } from "@/components/providers";
 import { useLocale } from "@/lib/i18n";
 import ui from "./landing.module.css";
@@ -24,7 +25,7 @@ export default function Landing() {
     ] as const;
     return <main className={ui.site} lang={en?"en":"zh-CN"}>
         <header className={ui.nav}>
-            <a href="#top" className={ui.brand}><Layers size={26}/>TestOS</a>
+            <a href="#top" className={ui.brand}><Brand size={26}/></a>
             <nav><a href="#workflow">{t("工作原理","Workflow")}</a><a href="#start">{t("快速开始","Quick start")}</a><a href={repo}>GitHub ↗</a></nav>
             <button aria-label={t("切换到英文","Switch to Chinese")} onClick={()=>setLocale(en?"zh-CN":"en-US")}>{en?"中文":"EN"}</button>
             <Link className={ui.login} href={session?"/console":"/login"}>{session?t("进入工作台","Workspace"):t("登录","Sign in")} <ArrowUpRight size={15}/></Link>

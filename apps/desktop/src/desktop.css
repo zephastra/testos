@@ -1,0 +1,293 @@
+.desk {
+  max-width: 1170px;
+  margin: auto;
+  display: grid;
+  gap: 20px;
+  overflow-wrap: anywhere;
+  grid-template-columns: minmax(0, 1fr);
+}
+.desk section {
+  background: var(--surface);
+  padding: 24px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  min-width: 0;
+}
+.desk p,
+.desk small {
+  color: var(--muted);
+  line-height: 1.7;
+  margin: 6px 0 16px;
+}
+.desktop .drow small,
+.desk section > small {
+  display: block;
+  margin: 3px 0;
+  font-size: 12px;
+}
+.dgrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.desktop .drow {
+  color: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.desktop button.drow:hover {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+}
+.desktop .drow {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  background: none;
+  border: 0;
+  border-top: 1px solid var(--border);
+  padding: 15px 5px;
+}
+.drow > span:not(.badge) {
+  flex: 1;
+  min-width: 0;
+}
+.desktop button {
+  cursor: pointer;
+}
+.desktop button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.desk h2 {
+  font-size: 17px;
+  margin: 0 0 16px;
+}
+.desktop pre {
+  padding: 14px;
+  border-radius: 10px;
+  background: var(--surface-soft);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.desktop .actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 16px 0;
+}
+.num {
+  display: block;
+  font-size: 27px;
+  margin: 8px 0;
+  color: var(--primary);
+}
+.desk summary {
+  color: var(--primary);
+  cursor: pointer;
+  padding: 9px 0;
+}
+.desk label {
+  display: block;
+  margin: 14px 0;
+}
+.desk label input,
+.desk textarea {
+  margin-top: 6px;
+  width: 100%;
+}
+.desktop .modal pre {
+  max-height: 42vh;
+  overflow: auto;
+}
+.desk .page-header {
+  margin: 0;
+}
+.desktop .os-command {
+  max-width: 36vw;
+}
+.edges {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  align-items: center;
+  margin: 0 0 8px;
+}
+.edges small {
+  padding: 6px 10px;
+  background: var(--surface-soft);
+  border-radius: 6px;
+  color: var(--muted);
+  border: 1px solid var(--border);
+}
+.edges strong {
+  color: var(--primary);
+  font-size: 12px;
+}
+.desktop .modal {
+  overflow-wrap: anywhere;
+}
+.desktop .modal input {
+  margin: 10px 0;
+  width: 100%;
+}
+.desktop .space-switch {
+  background: none;
+  border: 0;
+  border-left: 1px solid var(--border);
+  color: inherit;
+}
+.desktop .os-recent-task p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.desktop .os-space {
+  padding-left: 12px;
+}
+.desktop .os-command {
+  min-width: 0;
+}
+.desktop .os-command span {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.desktop .os-launcher .modal-body {
+  max-height: 70vh;
+  overflow: auto;
+}
+.desktop .os-topbar {
+  gap: 14px;
+}
+.desktop .os-account > button > span {
+  display: grid;
+  place-items: center;
+}
+.hub fieldset {
+  border: none;
+  min-width: 0;
+  padding: 14px 0;
+}
+.hub select {
+  max-width: 100%;
+  width: auto;
+}
+.hub details {
+  border-bottom: 1px solid var(--border);
+  padding: 7px 0;
+}
+.hub textarea {
+  font: 13px/1.6 monospace;
+}
+.desktop .syncbutton {
+  flex-shrink: 0;
+}
+.desktop .os-topbar strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.desktop .os-topbar .os-command {
+  flex: 1;
+}
+.hub .ws-tabs {
+  padding-left: 0;
+}
+.hub pre {
+  max-height: 340px;
+  overflow: auto;
+}
+
+.desktop .first-run,
+.desktop .advice {
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 16px;
+  margin: 14px 0;
+  background: var(--surface);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.desktop .first-run p {
+  font-size: 14px;
+  margin: 8px 0 14px;
+}
+.desktop .advice strong {
+  margin-right: 16px;
+}
+.desktop .advice li {
+  margin: 7px 0;
+}
+.desktop .advice button {
+  margin: 4px;
+}
+.desktop progress {
+  accent-color: #7955ef;
+  height: 12px;
+}
+
+.desktop .model-page {width:100%;max-width:1170px;margin:auto}
+.model-team {padding:18px}
+.model-team summary {cursor:pointer}
+.model-team label {display:grid;gap:6px;margin:16px 0}
+
+.desktop-workspace {height:100%;min-height:0;display:flex;flex-direction:column}
+.desktop-workspace .os-workspace{flex:1;min-height:0}
+.desktop-page{max-width:1170px;margin:auto;overflow-wrap:anywhere}
+.desktop-page .ai-intent .card-body{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+.desktop-page .ai-intent label{display:grid;gap:6px}
+.desktop-workspace pre,.desktop-page pre{white-space:pre-wrap;overflow-wrap:anywhere}
+
+.desktop .advice-result > button { margin-top:10px }
+.desktop-page [data-page="projects"]{margin-bottom:20px}
+
+.desktop .scope-dialog {
+  max-width: 640px;
+  display: flex;
+  flex-direction: column;
+}
+.scope-dialog .scope-body {
+  overflow: auto;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  line-height: 1.6;
+}
+.scope-dialog .modal-footer { flex-wrap: wrap; }
+.scope-body > code, .suite-plan > p, .scope-body h2 + p {
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.scope-body > code + p {
+  padding: 10px 14px;
+  border-radius: 8px;
+  color: var(--warning);
+  background: var(--warning-soft);
+}
+.scope-body h2 { font-size: 15px; }
+.scope-case { border-top: 1px solid var(--border); padding-top: 10px; }
+.scope-body summary { cursor: pointer; color: var(--primary); }
+.desktop .scope-body pre { max-height: none; white-space: pre-wrap; }
+.desktop .suite-plan details { border-top: 1px solid var(--border); padding: 4px 0; }
+.suite-plan details > input { width: min(100%, 420px); margin: 6px 8px 6px 0; }
+.suite-plan summary { font-size: 13px; }
+.suite-plan .drow code { font-size: 12px; color: var(--primary); }
+.suite-plan .drow svg { color: var(--muted); }
+.desktop .first-run {
+  display: grid;
+  gap: 5px 16px;
+  margin: 20px auto 0;
+  padding: 14px 18px;
+  border-radius: 12px;
+  background: linear-gradient(105deg, var(--primary-soft), var(--surface) 70%);
+}
+.desktop .first-run p { margin: 0; font-size: 12px; color: var(--muted); }
+.desktop .first-run .actions { margin: 0; gap: 6px; }
+.desktop .first-run .button { padding: 7px 10px; font-size: 12px; }
+@media (min-width: 980px) {
+  .desktop .first-run { grid-template-columns: minmax(0, 1fr) auto; }
+  .desktop .first-run .actions { grid-area: 1 / 2 / 3; align-self: center; }
+}

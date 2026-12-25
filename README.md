@@ -1,4 +1,6 @@
-# TestOS
+# <img src="packages/ui/testos.svg" width="30" height="30" alt=""> TestOS
+
+**Windows x64 developer preview** · [Download v0.2.0-alpha.1](https://github.com/zephastra/testos/releases/tag/v0.2.0-alpha.1) · [Quick start](docs/alpha.md). Unpack to a fixed directory and run `TestOS-Connect.cmd` to verify a CSV mismatch with your assistant. Unsigned experimental build. Desktop team controls are hidden.
 
 **AI builds. TestOS verifies.** Run browser and load tests locally, check the results against business rules you approve, and give your coding agent a failure it can reproduce.
 
@@ -42,6 +44,7 @@ Prefer a read-only first step on your own Git project? Run `uv run --locked test
 
 | Goal | Where to start |
 | --- | --- |
+| Run one approved check from Codex, WorkBuddy or OpenClaw | [Generate local MCP settings](docs/agent-kit.md) with `testos agent-kit`. Compare a CSV, a JSON API response, an isolated job, files or SQLite snapshots. Use `testos agent-retest` to preserve the original evidence. |
 | Get feedback in Codex or WorkBuddy Code | Follow the [project hook exercise](docs/agent-quickstart.md) in a fresh directory. Substitute `--agent workbuddy` for WorkBuddy. Review the generated hook before enabling it. A `manual` report alone does not verify the hook. |
 | Call TestOS from an MCP client | [Configure scoped regression tools](docs/regressions-and-integrations.md) to list approved cases, submit a replay and read its result. |
 | Keep checks running while you edit | Run `uv run --locked testos watch ../my-project`. See [local check scope and exit codes](docs/local-checks.md). |
@@ -53,11 +56,22 @@ Only run project tests in a trusted, isolated environment. They run with your lo
 - **[main](https://github.com/zephastra/testos/tree/main)** is the default branch for the instructions above. TestOS is in alpha. [Tagged versions](https://github.com/zephastra/testos/tags) are fixed snapshots.
 - **[dev/next](https://github.com/zephastra/testos/tree/dev/next)** contains work in progress. See the [workflow editor](https://github.com/zephastra/testos/blob/dev/next/docs/workflow-experience.md), [local service tests](https://github.com/zephastra/testos/blob/dev/next/docs/professional-testing.md) and [implementation status](https://github.com/zephastra/testos/blob/dev/next/docs/implementation-status.md) before trying a preview feature.
 
+## Try the workflow editor
+
+Open **New test → Custom workflow** in the Web workspace or Windows app. In the UI inspection node, choose the offline example to see how a failure is recorded. For a site running on your own computer, enter its loopback URL, discover pages and controls, and select the interactions you authorize. Web inspections need a paired local runner.
+
+Add a **UI assertion** to require zero findings and a minimum number of verified interactions. Preview the scope before starting. The result applies only to that check. Missing pages or screenshots lead to `INCONCLUSIVE`. Debugging a node also reruns its prerequisites.
+
+Use **Agent** to draft a plan locally or request model planning. Check the text and provider before approving a model call. Review the proposed steps separately before running them. The [workflow guide](docs/workflow-experience.md) and [evidence contract](docs/adr/0026-ui-assertion.md) describe the limits of this preview.
+
 ## Guides
 
 Most detailed guides and the interactive `uv run testos start` menu are in Chinese.
 
 - [Set up the workspace](docs/local-runtime.md) · [Windows setup script](scripts/testos-start.ps1) · [Deployment](deploy/compose.production.yaml)
+- [Connect to a running local app](docs/local-form.md#spa-attach) · Inspect one page or review one reversible edit with PostgreSQL checks.
+- [Draft a local test policy](docs/local-form.md#spa-policy) · Review suggested paths and read-only column grants before authorizing an edit.
+- [Ask a coding agent to map an edit](docs/local-form.md#spa-assist) · Match observed controls and journal columns while keeping expected values local.
 - [Requirements and tests](docs/test-traceability.md) · [Change impact and release checks](docs/change-impact.md) · [Drivers](docs/test-drivers.md)
 - [Repository layout](docs/testos-repository-structure.md) · [System design](docs/testos-system-design.md) · [Roadmap](https://github.com/zephastra/testos/blob/dev/next/ROADMAP.md)
 

@@ -7,9 +7,10 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
-import typer
+if TYPE_CHECKING:
+    import typer
 
 MARKERS = {
     "pyproject.toml": "Python",
@@ -38,6 +39,8 @@ def git(root: Path, *args: str) -> bytes:
     return subprocess.run(
         ["git", "--no-optional-locks", "-C", str(root), *args],
         check=True,
+        # Git must not inherit the MCP server's active protocol pipe on Windows.
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         timeout=20,
     ).stdout
@@ -47,6 +50,10 @@ def repository(folder: Path) -> Path:
     try:
         return Path(git(folder, "rev-parse", "--show-toplevel").decode().strip()).resolve()
     except (OSError, subprocess.SubprocessError, ValueError) as exc:
+        try:
+            import typer
+        except ImportError:
+            raise ValueError("Choose a local Git working tree.") from exc
         raise typer.BadParameter("Choose a local Git working tree.") from exc
 
 
@@ -165,6 +172,8 @@ def run_tests(root: Path, suite: str) -> int:
         "npm": ["npm.cmd" if os.name == "nt" else "npm", "test"],
     }
     if suite not in commands:
+        import typer
+
         raise typer.BadParameter("Supported suites: pytest or npm")
     try:
         code = subprocess.run(commands[suite], cwd=root, timeout=600).returncode
@@ -173,7 +182,9 @@ def run_tests(root: Path, suite: str) -> int:
     return 0 if code == 0 else 1 if code == 1 else 2
 
 
-def register(app: typer.Typer) -> None:
+def register(app: "typer.Typer") -> None:
+    import typer
+
     @app.command("init")
     def initialize(folder: Annotated[Path, typer.Argument()] = Path(".")) -> None:
         """Detect the Git project's languages and test tools without modifying it."""

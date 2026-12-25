@@ -164,3 +164,32 @@ def test_deployment_receipt(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
     assert check() == "WRONG_SCOPE"
     path.write_text("{}")
     assert check() == "INVALID"
+
+
+def test_runtime_supplement_consent(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        review, "provider_credentials", lambda _: ({"model": "unit", "base_url": "url"}, None)
+    )
+    monkeypatch.setattr(review, "reserve_diagnosis", lambda *args: None)
+
+    def reply(config: Any, key: Any, messages: Any) -> Any:
+        assert json.loads(messages[1]["content"]) == {
+            "requirement": "above 10",
+            "surviving_comparisons": [">"],
+        }
+        return json.dumps(
+            {
+                "driver": "manual",
+                "cases": [{"basis": "above 10", "check": "[10]", "expected": "false"}],
+                "gaps": [],
+            }
+        ), {"model": "unit"}
+
+    monkeypatch.setattr(review, "completion", reply)
+    req = review.IntentInput(requirement="above 10", operators=[">"])
+    req.approved_digest = review.plan_intent(req, CTX)["digest"]
+    assert review.plan_intent(req, CTX)["result"]["cases"][0]["expected"] == "false"
+    req.operators = ["<"]
+    with pytest.raises(HTTPException) as exc:
+        review.plan_intent(req, CTX)
+    assert exc.value.status_code == 409

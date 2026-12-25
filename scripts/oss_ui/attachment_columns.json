@@ -1,0 +1,6 @@
+{
+  "task": {
+    "cards": ["id", "title", "stage", "memo", "project_id"],
+    "projects": ["id", "name"]
+  }
+}

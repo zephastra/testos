@@ -1,0 +1,15 @@
+{
+  "tests": {
+    "tests/unit/test_acceptance_plan.py": {
+      "files": [
+        "examples/payment/payment.py",
+        "examples/payment/fixed.py",
+        "apps/web/src/app/payment-traces.json"
+      ],
+      "timeout_seconds": 90
+    },
+    "tests/unit/test_agent_hook.py": {
+      "timeout_seconds": 90
+    }
+  }
+}

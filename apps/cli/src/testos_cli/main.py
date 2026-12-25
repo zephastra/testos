@@ -10,14 +10,176 @@ import yaml
 
 from .accept import register_accept
 from .agent_commands import register_agent
+from .agent_kit import agent_kit, agent_retest, agent_serve
+from .autonomous import register_flow
+from .browser_case import (
+    browser_history,
+    browser_plan,
+    browser_repair,
+    browser_result,
+    browser_run,
+    browser_survey,
+)
+from .browser_setup import browser_bind, browser_setup
+from .connection import approve, draft_export, link_serve, recheck, setup
+from .data_agent import data_agent
+from .data_check import data_check, data_result
+from .file_checks import file_check, file_plugins
+from .form_check import form_check, form_result
+from .form_planner import form_discover, form_plan
+from .load_history import performance_result
+from .local_api import api_check
 from .local_check import register
+from .local_fixture import fixture_copy, fixture_reset
+from .local_load import performance
+from .local_plan import plan_local
+from .local_retest import approve_retest, retest_local, retest_status
+from .local_series import series_result
+from .local_verification import verification_result, verify_local
+from .project_commands import register_center
+from .review import register_review
+from .runtime_commands import register_runtime
+from .spa import spa_result
+from .spa_attach import spa_attach
+from .spa_flow import spa_config
+from .spa_policy import spa_policy
+from .spa_scope import spa_scope
+from .spa_setup import spa_draft
+from .spa_start import spa_agent, spa_start
 from .start import register_start
+from .state_check import state_check, state_result
+from .ui_agent import ui_agent
+from .ui_connect import connect as connect_ui
+from .ui_explore import ui_explore
+from .ui_inspect import ui_inspect
+from .ui_map import ui_map
+from .ui_tour import ui_tour
 
 app = typer.Typer(help="TestOS command line interface")
 register(app)
 register_agent(app)
 register_start(app)
 register_accept(app)
+register_review(app)
+register_center(app)
+register_runtime(app)
+register_flow(app)
+app.command("ui-inspect")(ui_inspect)
+app.command("ui-tour")(ui_tour)
+app.command("ui-map")(ui_map)
+app.command("ui-explore")(ui_explore)
+app.command("ui-agent")(ui_agent)
+app.command("ui-connect")(connect_ui)
+app.command("performance")(performance)
+app.command("performance-result")(performance_result)
+app.command("performance-series")(series_result)
+app.command("plan-local")(plan_local)
+app.command("api-check")(api_check)
+app.command("approve-retest")(approve_retest)
+app.command("retest-local")(retest_local)
+app.command("retest-status")(retest_status)
+app.command("form-discover")(form_discover)
+app.command("form-plan")(form_plan)
+app.command("browser-survey")(browser_survey)
+app.command("browser-setup")(browser_setup)
+app.command("browser-bind")(browser_bind)
+app.command("browser-plan")(browser_plan)
+app.command("browser-run")(browser_run)
+app.command("browser-result")(browser_result)
+app.command("spa-result")(spa_result)
+app.command("spa-attach")(spa_attach)
+app.command("spa-policy")(spa_policy)
+app.command("spa-scope")(spa_scope)
+app.command("spa-start")(spa_start)
+app.command("spa-agent")(spa_agent)
+app.command("file-plugins")(file_plugins)
+app.command("data-check")(data_check)
+app.command("data-agent")(data_agent)
+app.command("data-result")(data_result)
+app.command("state-check")(state_check)
+app.command("state-result")(state_result)
+app.command("agent-kit")(agent_kit)
+app.command("setup")(setup)
+app.command("draft-export")(draft_export)
+app.command("approve")(approve)
+app.command("recheck")(recheck)
+app.command("agent-link-serve", hidden=True)(link_serve)
+app.command("agent-retest")(agent_retest)
+app.command("agent-serve", hidden=True)(agent_serve)
+app.command("file-check")(file_check)
+app.command("spa-config")(spa_config)
+app.command("spa-draft")(spa_draft)
+app.command("browser-repair")(browser_repair)
+app.command("browser-history")(browser_history)
+app.command("form-check")(form_check)
+app.command("form-result")(form_result)
+app.command("fixture-copy")(fixture_copy)
+app.command("fixture-reset")(fixture_reset)
+app.command("verify-local")(verify_local)
+app.command("verification-result")(verification_result)
+
+
+@app.command("performance-compare")
+def performance_compare(
+    regression_id: str,
+    baseline_run_id: str = typer.Option(..., "--baseline"),
+    repository: str = typer.Option(..., "--repository"),
+) -> None:
+    """Compare existing performance runs. Does not submit tests or deploy code."""
+    from .integrations import IntegrationClient
+
+    try:
+        report = IntegrationClient().performance_comparison(
+            regression_id, baseline_run_id, repository
+        )
+        typer.echo(json.dumps(report, ensure_ascii=False, indent=2, allow_nan=False))
+        gate = report["gate"]
+    except (httpx.HTTPError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+        typer.echo(f"INCONCLUSIVE: {type(exc).__name__}", err=True)
+        raise typer.Exit(2) from exc
+    raise typer.Exit({"PASS": 0, "BLOCK": 1}.get(gate, 2))
+
+
+@app.command("performance-lab")
+def performance_lab(
+    rounds: int = typer.Option(3, "--rounds", min=2, max=10),
+    output_dir: Path = typer.Option(Path("testos-results"), "--output-dir"),
+) -> None:
+    """Compare two synthetic builds on loopback. A detected slowdown exits 1."""
+    from uuid import uuid4
+
+    from .performance_lab import run_lab
+
+    folder = output_dir / ("orders-" + uuid4().hex)
+    try:
+        result = run_lab(folder, rounds)
+    except (OSError, ValueError, ImportError, RuntimeError) as exc:
+        typer.echo(f"INCONCLUSIVE: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    typer.echo(
+        json.dumps(
+            {
+                "gate": result["gate"],
+                "regressions": result["regressions"],
+                "warnings": result["warnings"],
+                "report": str((folder / "report.html").resolve()),
+            },
+            ensure_ascii=False,
+        )
+    )
+    raise typer.Exit({"PASS": 0, "BLOCK": 1, "INCONCLUSIVE": 2}[result["gate"]])
+
+
+@app.command("benchmark")
+def calibration(output: Path = Path("testos-results")) -> None:
+    """Run the offline synthetic model comparison, not an Agent benchmark."""
+    from .model_lab import save
+
+    path = save(output)
+    report = json.loads(path.read_text(encoding="utf8"))
+    del report["rows"]
+    typer.echo(json.dumps(report))
+    typer.echo(str(path))
 
 
 def _api_url() -> str:
@@ -309,12 +471,40 @@ def test_strength(source: Path, contract: Path) -> None:
 
 
 @app.command("mcp")
-def mcp_stdio() -> None:
+def mcp_stdio(
+    project: Path | None = typer.Option(
+        None,
+        "--project",
+        exists=True,
+        file_okay=False,
+        help="Bind one trusted Git root for check status or an approved retest.",
+    ),
+    verification: str = typer.Option("", help="Expose one pinned local verification for review."),
+    verification_sha: str = typer.Option("", "--verification-sha"),
+    local_only: bool = typer.Option(
+        False, "--local-only", help="Project counts, one source or one result. No execution tools."
+    ),
+    measurement: str = typer.Option(
+        "",
+        help="Use --local-only with source:SHA, load/series/ui/browser/setup/form:ID:SHA "
+        "or session:TOUR:SHA:RUN:REPORT_SHA.",
+    ),
+    retest_grant: str = typer.Option("", help="Only expose one local result and its fixed retest."),
+) -> None:
     """Expose scoped regression tools to external Agents over MCP stdio."""
     try:
         from testos_cli.mcp_server import run as serve
 
-        serve()
+        serve(
+            project=project,
+            verification=verification,
+            verification_sha=verification_sha,
+            retest_grant=retest_grant,
+            local_only=local_only,
+            measurement=measurement,
+        )
+    except ValueError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     except ImportError as exc:
         raise typer.BadParameter("Install the testos-cli[mcp] optional dependency") from exc
 

@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "origin": "http://127.0.0.1:3001",
+  "pages": [
+    "/",
+    "/orders"
+  ],
+  "assets": [
+    "/styles.css"
+  ],
+  "toggles": [
+    {
+      "path": "/orders",
+      "test_id": "filters"
+    }
+  ],
+  "themes": [
+    "light",
+    "dark"
+  ],
+  "views": [
+    "desktop",
+    "mobile"
+  ],
+  "engines": [
+    "chromium"
+  ],
+  "depth": 2,
+  "max_pages": 4,
+  "pixels": false,
+  "axe": false
+}

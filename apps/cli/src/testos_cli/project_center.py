@@ -1,0 +1,240 @@
+"""Local project catalog, report index and impact review. No task execution on open."""
+
+import hashlib
+import json
+import os
+import re
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+from uuid import uuid4
+
+from .project_history import home
+from .project_impact import changes, dependencies, select
+from .project_insights import agents, capabilities
+from .project_scan import fingerprint, scan
+from .project_suite import persist, prepare, prior
+
+Record = dict[str, Any]
+
+
+def read(path: Path) -> Record:
+    if path.is_symlink() or path.stat().st_size > 8_000_000:
+        raise ValueError("Unavailable evidence")
+    data = json.loads(path.read_text(encoding="utf8"))
+    if not isinstance(data, dict):
+        raise ValueError("Expected an object")
+    return data
+
+
+def recent() -> list[Record]:
+    folder = home(Path.cwd()).parent
+    items = []
+    for path in folder.glob("*/center.json"):
+        try:
+            row = read(path)
+            if home(Path(row["root"])) == path.parent:
+                items.append({k: row[k] for k in ("root", "time", "snapshot", "project")})
+        except (KeyError, ValueError, TypeError, OSError, RecursionError):
+            continue
+    return sorted(items, key=lambda r: r["time"], reverse=True)
+
+
+def assets(root: Path, data: Record, files: dict[str, bytes]) -> tuple[list[Record], int]:
+    records = []
+    errors = 0
+    store = home(root)
+    for folder in sorted(store.glob("*")):
+        if (
+            not re.fullmatch("[a-f0-9]{64}", folder.name)
+            or folder.is_symlink()
+            or not folder.is_dir()
+        ):
+            continue
+        try:
+            runtime = (folder / "runtime.json").is_file()
+            plan = read(folder / ("runtime.json" if runtime else "plan.json"))
+            if fingerprint(plan) != folder.name or plan["project"] != fingerprint(str(root)):
+                raise ValueError
+            sources = {plan["source"]} if runtime else {c["source"] for c in plan["cases"]}
+            tests = (
+                {plan["test"]}
+                if runtime
+                else {c["test_source"] for c in plan["cases"] if "test_source" in c}
+            )
+            reports = sorted(
+                folder.glob("runtime-*.json" if runtime else "run-*.json"),
+                key=lambda p: p.stat().st_mtime_ns,
+            )
+            if not reports:
+                continue
+            gates = []
+            for path in reports:
+                report = read(path)
+                view = report["verification"]
+                if (
+                    view["plan"]["plan_ref"] != folder.name
+                    or view["evidence_ref"] != path.name
+                    or view["gate"] != report["gate"]
+                    or report["gate"] not in ("PASS", "BLOCK", "INCONCLUSIVE")
+                ):
+                    raise ValueError
+                gates.append(report["gate"])
+            current = (
+                all(
+                    name in files and hashlib.sha256(files[name]).hexdigest() == value
+                    for name, value in plan["files"].items()
+                )
+                if runtime
+                else report["snapshot"] == data["snapshot"]
+            )
+            records.append(
+                dict(
+                    plan=folder.name,
+                    method=plan["method"],
+                    sources=sorted(sources),
+                    tests=sorted(tests),
+                    runs=len(gates),
+                    last=gates[-1],
+                    current=current,
+                    evidence=str(reports[-1]),
+                    counts=report["counts"],
+                    previous_failure="BLOCK" in gates,
+                    parent=plan.get("parent"),
+                    mixed="PASS" in gates and "BLOCK" in gates,
+                )
+            )
+        except (KeyError, TypeError, ValueError, OSError, RecursionError, AttributeError):
+            errors += 1
+    return records, errors
+
+
+def inspect(
+    root: Path,
+    base: str = "HEAD",
+    *,
+    python: str | None = None,
+    inventory: dict[str, bytes] | None = None,
+    data: Record | None = None,
+) -> Record:
+    root = root.resolve(strict=True)
+    files = {} if inventory is None else inventory
+    if data is None:
+        data = scan(root, inventory=files)
+    edges, unknown = dependencies(files)
+    impact = select(data, edges, unknown, *changes(root, files, base))
+    records, errors = assets(root, data, files)
+    past, invalid = prior(root, files, data["snapshot"])
+    records.extend(past)
+    errors += invalid
+    priority: set[str] = set()
+    changed_tests: set[str] = set()
+    for row in records:
+        row["relevant"] = row["previous_failure"] and (
+            impact["mode"] == "full"
+            or bool(set(impact["affected"]).intersection(row["sources"] + row["tests"]))
+        )
+        if row["relevant"]:
+            priority.update(row["tests"])
+            changed_tests.update(row.get("changed_tests", []))
+    observed_tests = set()
+    for record in records:
+        for event in record.get("observed", []):
+            trace = event["trace"]
+            names = set(trace.get("loaded", []))
+            for source, target, _ in trace.get("edges", []):
+                names.update((source, target))
+            if names.intersection(impact["changed"]) and event["test"] in data["tests"]:
+                observed_tests.add(event["test"])
+    impact["observed_tests"] = sorted(observed_tests)
+    impact["selected"] = sorted(set(impact["selected"]) | observed_tests)
+    impact["review_required"] = sorted(changed_tests | (priority - set(files)))
+    impact["history_first"] = sorted(priority.intersection(files))
+    impact["selected"] = sorted(set(impact["selected"]).union(impact["history_first"]))
+    mutants = [m for g in data["mutation"] for m in g["mutants"]]
+    report = dict(
+        python_override=python,
+        project=data["project"],
+        root=str(root),
+        time=datetime.now(UTC).isoformat(),
+        snapshot=data["snapshot"],
+        languages=data["languages"],
+        tools=data["tools"],
+        modules=data["modules"],
+        files=data["files"],
+        limits=data.get("limits", []),
+        incomplete=bool(data["skipped"] or data["truncated"]),
+        omitted=data.get("omitted", []),
+        rules=data["rules"],
+        tests=data["tests"],
+        cases=len(data["cases"]),
+        impact=impact,
+        plans=records,
+        invalid_evidence=errors,
+        static={"detected": sum(bool(m["detected_by"]) for m in mutants), "total": len(mutants)},
+        environment=capabilities(),
+        agent_events=agents(root),
+        status="REVIEW_ONLY",
+    )
+    suite = prepare(report, files)
+    report["suite"] = {
+        "runtime": suite.get("runtime"),
+        "drivers": sorted({c["driver"] for c in suite["cases"]}),
+        "test_files": sum(len(c.get("tests", [c["test"]])) for c in suite["cases"]),
+        "unmatched_node": suite["unmatched_node"],
+        "id": fingerprint(suite),
+        "path": str(persist(root, suite)),
+        "cases": len(suite["cases"]),
+        "gaps": suite["gaps"],
+    }
+    folder = home(root)
+    folder.mkdir(parents=True, exist_ok=True)
+    tmp = folder / f"center-{uuid4().hex}.tmp"
+    with tmp.open("x", encoding="utf8") as stream:
+        json.dump(report, stream, ensure_ascii=False, indent=2)
+    os.replace(tmp, folder / "center.json")
+    return report
+
+
+def overview(row: Record) -> str:
+    impact = row["impact"]
+    mode = "扩大到全部已识别测试" if impact["mode"] == "full" else "优先回归受影响测试"
+    plans = row["plans"]
+    stats = row["static"]
+    score = f"{stats['detected']}/{stats['total']}" if stats["total"] else "暂无可计分样本"
+    lines = [
+        f"{row['project']}    ·    {', '.join(row['languages'])}    ·    只读分析",
+        f"{row['files']} 个文件    {len(row['rules'])} 条候选需求    "
+        f"{len(row['tests'])} 个测试文件    {len(plans)} 份有记录的计划",
+        f"\n变更影响    {impact['base'][:10] or '未取得基线'}    ·    {mode}",
+        f"变更 {len(impact['changed']) if impact['base'] else '未知'}    "
+        f"建议运行 {len(impact['selected'])}    "
+        f"历史优先 {len(impact['history_first'])}",
+        f"历史运行链路关联 {len(impact['observed_tests'])} 个测试文件",
+        "，".join(impact["reasons"]),
+        *(" → ".join(p) for p in list(impact["chains"].values())[:6]),
+        "\n建议测试文件",
+        *impact["history_first"][:5],
+        *(t for t in impact["selected"][:10] if t not in impact["history_first"]),
+        f"\n测试有效性    静态变异检出 {score}    未能核验的记录组 {row['invalid_evidence']}",
+        f"可复测 {row['suite']['test_files']} 个文件 · 未覆盖项 {len(row['suite']['gaps'])}",
+        f"曾失败且已修改或缺失的测试 {len(impact['review_required'])}",
+        "历史记录    仅供复核，未自动执行项目",
+    ]
+    for item in sorted(plans, key=lambda r: not r["relevant"])[:8]:
+        label = "曾阻断" if item["previous_failure"] else "历史"
+        state = "对应当前文件" if item["current"] else "文件已变化"
+        lines.append(f"{label} · {item['last']} · {state} · {item['method']} · {item['plan'][:10]}")
+    lines.append(f"重复结果不一致的记录 {sum(bool(i['mixed']) for i in plans)}")
+    lines.extend(row["suite"]["gaps"][:6])
+    lines.extend(row["suite"]["drivers"])
+    env = row["environment"]
+    lines.append("\n本机线索    " + ("、".join(k for k, v in env.items() if v is True) or "未找到"))
+    lines.append("已声明的驱动    " + ("、".join(env["plugins"]) or "暂无"))
+    for name, event in row["agent_events"].items():
+        lines.append(
+            f"{name} · Hook 阻断 {event['BLOCK']}，通过 {event['PASS']}，"
+            f"请求修复 {event['feedback']}"
+        )
+    lines.append(f"\n完整分析    {home(Path(row['root'])) / 'center.json'}")
+    return "\n".join(line for line in lines if line)

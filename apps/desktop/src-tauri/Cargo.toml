@@ -1,0 +1,23 @@
+[package]
+name = "testos-desktop"
+version = "0.2.0-alpha.1"
+edition = "2021"
+
+[[bin]]
+name = "TestOS"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Foundation", "Win32_Security_Cryptography_Catalog", "Win32_Security_Cryptography_Sip", "Win32_Security_WinTrust", "Win32_UI_Shell"] }
+tauri = { version = "2", features = ["custom-protocol","unstable"] }
+serde_json = "1"
+rfd = {version="0.17",default-features=false,features=["gtk3","common-controls-v6"]}
+
+[profile.dev]
+debug = 0
+
+[profile.release]
+opt-level = 1

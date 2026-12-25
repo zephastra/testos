@@ -93,7 +93,8 @@ services:
 
   web:
     build:
-      context: ../apps/web
+      context: ..
+      dockerfile: apps/web/Dockerfile
     environment:
       NEXT_PUBLIC_TESTOS_API_URL: http://localhost:8000
     ports:

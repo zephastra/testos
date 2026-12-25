@@ -1,0 +1,39 @@
+{
+  "source": "approved_v1",
+  "revision": 1,
+  "role": "editor",
+  "table": "samples",
+  "key": "id",
+  "column": "score",
+  "result_table": "entries",
+  "key_index": 0,
+  "value_index": 1,
+  "api_rows": [
+    "items"
+  ],
+  "api_key": "ref",
+  "api_value": "amount",
+  "steps": [
+    {
+      "operation": "create",
+      "slot": 1,
+      "input": 7,
+      "expected": 7,
+      "status": 200
+    },
+    {
+      "operation": "update",
+      "slot": 1,
+      "input": 4,
+      "expected": 4,
+      "status": 200
+    },
+    {
+      "operation": "delete",
+      "slot": 1,
+      "input": null,
+      "expected": null,
+      "status": 200
+    }
+  ]
+}

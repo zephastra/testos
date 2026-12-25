@@ -45,7 +45,9 @@ Windows 真实桌面交互需要在交互式 Windows 环境单独验收；模拟
 
 删除前已将旧源文件、数据库、运行制品和嵌套 Git 历史归档至 `work/TestOS-old-backup.zip`，并验证压缩包完整性。归档不包含可重建的 `node_modules`、`.next`、`.venv` 和 Python 缓存。`work/` 不进入版本控制和 Docker 构建。
 
-## 同时发现的现有问题
+## 迁移当时的问题（历史快照）
+
+当前验证口径见[实现状态](implementation-status.md)。
 
 迁移中修复了契约/存储的 `ResourceRef` 缺失导入、策略工具的 `dataclass` 缺失导入，以及 uv 工作区误将 Next.js 前端作为 Python 包的问题。
 

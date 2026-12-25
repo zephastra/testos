@@ -4,7 +4,8 @@ import { useState } from "react";
 import { Modal } from "@/components/ui";
 import { request } from "@/lib/api";
 import type { DriverInfo, DriverConnection, ExecutionNode, DriverCheck } from "@/lib/types";
-export function DriverWizard({ packages, nodes, token, onClose, onSaved, initial }: {
+export function DriverWizard({ driverId, packages, nodes, token, onClose, onSaved, initial }: {
+    driverId?: string;
     packages: DriverInfo[];
     nodes: ExecutionNode[];
     token?: string;
@@ -14,7 +15,7 @@ export function DriverWizard({ packages, nodes, token, onClose, onSaved, initial
 }) {
     useLocale();
     const [step, setStep] = useState(initial ? 2 : 0);
-    const [driver, setDriver] = useState(initial?.driver_id ?? "");
+    const [driver, setDriver] = useState(initial?.driver_id ?? driverId ?? "");
     const [node, setNode] = useState(initial?.node_id ?? "");
     const [version, setVersion] = useState(initial?.version ?? "");
     const [path, setPath] = useState(initial?.configuration.executable_path ?? "");

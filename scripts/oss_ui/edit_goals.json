@@ -1,0 +1,4 @@
+{
+  "organization": "Change the organization name to “North Lab” and preserve all related records.",
+  "task": "Change the card title to “Review task” and stage to “Ready”, preserve other data and log the update operation and record ID in activity, then a linked revision with the same record ID, full resulting data and exact changes."
+}

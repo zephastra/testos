@@ -1,4 +1,6 @@
-# TestOS
+# <img src="packages/ui/testos.svg" width="30" height="30" alt=""> TestOS
+
+**Windows x64 个人实验版** · [下载 v0.2.0-alpha.1](https://github.com/zephastra/testos/releases/tag/v0.2.0-alpha.1) · [首次试用](docs/alpha.md)。完整解压后双击 `TestOS-Connect.cmd`，让开发助手核对一组 CSV 数据并复测。预发布文件未签名，桌面团队入口暂时隐藏。
 
 **AI 写代码，TestOS 验证。** 在本机运行浏览器测试和压力测试，按你确认的业务规则核对结果，再把能复现的失败证据交给开发 Agent。
 
@@ -42,6 +44,7 @@ uv run --locked testos agent-check ../testos-order-demo
 
 | 你想做什么 | 从哪里开始 |
 | --- | --- |
+| 让 Codex、WorkBuddy 或 OpenClaw 运行测试并复测 | [生成本机 MCP 配置](docs/agent-kit.md)，用一份已批准的计划检查 CSV、JSON 接口、隔离脚本、目录或 SQLite 数据，保留原始失败。 |
 | 在 Codex 或 WorkBuddy Code 中接收测试反馈 | 按照[项目级 Hook 试用指南](docs/agent-quickstart.md)新建独立目录。使用 WorkBuddy 时改用 `--agent workbuddy`。请先审核 Hook 再启用。只有 `manual` 记录时，客户端自动触发仍待验证。 |
 | 让 MCP 客户端调用 TestOS | [配置限定范围的回归工具](docs/regressions-and-integrations.md)，查看已批准的用例、提交回放并读取结果。 |
 | 开发时持续检查改动 | 运行 `uv run --locked testos watch ../my-project`。详见[检查范围与退出码](docs/local-checks.md)。 |
@@ -52,6 +55,18 @@ uv run --locked testos agent-check ../testos-order-demo
 
 - **[main](https://github.com/zephastra/testos/tree/main)** 是默认分支，上面的命令以它为准。TestOS 仍处于 Alpha 阶段。如需固定版本，可查看[版本标签](https://github.com/zephastra/testos/tags)。
 - **[dev/next](https://github.com/zephastra/testos/tree/dev/next)** 是开发分支。体验[工作流编辑器](https://github.com/zephastra/testos/blob/dev/next/docs/workflow-experience.md)、[本机专业测试](https://github.com/zephastra/testos/blob/dev/next/docs/professional-testing.md)前，请先核对[实现状态](https://github.com/zephastra/testos/blob/dev/next/docs/implementation-status.md)。
+
+## 体验工作流
+
+打开 Web 工作空间或 Windows 客户端，进入 **新建测试 → 自定义工作流**。在 UI 自动巡检节点勾选「离线故障样例」，即可查看失败证据。测试本机网站时，填写本机回环地址，点击「发现页面与控件」，只勾选获授权的页面和交互。Web 端需配对本机执行器。
+
+点击 **添加验收断言**，设置问题数为零和最低交互验证次数。预览执行范围，确认后运行。缺少页面或截图时显示 `INCONCLUSIVE`。调试单个节点会重新执行它的上游步骤，结果只适用于本次检查范围。
+
+顶栏 **Agent** 支持本机起草和 AI 规划。确认模型和发送内容后才会发起模型请求，采用草案和运行测试还需单独确认。能力边界见[工作流说明](docs/workflow-experience.md)和[证据契约](docs/adr/0026-ui-assertion.md)。
+
+[尝试 Windows 离线模型工作台和合成对照实验](docs/local-pilot.md)
+
+[导入普通项目、检查现有测试线索和复测可信的 Python 示例](docs/project-review.md)
 
 ## 使用文档
 

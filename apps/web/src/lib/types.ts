@@ -28,7 +28,7 @@ export interface Scenario {
     stages?: { duration: string; target: number }[];
     measurement?: { min_samples: number };
     slo?: { metric: string; expression: string }[];
-    driver_options?: { operations?: PerformanceOperation[] };
+    driver_options?: { operations?: PerformanceOperation[]; session_field?: string };
     [key: string]: unknown;
   };
   id: string;

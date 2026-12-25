@@ -9,19 +9,20 @@ from urllib.parse import urlsplit
 
 import httpx
 import typer
+from testos_contracts.verification import VerificationResult
 
 from . import order_lab as lab
 from .agent_hook import digest, read, state_dir, write
-from .local_acceptance import assess, policy_for
+from .local_acceptance import policy_for
 from .local_check import inspect_changes, repository
-from .payment import CASES, DRIVER, RULE, checksum, replay
+from .payment import DRIVER, RULE
+from .verification import INTEGER, MACHINE, Context, adapter_for
 
 Record = dict[str, Any]
-INTEGER = "integer-predicate/v1"
 LABELS = ["正常支付", "原样重试", "换通知 ID 重试", "跨订单交错重试"]
 
 
-def ask_model(requirement: str) -> Record:
+def ask_model(requirement: str, *, operators: list[str] | None = None) -> Record:
     url = os.getenv("TESTOS_API_URL", "http://localhost:8000").rstrip("/")
     parts = urlsplit(url)
     if parts.scheme != "https" and not (
@@ -31,8 +32,10 @@ def ask_model(requirement: str) -> Record:
     token = os.getenv("TESTOS_ACCESS_TOKEN")
     if not token:
         raise ValueError("AI 规划需要已登录的 TESTOS_ACCESS_TOKEN。")
-    payload = {"requirement": requirement}
-    typer.echo(f"将向 {url} 发送需求原文，不包含源码。")
+    payload: Record = {"requirement": requirement}
+    if operators:
+        payload["operators"] = operators
+    typer.echo(f"将向 {url} 发送已预览的需求及可选比较符，不包含源码文件。")
     typer.confirm("确认需求不含敏感信息并预览模型服务", abort=True)
     with httpx.Client(
         base_url=url + "/",
@@ -60,7 +63,7 @@ def propose(folder: Path, text: str, ai: bool) -> Record:
     suggestion = ask_model(text) if ai else None
     driver = "manual"
     if policy and text == policy["rule"]["criterion"]:
-        driver = INTEGER
+        driver = MACHINE if "machine" in policy["rule"] else INTEGER
     elif text == lab.RULE:
         driver = lab.DRIVER
     elif text == RULE:
@@ -78,26 +81,14 @@ def propose(folder: Path, text: str, ai: bool) -> Record:
         "review": suggestion,
         "folder": folder.relative_to(root).as_posix(),
     }
-    if driver == lab.DRIVER:
-        checksum(folder / "erp.py")
-        plan.update(
-            rule=lab.RULE,
-            conditions=lab.PLAN,
-            load_hash=checksum(folder / "load.js"),
-            database="PostgreSQL" if os.getenv("TESTOS_LAB_PG_PORT") else "SQLite",
-            cache="Redis" if os.getenv("TESTOS_LAB_REDIS") else "Memory",
-        )
-    elif driver == DRIVER:
-        checksum(folder / "payment.py")
-        plan.update(rule=RULE, cases=CASES, initial_stock=10, ack=200)
-    elif driver == INTEGER and policy:
-        plan.update(rule=policy["rule"], policy=digest(policy))
-    else:
-        raise ValueError("缺少可核对的规则、驱动或数据。请人工确认，不能自动放行。")
+    plan.update(adapter_for(driver).prepare(Context(root, folder, policy)))
     return plan
 
 
 def describe_failure(report: Record) -> str:
+    if report.get("driver") == MACHINE:
+        path = report.get("evidence", {}).get("path", [])
+        return f"状态不一致，最短复现共 {len(path)} 步，详见证据。"
     for row in report.get("cases", []):
         for step in row["steps"]:
             if step["issues"]:
@@ -124,31 +115,13 @@ def execute_plan(folder: Path, identifier: str, fixed: bool = False) -> Record:
     if digest(plan) != identifier or plan["folder"] != folder.relative_to(root).as_posix():
         raise ValueError("计划或执行目录已改变，请重新确认。")
     before = inspect_changes(root)
-    if fixed and plan["driver"] != lab.DRIVER:
-        raise ValueError("只有参考 ERP 提供预置修复对照。")
-    if plan["driver"] == lab.DRIVER:
-        if (
-            plan["conditions"] != lab.PLAN
-            or checksum(folder / "load.js") != plan["load_hash"]
-            or plan["database"] != ("PostgreSQL" if os.getenv("TESTOS_LAB_PG_PORT") else "SQLite")
-            or plan["cache"] != ("Redis" if os.getenv("TESTOS_LAB_REDIS") else "Memory")
-        ):
-            raise ValueError("驱动、数据环境或负载脚本已改变，请重新确认。")
-        result = lab.run_lab(folder, fixed)
-    elif plan["driver"] == DRIVER and plan["cases"] == json.loads(json.dumps(CASES)):
-        result = replay(folder / "payment.py")
-    elif plan["driver"] == INTEGER:
-        policy = policy_for(root, state)
-        if not policy or digest(policy) != plan["policy"]:
-            raise ValueError("固定验收规则已变化。")
-        result = assess(root, policy) or {"gate": "INCONCLUSIVE"}
-        result["driver"] = INTEGER
-    else:
-        raise ValueError("验收驱动或样本版本不匹配。")
+    adapter = adapter_for(plan["driver"])
+    policy = policy_for(root, state) if plan["driver"] in (INTEGER, MACHINE) else None
+    result = adapter.replay(Context(root, folder, policy), plan, fixed)
     if (
         digest(read(path)) != identifier
         or inspect_changes(root)["snapshot"] != before["snapshot"]
-        or (plan["driver"] == INTEGER and policy_for(root, state) != policy)
+        or (plan["driver"] in (INTEGER, MACHINE) and policy_for(root, state) != policy)
     ):
         result["gate"] = "INCONCLUSIVE"
         result["gap"] = "运行中计划或代码已改变"
@@ -177,6 +150,12 @@ def execute_plan(folder: Path, identifier: str, fixed: bool = False) -> Record:
     result["planned_checks"] = plan.get("conditions", {}).get("cases", list(plan.get("cases", {})))
     report = directory / f"run-{time.time_ns()}.json"
     result["report"] = report.name
+    result["verification"] = VerificationResult(
+        plan=adapter.describe(identifier),
+        gate=result["gate"],
+        variant=result["variant"],
+        evidence_ref=report.name,
+    ).model_dump(mode="json")
     write(report, json.dumps(result, ensure_ascii=False, indent=2))
     write(
         directory / ("control-feedback.json" if fixed else "agent-feedback.json"),
@@ -231,6 +210,8 @@ def accept(folder: Path, text: str | None, ai: bool, run: str | None, fixed: boo
         plan = propose(folder, str(text), ai)
         run = digest(plan)
         typer.echo(f"计划 {run}\n驱动 {plan['driver']}\n需求 {plan['requirement']}")
+        scope = adapter_for(plan["driver"]).describe(run)
+        typer.echo(f"验证方法 {' / '.join(scope.methods)} · 执行工具 {' / '.join(scope.drivers)}")
         if plan["driver"] == lab.DRIVER:
             typer.echo(lab.RULE)
             typer.echo("Playwright 支付退款 · HTTP 投递延迟消息 · k6 4 并发 24 笔订单 · SQL 对账")

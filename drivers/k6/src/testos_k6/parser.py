@@ -1,5 +1,7 @@
 import json
+import re
 import statistics
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -32,7 +34,7 @@ def _metric_values(metrics: dict[str, Any], name: str) -> dict[str, Any]:
     return {}
 
 
-def _percentile(values: list[float], percentile: float) -> float:
+def percentile(values: list[float], percentile: float) -> float:
     if not values:
         return 0.0
     ordered = sorted(values)
@@ -47,6 +49,70 @@ def _timestamp(value: str) -> float:
     return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
 
 
+Point = tuple[str, float, float, str | None]
+
+
+def iter_points(lines: Iterable[str], *, pair: bool = False) -> Iterator[Point]:
+    """Use the same metric names, dimensions and timestamps for summaries and windows."""
+    # Only short, single-operation runs opt in. k6 emits the response, operation
+    # check and workflow outcome separately. Never join by proximity or file order.
+    required = {
+        "http_req_duration",
+        "http_req_failed",
+        "testos_operation_result",
+        "testos_workflow_failed",
+    }
+    groups: dict[str, dict[str, Point]] = {}
+    for line in lines:
+        if not line.strip():
+            continue
+        payload = json.loads(line)
+        if payload.get("type") != "Point":
+            continue
+        data = payload.get("data", {})
+        tags = data.get("tags") or {}
+        dimension = (
+            tags.get("testos_vu")
+            if payload["metric"] == "testos_workflow_failed"
+            else tags.get("operation")
+        )
+        point: Point = (
+            payload["metric"],
+            _timestamp(data["time"]),
+            float(data["value"]),
+            dimension,
+        )
+        if not pair or point[0] not in required:
+            yield point
+            continue
+        sample = tags.get("testos_sample")
+        if not isinstance(sample, str) or not re.fullmatch(r"[1-5]-(0|[1-9][0-9]{0,5})", sample):
+            raise ValueError("Missing or invalid k6 sample identifier")
+        group = groups.setdefault(sample, {})
+        if point[0] in group:
+            raise ValueError("Duplicate k6 sample metric")
+        group[point[0]] = point
+    for sample, group in groups.items():
+        if set(group) != required:
+            raise ValueError("Incomplete k6 sample")
+        _, stamp, _, operation = group["http_req_duration"]
+        _, _, result, field = group["testos_operation_result"]
+        _, _, failure, source = group["http_req_failed"]
+        _, _, workflow, vu = group["testos_workflow_failed"]
+        if (
+            vu != sample.split("-")[0]
+            or not operation
+            or source != operation
+            or field != operation
+            or result not in (0, 1, 2)
+            or failure != int(result == 1)
+            or workflow != int(result != 0)
+        ):
+            raise ValueError("Inconsistent k6 sample")
+        for name, _, value, tag in group.values():
+            yield name, stamp, value, tag
+
+
 def parse_points(
     points_path: Path,
     *,
@@ -56,21 +122,9 @@ def parse_points(
     generator_cpu_sustained_max_seconds: float | None = None,
     dropped_iterations: int = 0,
 ) -> RunObservations:
-    points: list[tuple[str, float, float, str | None]] = []
-    for line in points_path.read_text(encoding="utf-8").splitlines():
-        if not line.strip():
-            continue
-        payload = json.loads(line)
-        if payload.get("type") != "Point":
-            continue
-        data = payload.get("data", {})
-        points.append(
-            (
-                payload["metric"],
-                _timestamp(data["time"]),
-                float(data["value"]),
-                (data.get("tags") or {}).get("operation"),
-            )
+    with points_path.open(encoding="utf-8") as stream:
+        points = list(
+            iter_points(stream, pair=scenario.driver_options.get("receipt_clock") == "response-v1")
         )
 
     if not points:
@@ -96,9 +150,9 @@ def parse_points(
         metrics.update(
             {
                 "http_req_duration.avg": statistics.mean(durations),
-                "http_req_duration.med": _percentile(durations, 50),
-                "http_req_duration.p95": _percentile(durations, 95),
-                "http_req_duration.p99": _percentile(durations, 99),
+                "http_req_duration.med": percentile(durations, 50),
+                "http_req_duration.p95": percentile(durations, 95),
+                "http_req_duration.p99": percentile(durations, 99),
             }
         )
     metrics["http_req_failed.rate"] = error_count / request_count if request_count else 0.0
@@ -108,19 +162,38 @@ def parse_points(
         if workflows:
             metrics["workflow_failed.rate"] = sum(workflows) / len(workflows)
             metrics["workflow_completed.count"] = float(len(workflows))
+            if scenario.driver_options.get("min_participating_vus"):
+                participants = [tag for name, _, tag in window if name == "testos_workflow_failed"]
+                # A partial set of tags cannot establish per-VU coverage.
+                if all(
+                    isinstance(tag, str)
+                    and tag.isascii()
+                    and tag.isdecimal()
+                    and not tag.startswith("0")
+                    for tag in participants
+                ):
+                    metrics["workflow_participating_vus.count"] = float(len(set(participants)))
         for operation in operations:
-            samples = [value for metric, value, tag in window if tag == operation.id
-                       and metric == "testos_operation_result"]
-            elapsed = [value for metric, value, tag in window if tag == operation.id
-                       and metric == "http_req_duration"]
+            samples = [
+                value
+                for metric, value, tag in window
+                if tag == operation.id and metric == "testos_operation_result"
+            ]
+            elapsed = [
+                value
+                for metric, value, tag in window
+                if tag == operation.id and metric == "http_req_duration"
+            ]
             name = f"operation_{operation.id}"
             metrics[f"{name}.count"] = float(len(samples))
             if samples:
                 metrics[f"{name}.rate"] = sum(value > 0 for value in samples) / len(samples)
                 metrics[f"{name}.http_failed"] = float(samples.count(1))
                 metrics[f"{name}.assertion_failed"] = float(samples.count(2))
+                if scenario.driver_options.get("session_field"):
+                    metrics[f"{name}.session_failed"] = float(samples.count(3))
             if elapsed:
-                metrics[f"{name}.p95"] = _percentile(elapsed, 95)
+                metrics[f"{name}.p95"] = percentile(elapsed, 95)
 
     return RunObservations(
         run_id=run_id,

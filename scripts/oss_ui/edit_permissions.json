@@ -1,0 +1,40 @@
+{
+  "organization": {
+    "role": "fixture_owner",
+    "login_path": "/login",
+    "page": "/org",
+    "assets": "/public",
+    "reads": ["/api/org", "/api/search", "/api/org/preferences", "/avatar/46d229b033af06a191ff2267bca9ae56"],
+    "suppress": ["/api/frontend-metrics"],
+    "tables": ["org", "org_user", "team"],
+    "labels": ["Organization name", "Update organization name", "Save"],
+    "endpoint": "/api/org",
+    "method": "PUT",
+    "changes": {"name": "North Lab"},
+    "status": 200,
+    "rehearsal_label": "Update organization name"
+  },
+  "task": {
+    "role": "fixture_owner",
+    "login_path": "/auth/login",
+    "option": ["mode", "cookie"],
+    "page": "/admin/content/cards/1",
+    "assets": "/admin/assets",
+    "refresh": "/auth/refresh",
+    "suppress": ["/users/me/track/page"],
+    "reads": [
+      "/extensions/sources/index.js", "/server/info", "/auth", "/users/me",
+      "/permissions", "/fields", "/collections", "/presets", "/settings",
+      "/relations", "/dashboards", "/panels", "/flows", "/notifications",
+      "/revisions", "/activity", "/shares", "/items/cards/1", "/items/cards",
+      "/items/projects", "/items/projects/1", "/items/projects/2"
+    ],
+    "tables": ["cards", "projects"],
+    "labels": ["Title", "Stage", "Memo", "Save", "Delete", "Back"],
+    "endpoint": "/items/cards/1",
+    "method": "PATCH",
+    "changes": {"title": "Review task", "stage": "Ready"},
+    "status": 200,
+    "rehearsal_label": "Save"
+  }
+}

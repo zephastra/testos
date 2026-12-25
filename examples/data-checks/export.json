@@ -1,0 +1,14 @@
+{
+  "reference": "expected.csv",
+  "export": "wrong.csv",
+  "rules": {
+    "kind": "csv-export",
+    "columns": {
+      "region": "string",
+      "total": "integer"
+    },
+    "unique": [
+      "region"
+    ]
+  }
+}

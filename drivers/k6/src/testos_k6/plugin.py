@@ -18,7 +18,7 @@ from .operations import operation_urls, operations_for
 MANIFEST = DriverManifest(
     id="k6",
     name="k6 HTTP 性能测试",
-    version="0.3.0",
+    version="0.4.0",
     engine="Grafana k6",
     kinds=["performance"],
     platforms=["windows", "linux", "darwin"],

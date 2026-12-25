@@ -1,0 +1,35 @@
+{
+  "role": "fixture_owner",
+  "login": {
+    "path": "/login",
+    "identity": "user",
+    "password_key": "password"
+  },
+  "page": "/org",
+  "endpoint": "/api/org",
+  "assets": "/public",
+  "method": "PUT",
+  "status": 200,
+  "sample": 1,
+  "tables": [
+    "org",
+    "org_user",
+    "team"
+  ],
+  "changes": {
+    "name": "North Lab"
+  },
+  "labels": [
+    "Organization name",
+    "Update organization name",
+    "Save"
+  ],
+  "submit": "Update organization name",
+  "suppress": ["/api/frontend-metrics"],
+  "reads": [
+    "/api/org",
+    "/api/search",
+    "/api/org/preferences",
+    "/avatar/46d229b033af06a191ff2267bca9ae56"
+  ]
+}
