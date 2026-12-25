@@ -3,7 +3,7 @@
 import asyncio
 import json
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import typer
 from testos_contracts import AgentActionRequest, HumanApproval
@@ -14,6 +14,9 @@ from .agent_profiles import profiles
 from .guided import Reads
 from .local_retest import read, write
 from .project_scan import fingerprint
+
+if TYPE_CHECKING:
+    from .connection import Connection
 
 Row = dict[str, Any]
 TOOL = "run_test"
@@ -40,6 +43,18 @@ def agent_kit(
     previous_sha: str | None = None,
 ) -> None:
     """Preview then issue a single test. --previous points to a prior kit's result folder."""
+    typer.echo(json.dumps(issue(plan, session, approve, previous, previous_sha)))
+
+
+def issue(
+    plan: Path,
+    session: Path,
+    approve: str | None,
+    previous: Path | None,
+    previous_sha: str | None,
+    *,
+    snippets: bool = True,
+) -> Row:
     try:
         root = session.absolute()
         plan = plan.absolute()
@@ -58,37 +73,29 @@ def agent_kit(
         )
         pin = agent_request_hash(request(ticket))
         if approve is None:
-            typer.echo(
-                json.dumps(
-                    dict(
-                        status="PREVIEW",
-                        approval_digest=pin,
-                        attempts=1,
-                        minutes=local_retest.MINUTES,
-                        verification=preview,
-                        sends="counts, change positions, gate and receipt digest",
-                    )
-                )
+            return dict(
+                status="PREVIEW",
+                approval_digest=pin,
+                attempts=1,
+                minutes=local_retest.MINUTES,
+                verification=preview,
+                sends="counts, change positions, gate and receipt digest",
             )
-            return
         if pin != approve:
             raise ValueError("Scope changed")
         auth = local_retest.operator_approval(pin, "Operator approved one exact TestOS check.")
         envelope = dict(ticket=ticket, approval=auth.model_dump(mode="json"))
         root.mkdir(mode=0o700)
         write(root / "grant.json", envelope)
-        profiles(root, ["agent-serve", str(root), fingerprint(envelope)])
-        typer.echo(
-            json.dumps(
-                dict(
-                    status="APPROVED",
-                    attempts=1,
-                    expires=auth.expires_at.isoformat(),
-                    configs=["codex.toml", "workbuddy.json", "openclaw.json"],
-                    prompt="Inspect the test, run it once if available, then retrieve the result. "
-                    "Report evidence, suggest a minimal fix on BLOCK and wait for retest approval.",
-                )
-            )
+        if snippets:
+            profiles(root, ["agent-serve", str(root), fingerprint(envelope)])
+        return dict(
+            status="APPROVED",
+            attempts=1,
+            expires=auth.expires_at.isoformat(),
+            configs=["codex.toml", "workbuddy.json", "openclaw.json"] if snippets else [],
+            prompt="Inspect the test, run it once if available, then retrieve the result. "
+            "Report evidence, suggest a minimal fix on BLOCK and wait for retest approval.",
         )
     except ERRORS as exc:
         raise typer.BadParameter("Check plan, original result, approval and fresh session") from exc
@@ -219,7 +226,7 @@ class Session:
         return self.result()
 
 
-async def serve(session: Session) -> None:
+async def serve(session: "Session | Connection") -> None:
     from mcp import types
     from mcp.server import Server
     from mcp.server.stdio import stdio_server
@@ -230,8 +237,19 @@ async def serve(session: Session) -> None:
         TOOL: "Run the one approved check. Further calls only retrieve saved evidence.",
         "test_result": "Read the verified result after running or reconnecting. Never executes.",
     }
-    reads = Reads(
-        session.root, {"inspect_test": session.inspect, "test_result": session.result}, limit=8
+    handlers = {"inspect_test": session.inspect, "test_result": session.result}
+    if not isinstance(session, Session):
+        descriptions["inspect_project"] = (
+            "Read project capabilities and gaps. No files or inputs returned."
+        )
+        handlers["inspect_project"] = session.inspect_project
+        descriptions[TOOL] = (
+            "Inspect the active test first. Run that one approval or return its receipt."
+        )
+    reads = (
+        Reads(session.root, handlers, limit=8)
+        if isinstance(session, Session)
+        else Reads(session.root, handlers, limit=32, per_tool=32)
     )
 
     @server.list_tools()  # type: ignore[no-untyped-call, untyped-decorator]

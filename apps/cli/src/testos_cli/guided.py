@@ -30,7 +30,8 @@ Row = dict[str, Any]
 
 class Reads:
     def __init__(
-        self, root: Path, tools: dict[str, Callable[[], Row]], *, limit: int = 2
+        self, root: Path, tools: dict[str, Callable[[], Row]], *, limit: int = 2,
+        per_tool: int = 1,
     ) -> None:
         self.id = uuid4().hex
         self.folder = root / "agent-audit" / self.id
@@ -66,6 +67,7 @@ class Reads:
                 ToolDefinition(
                     name=name,
                     enabled=True,
+                    max_calls_per_session=per_tool,
                     capability=AgentCapability.SCENARIO_READ,
                     required_permission=Permission.SCENARIO_READ,
                     parameter_schema={

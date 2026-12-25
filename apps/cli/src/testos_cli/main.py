@@ -21,6 +21,7 @@ from .browser_case import (
     browser_survey,
 )
 from .browser_setup import browser_bind, browser_setup
+from .connection import approve, draft_export, link_serve, recheck, setup
 from .data_agent import data_agent
 from .data_check import data_check, data_result
 from .file_checks import file_check, file_plugins
@@ -98,6 +99,11 @@ app.command("data-result")(data_result)
 app.command("state-check")(state_check)
 app.command("state-result")(state_result)
 app.command("agent-kit")(agent_kit)
+app.command("setup")(setup)
+app.command("draft-export")(draft_export)
+app.command("approve")(approve)
+app.command("recheck")(recheck)
+app.command("agent-link-serve", hidden=True)(link_serve)
 app.command("agent-retest")(agent_retest)
 app.command("agent-serve", hidden=True)(agent_serve)
 app.command("file-check")(file_check)

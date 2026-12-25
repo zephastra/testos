@@ -262,3 +262,98 @@ def test_client_profiles_and_reconnect(tmp_path):
     assert first == asyncio.run(visit(workbuddy, False))
     assert first == asyncio.run(visit(openclaw, False))
     assert len(list(folder.glob("????????????????????????????????.json"))) == 1
+
+
+def test_connected_approval_preserves_scope_and_rejects_stale_evidence(tmp_path):
+    from testos_cli.connection import operator
+
+    link = tmp_path / "connection"
+    args = ["--connection", link]
+    config = cli("setup", *args)
+    assert config["state"] == "NEEDS_APPROVAL"
+    project = link / "sample"
+    cli("setup", *args, "--project", tmp_path, expected=2)
+    cli("approve", *args, "--plan", EXAMPLES / "export.json", expected=2)
+    pin = cli("approve", *args)["approval_digest"]
+    actual = project / "actual.csv"
+    actual.write_text("region,total\nA,1\nB,2\n")
+    cli("approve", *args, "--approve", pin, expected=2)
+    preview = cli("approve", *args)
+    cli("approve", *args, "--approve", preview["approval_digest"])
+    cli("approve", *args, expected=2)
+    client = operator(link)
+    assert client.run()["state"] == "INSPECT_FIRST"
+    assert client.inspect()["state"] == "AVAILABLE"
+    assert client.run()["gate"] == "BLOCK"
+    (project / "expected.csv").write_text("region,total\nA,1\nB,2\n")
+    cli("recheck", *args, expected=2)
+    (link / "active.json").write_text('{"id":"../sample"}')
+    with pytest.raises(ValueError):
+        client.run()
+
+
+def test_draft_uses_only_reference_and_never_overwrites_a_plan(tmp_path):
+    project = tmp_path / "exports"
+    project.mkdir()
+    args = ["--connection", tmp_path / "private"]
+    (project / "ref.csv").write_text("id,value\n001,15\n002,25\n")
+    (project / "new.csv").write_text("id,value\n1,15\n2,25\n")
+    cli("setup", "--project", project, *args)
+    cli("draft-export", "ref.csv", "new.csv", "missing", *args, expected=2)
+    assert cli("draft-export", "ref.csv", "new.csv", "id", *args)["execution"] == "NOT_RUN"
+    assert read(project / "testos.json")["rules"]["columns"] == {"id": "string", "value": "string"}
+    cli("draft-export", "ref.csv", "new.csv", "id", *args, expected=2)
+    assert cli("approve", *args)["status"] == "PREVIEW"
+    assert not (tmp_path / "private" / "active.json").exists()
+
+
+def test_one_connection_spans_retest_without_reusing_grant(tmp_path):
+    pytest.importorskip("mcp")
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    link = tmp_path / "test link"
+    args = ["--connection", link]
+    cli("setup", *args)
+    profile = read(link / "workbuddy.json")["mcpServers"]["testos"]
+    assert profile == read(link / "openclaw.json")["mcp"]["servers"]["testos"]
+    assert (
+        profile == tomllib.loads((link / "codex.toml").read_text("utf8"))["mcp_servers"]["testos"]
+    )
+
+    async def visit():
+        async with (
+            stdio_client(StdioServerParameters(**profile)) as streams,
+            ClientSession(*streams) as client,
+        ):
+            await client.initialize()
+
+            async def call(name):
+                response = await client.call_tool(name, {})
+                assert not response.isError
+                return json.loads(response.content[0].text)
+
+            inventory = await call("inspect_project")
+            assert "review_local_plan" in inventory["suggestions"]
+            assert str(tmp_path) not in json.dumps(inventory)
+            assert (await call("inspect_test"))["state"] == "NEEDS_APPROVAL"
+            preview = cli("approve", *args)
+            grant = cli("approve", *args, "--approve", preview["approval_digest"])
+            assert (await call("run_test"))["state"] == "INSPECT_FIRST"
+            assert (await call("inspect_test"))["state"] == "AVAILABLE"
+            before = await call("run_test")
+            assert before["gate"] == "BLOCK" and before == await call("test_result")
+            assert before["difference"]["changed"] == 2
+            (link / "sample" / "actual.csv").write_text("region,total\nB,30\nA,15\n")
+            retry = cli("recheck", *args)
+            assert retry["verification"]["parent"] == before["receipt"]
+            cli("recheck", *args, "--approve", retry["approval_digest"])
+            assert (await call("run_test"))["state"] == "INSPECT_FIRST"
+            assert (await call("inspect_test"))["previous"] == before["receipt"]
+            after = await call("run_test")
+            assert after["gate"] == "PASS" and after == await call("test_result")
+            assert "actual.csv" not in json.dumps(after)
+            original = read(Path(grant["evidence"]) / "result" / "receipt.json")
+            assert fingerprint(original) == before["receipt"]
+
+    asyncio.run(visit())
