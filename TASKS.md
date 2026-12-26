@@ -6,6 +6,8 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [服务端数据、回执和缓存联测](docs/implementation-status.md#w4-server-receipts)。隔离环境中复用同一草案，PostgreSQL 和 MySQL 均拦截三类故障及恢复残留。真实 Codex 生成草案并通过 MCP 读证据、建议修复，应用与复测由夹具完成。保留 P7 / P9 的陌生项目计时和独立验收。
+
 - [x] W4.P3 / P5 / P7 / P9、W4.EXT · [同一操作的多源核验与离线复核](docs/implementation-status.md#w4-linked-receipts)。本机限定范围完成操作关联、接口与数据一致性、异步回执、恢复保护、历史复发、版本差异、助手复测和脱敏证据导出。首次冷启动与真实客户端独立验收保留下一项。
 
 - [x] W4.P3 / P5 / P7 / P9、W4.EXT · [有出处的业务流程、跨组件检查和原计划复测](docs/implementation-status.md#w4-journeys)。本机测试副本和独立 stdio 验证，另用两次真实 Codex 会话获得草案与修复建议。浏览器按观测缩小范围，离线生成样本，回归优先级、JUnit 和两种 CI 模板完成本地核对。

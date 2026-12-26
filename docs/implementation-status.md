@@ -1,5 +1,17 @@
 # TestOS 实现状态
 
+<a id="w4-server-receipts"></a>
+
+### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT · 助手复测与服务端数据核对
+
+Windows 本机 dev/next。见 [ADR 0086](adr/0086-server-receipts.md)、[助手接入](agent-kit.md)、[隔离回归](../tests/unit/test_linked_server.py)。基线 5a504e6 的 [GitHub CI](https://github.com/zephastra/testos/actions/runs/51864931775) 七项通过。本轮沿用已有插件和审批链，助手可查看数据库表示方式及本地观察配置是否存在。需求、接口契约、观察范围和源文件变化分别参与复测建议，不能替代授权。
+
+- 一条四步合成业务流，使用真实 HTTP、PostgreSQL 18 或 MySQL 8.4 两张表、Redis 7 独立批次和缓存键。接口返回 200、数据库变化正确时，重复、漏投、缓存错误各为 BLOCK。清理残留为 INCONCLUSIVE。分别确认仅恢复数据库、更换待恢复的配置或删除恢复标记中的关联字段无法放行。环境由夹具或获准接口恢复，观察插件只读。两个后端共八组，恢复、重审后按各自原计划 PASS。只有重复投递这一类使用了助手修复，其余为撤销注入的对照。
+- 真实 Codex CLI 两次隔离会话。首次根据给定合成需求及详细公开字段、接口顺序与效果约束生成草案，草案额外声明了 HTTP 成功码。新增与 OpenAPI 严格比对后原稿与独立预期一致。第二次通过 MCP 调用一次 `test_result` 读取 PostgreSQL 失败结果，指出重试导致多发并返回修复。隔离程序核对语法树后应用同一修复并复测两个数据库。提案转交、审核应答、环境复原、应用改动及重跑均由本机试验程序完成。两个客户端进程均正常退出，各有一条未归因 error 事件。保留客户端严格验收待复核。未让助手访问真实项目、地址、输入记录或凭据。
+- 本机记录 `work/w118/plan.json`、`client-events.json`、`repair.json`、`live.log`。最终代码复用这两份助手输出，未追加模型调用。按 `work/w118/recheck/replay.log` 独立留存的回执摘要在新进程复核八份证据包，见同目录 `offline.json`。GitHub 数据库作业增加两种服务端联测，可用 `TESTOS_LINKED_POSTGRESQL`、`TESTOS_LINKED_MYSQL` 和 `TESTOS_CORRELATION_IMAGE` 指向已缓存镜像，运行 `pytest tests/unit/test_linked_server.py`。默认 Podman，Docker 设置 `TESTOS_CHECK_DOCKER=1`。
+- 首轮 159 项中一次本机回执首见 750 ms 超过 650 ms，按原判据拦截。将证书环境初始化移至每个计划一次，逐请求隔离客户端，原阈值复测首见 188 ms。扩展至 163 项后，162 项通过，一次临时目录 git init 返回 128，原始测试未记录错误详情，单独复跑通过。保留两次原始日志 `work/w118/verified.log`、`work/w118/recheck/verified.log` 和复跑 `selection.log`。整组独立目录复测日志见 `work/w118/final/verified.log`。Ruff、mypy 344 个源文件通过。
+- 未验证生产消息系统、独立第三方观察者、完整自主接入或跨库原子性。演示服务与记录器同属合成夹具，不将注入故障计作真实缺陷。项目方尚无获准的陌生应用副本，首次接入时间、人工准备量及独立用户结论待 W4.P7 / P9，未发包。
+
 <a id="w4-linked-receipts"></a>
 
 ### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT · 关联写入与闭合回执

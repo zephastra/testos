@@ -53,7 +53,7 @@ testos project-profile --project .
 
 ### 关联写入、异步回执与缓存
 
-在上例第一步中，可与 `effects` 并列添加以下字段。只适用于独占的受管 SQLite 副本、独立回执记录器和本机 Redis。操作员须先核实需求中确有这些预期。
+在上例第一步中，可与 `effects` 并列添加以下字段。需要独占的受管 SQLite 副本或已配置只读观察的可恢复 PostgreSQL / MySQL 副本、独立回执记录器和本机 Redis。操作员须先核实需求中确有这些预期。
 
 ```json
 "correlate": {"response":"id","effect":1,"column":"num","cache_column":"qty"}
@@ -63,8 +63,12 @@ testos project-profile --project .
 
 1. 按下文“观察准备”安装 `redis_observer` 并用 `setup-redis` 绑定 queue。示例将 submitted 设为 `["7"]`。缓存另绑 eventual，使用不同的键，例如 initial 为 `empty`，expected 为 `3` 的字符串。两个配置使用相同 deadline_ms，queue 的 limit_ms 不得更大。只在操作员本机保存连接设置。
 2. 按原流程提案与授权。TestOS 在写入前核对空批次和缓存起点，使用只读账号。服务或独立记录器按下文回执格式写入。最多轮询 50 次，另做起点和恢复核对。计时包括发起步骤及本机核验。批次结束后检查漏发、重复、额外编号、失败、迟到和缓存差异。没有完整证据时停止。缓存只检查批次结束时读取的值。
-3. 完成后由获准服务或操作员清理 Redis 和额外文件。若出现 REQUIRED，先停写并恢复外部起点。运行 `testos fixture-reset <副本编号> --project .` 核对预览，确认后加 `--approve <预览摘要>`。不要手工删除恢复标记。恢复确认后让助手调用 `propose_retest` 并重新审核。
+3. 完成后由获准服务或操作员清理 Redis 和额外文件。若出现 REQUIRED，先停写并恢复外部起点。服务端数据库由操作员恢复，在项目下执行 `testos confirm-recovery --project .` 同时核对登记的数据、目录、回执和缓存。恢复前不能更换观察配置。受管 SQLite 则运行 `testos fixture-reset <副本编号> --project .` 核对预览，确认后加 `--approve <预览摘要>`。不要手工删除恢复标记。恢复确认后让助手调用 `propose_retest` 并重新审核。
 4. `test_result` 可见差异与耗时。用 `testos project-history --connection <连接目录>` 查看同规则首次通过基线、直接父记录对照和问题复发。未执行、新观察、未复查分别列出。历史不会改动独立判据。
+
+助手通过 `inspect_project` 的 `guide.journey.configuration` 查看数据库模式、期望值表示方式和回执、缓存配置是否存在。这里只读本机配置，不能据此断言服务在线。每步可省略 `status` 或填与接口描述相同的成功状态码。服务器数据库的 `effects[].row` 使用精确文本或 null，接口的 `expect` 保持原类型。例如整数 7 对应服务端主键文本 `"7"`，不能写成 `"07"`。SQLite 继续按类型匹配。列名与对应关系须有独立依据。
+
+当 `test_result` 显示回执异常时，先查看 `diagnostic.checks` 中的响应状态和数据库核对结果，再结合 `diagnostic.observations` 中的批次结束标记、缺失数、重复数和缓存核对结果决定排查方向。测试期间禁止更改判据。恢复确认只表示可申请复测，每次复测仍需重新审批。
 
 ### 导出与离线复核
 
