@@ -22,6 +22,8 @@ dependencies = [
 testos = "testos_cli.main:app"
 
 [project.optional-dependencies]
+physics = ["mujoco==3.3.7; python_version < '3.14' and platform_python_implementation == 'CPython'"]
+sampling = ["psutil>=7,<8"]
 docker = ["docker>=7.1,<8"]
 websocket = ["wsproto>=1.2,<2"]
 mongodb = ["pymongo>=4.10,<5"]

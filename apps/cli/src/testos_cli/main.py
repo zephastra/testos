@@ -16,6 +16,7 @@ from .agent_kit import agent_kit, agent_retest, agent_serve
 from .agent_memory import history as agent_history
 from .agent_memory import regression as agent_regression
 from .agent_proposal import draft_plan, review_plan
+from .agent_relay import relay
 from .agent_review import review_next
 from .async_observation import setup_redis
 from .autonomous import register_flow
@@ -55,6 +56,7 @@ from .project_commands import register_center
 from .project_scope import plan_project
 from .relational_snapshot import snapshot_sql
 from .repair_context import repair_context
+from .resource_trace import sample_process
 from .review import register_review
 from .runtime_commands import register_runtime
 from .schema_samples import schema_samples
@@ -119,6 +121,7 @@ app.command("data-agent")(data_agent)
 app.command("data-result")(data_result)
 app.command("state-check")(state_check)
 app.command("snapshot-sql")(snapshot_sql)
+app.command("sample-process")(sample_process)
 app.command("trace-plan")(trace_plan)
 app.command("state-result")(state_result)
 app.command("agent-kit")(agent_kit)
@@ -134,6 +137,7 @@ app.command("verify-journey")(verify_journey)
 app.command("review-plan")(review_plan)
 app.command("review-next")(review_next)
 app.command("project-profile")(project_profile)
+app.command("relay")(relay)
 app.command("handoff")(handoff)
 app.command("ci-check")(ci_check)
 app.command("schema-samples")(schema_samples)

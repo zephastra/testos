@@ -90,7 +90,12 @@ def bind(root: Path, steps: list[Suggestion], *, server: bool = False) -> Row:
             raise ValueError(
                 "Use a separate matching cache projection and common observation budget"
             )
-    return dict(step=index, profiles=pins, rule=rule.model_dump())
+    linked: Row = dict(step=index, profiles=pins, rule=rule.model_dump())
+    if step.stable_ms:
+        if step.stable_ms + queue.limit_ms > queue.deadline_ms:
+            raise ValueError("Stability window exceeds the approved deadline")
+        linked["stable_ms"] = step.stable_ms
+    return linked
 
 
 def baseline(root: Path, pins: Row) -> bool:
@@ -102,7 +107,7 @@ def baseline(root: Path, pins: Row) -> bool:
     return True
 
 
-def observe(root: Path, pins: Row, start: int, facts: Row) -> tuple[str, str]:
+def observe(root: Path, pins: Row, start: int, facts: Row, stable_ms: int = 0) -> tuple[str, str]:
     """A closed batch is the completeness signal. An open batch never proves absence."""
     settings = configs(root, pins)
     q = settings["queue"]
@@ -144,6 +149,7 @@ def observe(root: Path, pins: Row, start: int, facts: Row) -> tuple[str, str]:
                     if not facts.get("pending_at_limit"):
                         return "INCONCLUSIVE", "delivery_time_uncertain"
                     return "BLOCK", "delivery_late"
+                current = None
                 if value and cache:
                     current = value()
                     if not current or time.monotonic_ns() > deadline:
@@ -151,6 +157,35 @@ def observe(root: Path, pins: Row, start: int, facts: Row) -> tuple[str, str]:
                     facts["cache_matched"] = current == (cache.expected or "").encode()
                     if not facts["cache_matched"]:
                         return "BLOCK", "cache_mismatch"
+                if stable_ms:
+                    # Use the remaining approved samples and deadline, never extend either.
+                    closed_at = time.monotonic_ns()
+                    until = closed_at + stable_ms * 1_000_000
+                    facts.update(stable_ms=stable_ms, stable_observed_ms=0)
+                    for j in range(i + 1, 51):
+                        remaining = min(deadline, until) - time.monotonic_ns()
+                        if remaining > 0:
+                            time.sleep(min(interval, remaining / 1e9))
+                        if time.monotonic_ns() >= deadline:
+                            break
+                        later = batch()
+                        cache_after = value() if value else None
+                        checked = time.monotonic_ns()
+                        if checked > deadline:
+                            break
+                        facts.update(
+                            samples=j,
+                            elapsed_ms=(checked - start + 999999) // 1000000,
+                            stable_observed_ms=(checked - closed_at) // 1000000,
+                        )
+                        if later != sample:
+                            return "BLOCK", "receipt_drift"
+                        if value and cache_after != current:
+                            facts["cache_matched"] = False
+                            return "BLOCK", "cache_drift"
+                        if checked >= until:
+                            return "PASS", "observed"
+                    return "INCONCLUSIVE", "insufficient_stability_window"
                 return "PASS", "observed"
             time.sleep(max(0, min(interval, (deadline - time.monotonic_ns()) / 1e9)))
     return "INCONCLUSIVE", "batch_not_closed"

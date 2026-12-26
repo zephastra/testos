@@ -241,6 +241,67 @@ def test_linked_mcp(linked, tmp_path):
         write(Path(dest), read(file))
 
 
+@pytest.mark.parametrize("late", [False, True])
+def test_parallel_with_stability(linked, late, tmp_path):
+    from threading import Barrier, Timer
+
+    link, fx, state = linked
+    path = link.project / "testos-journey.json"
+    body = read(path)
+    body["steps"][0]["stable_ms"] = 400
+    body["steps"][1].update(workers=2, conflicts=0)
+    path.write_text(json.dumps(body))
+    state["wait"] = Barrier(2, timeout=4)
+    delayed = Timer(0.2, state["produce"], args=("duplicate",))
+    if late:
+        publish = state["publish"]
+
+        def change(method):
+            publish(method)
+            if method == "POST":
+                delayed.start()
+
+        state["publish"] = change
+    approve(link)
+    result = link.run()
+    rows = result["stages"][0]["steps"]
+    export(link, tmp_path / "parallel.json", result)
+    if late:
+        delayed.join()
+        assert result["gate"] == "BLOCK" and len(state["log"]) == 1
+        assert rows[0]["reason"] == "receipt_drift"
+        state["reset"]()
+    else:
+        assert result["gate"] == "PASS" and len(state["log"]) == 5
+        assert rows[0]["correlation"]["stable_observed_ms"] >= 400
+        assert rows[1]["batch"]["overlap_ns"] > 0
+        assert fx.matches()
+
+
+@pytest.mark.parametrize("actual,expected", [(False, "BLOCK"), (True, "PASS")])
+def test_conflict_contract(linked, actual, expected, tmp_path):
+    from threading import Barrier
+
+    link, fx, state = linked
+    path = link.project / "testos-journey.json"
+    body = read(path)
+    body["steps"][1].update(workers=2, conflicts=1)
+    path.write_text(json.dumps(body))
+    state.update(wait=Barrier(2, timeout=4), reject_duplicate=actual)
+    approve(link)
+    result = link.run()
+    row = result["stages"][0]["steps"][1]
+    assert result["gate"] == expected, row
+    assert row["batch"]["overlap_ns"] > 0
+    if actual:
+        assert sorted(c["http_status"] for c in row["calls"]) == [200, 409]
+        assert fx.matches()
+    else:
+        assert row["reason"] == "conflict_count" and len(state["log"]) == 3
+        state["reset"]()
+    export(link, tmp_path / "conflicts.json", result)
+
+
 def test_guard_drift(linked):
     link, fx, state = linked
     state["fault"] = "cache"

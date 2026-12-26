@@ -196,6 +196,7 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
     previous: dict[str, Row] = {}
     journeys: dict[str, Row] = {}
     passing: dict[str, Row] = {}
+    versions: dict[str, Row] = {}
     for session, report, record in completed:
         key = identity(record)
         stages = report.get("stages", [])
@@ -294,9 +295,51 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
                 receipt=report["receipt"],
                 methods=item_report["methods"],
             )
+        trace = report.get("trace", {})
+        metrics = {
+            name: trace[name]
+            for name in (
+                "p95_us",
+                "peak_rss_bytes",
+                "rss_growth_bytes",
+                "thread_growth",
+                "handle_growth",
+                "final_error_squared_mm",
+                "final_error_um",
+                "contacts",
+                "duplicates",
+            )
+            if type(trace.get(name)) is int
+        }
+        if "p95_ms" in item_report:
+            metrics["p95_ms"] = item_report["p95_ms"]
+        if metrics and report["gate"] in ("PASS", "BLOCK") and trace.get("complete", True):
+            observation: Row = dict(receipt=report["receipt"], metrics=metrics, gate=report["gate"])
+            if key in versions:
+                origin = versions[key]
+                observation.update(
+                    baseline=origin["receipt"],
+                    delta={
+                        k: v - origin["metrics"][k]
+                        for k, v in metrics.items()
+                        if k in origin["metrics"]
+                    },
+                )
+            elif report["gate"] == "PASS":
+                versions[key] = observation
+            item_report["measurements"] = dict(**observation, evaluation="OBSERVATION_ONLY")
         runs.append(item_report)
         previous[report["receipt"]] = item_report
+    latest = {r["rules"]: r for r in runs}
+    for asset in assets.values():
+        run = latest[asset["rules"]]
+        asset["latest_gate"] = run["gate"]
+        asset["latest_receipt"] = run["receipt"]
+        asset["reopened"] = run["gate"] == "BLOCK" and run.get("location") == previous[
+            asset["failure"]
+        ].get("location")
     return dict(
+        trends=[dict(rules=r["rules"], **r["measurements"]) for r in runs if "measurements" in r],
         runs=runs,
         behavior_baselines=[
             dict(rules=k, receipt=v["receipt"], revision=v["revision"]) for k, v in passing.items()
@@ -393,6 +436,7 @@ def recommend(link: Connection, changes: Row) -> Row:
                 asset=asset["id"],
                 methods=methods,
                 reason=reason,
+                reopened=asset["reopened"],
                 plan_present=Path(src.ticket["plan"]).is_file(),
             )
         )
@@ -406,7 +450,7 @@ def recommend(link: Connection, changes: Row) -> Row:
         "uncertain_impact",
         "no_proven_dependency",
     ]
-    ranked.sort(key=lambda x: priority.index(x["reason"]))
+    ranked.sort(key=lambda x: (not x["reopened"], priority.index(x["reason"])))
     return dict(
         candidates=ranked[:32],
         omitted=max(0, len(ranked) - 32),

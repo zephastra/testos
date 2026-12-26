@@ -31,7 +31,15 @@ def catalog(root: Path) -> Row:
                 method=op["method"],
                 group=routes.index(group) + 1,
                 previous_id=op["dynamic"],
-                inputs=sorted(op["body"].values()),
+                inputs=list(op["body"].values()),
+                constraints=[
+                    {
+                        key: field[key]
+                        for key in ("type", "minimum", "maximum", "minLength", "maxLength")
+                        if key in field and (key == "type" or type(field[key]) is int)
+                    }
+                    for field in op["inputs"].values()
+                ],
                 outputs=sorted(op["fields"].values()),
                 status=op["status"],
             )
@@ -42,7 +50,8 @@ def catalog(root: Path) -> Row:
         missing=[] if (root / "spec.md").is_file() else ["spec.md"],
         instruction="Optional inline proposal. Use objective journey, asset from this catalog, "
         "and recipe as a JSON string containing line (1-based in public spec.md) and steps. "
-        "Each step uses op (1-based catalog index), expect, optional body, effects and correlate "
+        "Each step uses op (1-based catalog index), expect, optional body, effects, "
+        "workers, conflicts, stable_ms and correlate "
         "as in guide.journey. For dynamic IDs supply source and id_field. Only public field "
         "names, synthetic integers, booleans, null and numeric text for server rows. "
         "Do not guess field names, effects or expected results. No local file edits needed.",
@@ -80,6 +89,9 @@ def expand(root: Path, recipe: str, asset: str | None) -> Row:
             "source",
             "id_field",
             "correlate",
+            "workers",
+            "conflicts",
+            "stable_ms",
         }:
             raise ValueError("Only observed operations")
         index = item.pop("op")

@@ -165,6 +165,9 @@ def market(root: Path, query: str = "") -> list[Row]:
         observer = item["kind"] == "observer" and spec.factory is not None
         trace = name.endswith("_trace")
         labels = {
+            "sample_process": "process sampling memory handles 进程 采样 内存",
+            "resources_trace": "rss thread handles process resource stability 资源 增长",
+            "mujoco_trace": "physics simulation contact collision 物理 仿真 碰撞",
             "motion_trace": "robotics simulation trajectory collision 机器人 仿真 碰撞 轨迹",
             "api_shape_trace": "openapi contract required fields 接口 契约 必填",
             "idempotency_trace": "duplicate request replay commits 幂等 重复提交",
@@ -200,6 +203,8 @@ def market(root: Path, query: str = "") -> list[Row]:
                 format="trace-check/1",
                 unit={
                     "motion_trace": "mm",
+                    "resources_trace": "bytes",
+                    "mujoco_trace": "mm",
                     "latency_trace": "percent",
                     "process_trace": "bytes",
                     "idempotency_trace": "zero",
@@ -210,6 +215,50 @@ def market(root: Path, query: str = "") -> list[Row]:
     return result
 
 
+def selection(root: Path, query: str, kind: str) -> list[Row]:
+    if kind not in ("", "observer", "driver", "method", "template"):
+        raise ValueError("Unknown category")
+    rows = market(root, query)
+    if kind == "template":
+        return [
+            dict(
+                id=r["id"],
+                kind=kind,
+                version=r["version"],
+                plan=r["plan"],
+                available=r["dependency_present"] is not False and r.get("compatible", True),
+                draft=["trace-plan", r["plan"]["kind"], "<limit>"],
+                requires=["reference", "candidate", "limit", "operator_review"],
+                execution="NOT_RUN",
+            )
+            for r in rows
+            if "plan" in r
+        ]
+    return [r for r in rows if not kind or r["kind"] == kind]
+
+
+def snapshot(root: Path, query: str, kind: str) -> Row:
+    items = selection(root, query, kind)
+    if not items:
+        raise ValueError("Empty selection")
+    rows = {r["id"]: r for r in market(root)}
+    entries = {}
+    for item in items:
+        row = rows[item["id"]]
+        entries[row["id"]] = dict(
+            kind=row["kind"],
+            version=row["version"],
+            dependency=row["dependency"],
+            present=row["dependency_present"],
+            requires_version=row.get("requires_version"),
+            compatible=row.get("compatible"),
+            installation=row["installation"],
+            contract=fingerprint(row["contract"]),
+            plan=fingerprint(row.get("plan")),
+        )
+    return dict(format="capability-lock/1", entries=entries)
+
+
 def plugins(
     action: str = typer.Argument("list"),
     name: str = typer.Argument(""),
@@ -217,9 +266,12 @@ def plugins(
     version: str | None = None,
     preview: bool = False,
     project: Path | None = None,
+    kind: str = "",
+    lockfile: Path | None = None,
 ) -> None:
     """Search capabilities with search [terms].
 
+    Search by --kind observer, driver, method or template. Lock or verify with --lockfile.
     List, doctor, install, disable, enable, remove or rollback bundled observers.
     """
     from .capability_catalog import describe
@@ -227,10 +279,43 @@ def plugins(
 
     try:
         root = selected(connection, project).bound_project()
+        if action in ("lock", "verify"):
+            if not lockfile or version is not None or preview:
+                raise ValueError("Choose a lock file")
+            lock = snapshot(root, name, kind)
+            if action == "lock":
+                write(lockfile, lock)
+                typer.echo(
+                    json.dumps(dict(status="LOCKED", digest=fingerprint(lock), execution="NOT_RUN"))
+                )
+                return
+            previous = read(lockfile)
+            match = fingerprint(lock) == fingerprint(previous)
+            old = previous.get("entries")
+            if not isinstance(old, dict):
+                raise ValueError("Invalid lock")
+            changed = sorted(
+                i for i in set(old) | set(lock["entries"]) if old.get(i) != lock["entries"].get(i)
+            )
+            typer.echo(
+                json.dumps(
+                    dict(
+                        status="MATCH" if match else "DRIFT",
+                        changed=changed,
+                        execution="NOT_RUN",
+                        runtime_verified=False,
+                    )
+                )
+            )
+            if not match:
+                raise typer.Exit(2)
+            return
+        if lockfile is not None or (kind and action != "search"):
+            raise ValueError("Invalid filter")
         if action == "search":
             if version is not None or preview:
                 raise ValueError("Search takes a query only")
-            typer.echo(json.dumps(market(root, name)))
+            typer.echo(json.dumps(selection(root, name, kind)))
             return
         if action in {"list", "doctor"}:
             entries = [

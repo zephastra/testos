@@ -45,7 +45,10 @@ def guide(link: Connection, inventory: Row, memory: Row) -> Row:
         obj = option["objective"]
         args: Row = dict(objective=obj)
         if obj == "regression":
-            args["asset"] = memory["regressions"][-1]["id"]
+            items = memory["regressions"]
+            args["asset"] = next(
+                (r["id"] for r in reversed(items) if r.get("reopened")), items[-1]["id"]
+            )
         if obj == "examples" and len(targets) == 1:
             args["target"] = targets[0]["target"]
         candidates.append(dict(arguments=args, basis=option["basis"], needs=option["needs"]))
@@ -56,6 +59,18 @@ def guide(link: Connection, inventory: Row, memory: Row) -> Row:
     journey = journey_guide(link.bound_project())
     journey["inline"] = catalog(link.bound_project())
     contract = contract_guide(link.bound_project())
+    inline = journey["inline"]
+    if inline["operations"] and not journey["draft_present"]:
+        if inline.get("missing"):
+            questions.append("Supply a public independent requirement in spec.md for write flows.")
+        elif any(op["method"] != "GET" for op in inline["operations"]):
+            candidates.append(
+                dict(
+                    arguments=dict(objective="journey", asset=inline["asset"]),
+                    basis=["observed_operations"],
+                    needs=["inline_recipe", "isolated_copy", "operator_approval"],
+                )
+            )
     if not candidates and not contract["draft_present"] and not journey["draft_present"]:
         questions.append(
             "Which public contract, trusted tests or observable outcome can be supplied?"

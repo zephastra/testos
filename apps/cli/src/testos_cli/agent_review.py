@@ -153,7 +153,12 @@ def show_scope(review: Row, details: bool) -> None:
     flow = spec.get("flow") or spec.get("sequence")
     typer.echo("\n本次执行范围")
     if review.get("format") == "trace-check/1":
-        typer.echo("仅比较本机文件。请核对独立基准、候选记录与阈值。不会连接设备或调用外部接口。")
+        if review["criteria"]["plan"]["kind"] == "mujoco":
+            typer.echo("仅在本机 MuJoCo 物理仿真中重复两次，不会连接设备。")
+        else:
+            typer.echo(
+                "仅比较本机文件。请核对独立基准、候选记录与阈值。不会连接设备或调用外部接口。"
+            )
         typer.echo(json.dumps(review["criteria"], ensure_ascii=False, indent=2))
     elif contract := spec.get("contract"):
         typer.echo("请独立确认原始需求和预期。仅核对下列范围，不能证明整个项目正确。")
@@ -208,7 +213,12 @@ def show_scope(review: Row, details: bool) -> None:
         basis = spec.get("journey")
         if basis:
             writes = sum(step["method"] != "GET" for step in flow["steps"])
+            requests = sum(
+                step.get("workers", 1) for step in flow["steps"] if step["method"] != "GET"
+            )
             checks = sum(len(step["effects"]) for step in flow["steps"])
+            if requests > writes:
+                typer.echo(f"并发重复写入 · 总计 {requests} 个写请求，逐步核对净变化和冲突数")
             typer.echo(
                 f"审核摘要 · {len(flow['steps'])} 步 · {writes} 个写步骤 · {checks} 项数据变化"
             )
@@ -221,6 +231,8 @@ def show_scope(review: Row, details: bool) -> None:
 
                 index = linked["step"]
                 rule = basis["steps"][index - 1]["correlate"]
+                if linked.get("stable_ms"):
+                    typer.echo(f"批次关闭后继续核对 {linked['stable_ms']} ms，仍受原采样和时限约束")
                 typer.echo(f"第 {index} 步 · 关联响应与数据库 {rule}")
                 for cfg in configs(Path(review["project"]), linked["profiles"]).values():
                     typer.echo(

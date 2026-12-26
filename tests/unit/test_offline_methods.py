@@ -118,8 +118,9 @@ def test_project_market(tmp_path, monkeypatch):
         assert result.exit_code == 0, result.output
         return json.loads(result.output)
 
-    (method,) = search("仿真")
-    assert not method["installable"] and method["plan"]["unit"] == "mm"
+    simulation = search("仿真")
+    assert {m["id"] for m in simulation} == {"motion_trace", "mujoco_trace"}
+    assert all(not m["installable"] and m["plan"]["unit"] == "mm" for m in simulation)
     (broker,) = search("kafka observer")
     assert broker["preview_action"] == "install" and broker["manifest"]["protocol"] == "observer/1"
     assert not search("nonexistent") and not list(root.iterdir())

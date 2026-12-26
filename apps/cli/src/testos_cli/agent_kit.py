@@ -316,7 +316,7 @@ async def serve(session: "Session | Connection", *, role: str = "", scope: str =
             "Use websocket, mongodb or docker for one approved local observation. "
             "Use rabbitmq for queue counters or kafka for one partition and optional lag. "
             "Use trace for an operator's local trace-check plan, including offline motion, "
-            "API shapes and idempotency. "
+            "MuJoCo, resource growth, API shapes and idempotency. "
             "Use queue for a configured Redis completion log or eventual for a state change. "
             "For live PostgreSQL/MySQL or concurrent writes use sequence. Read its catalog "
             "and candidates, choose operations and optionally a 1-based parallel_step "
@@ -327,7 +327,10 @@ async def serve(session: "Session | Connection", *, role: str = "", scope: str =
             "For regression choose a verified asset ID. Ask the operator to open TestOS-Review "
             "to supply local inputs and review. Never executes or approves."
         )
-        descriptions["list_capabilities"] = "List local methods, detected dependencies and limits."
+        descriptions["list_capabilities"] = (
+            "List capabilities, inputs, permissions, possible effects, evidence "
+            "and recovery. Never authorize a run from this metadata."
+        )
         descriptions["analyze_changes"] = (
             "Read the regression selection, dependency coverage and fallback reasons since HEAD."
         )

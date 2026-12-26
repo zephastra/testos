@@ -290,7 +290,9 @@ def run(
                         break
                     facts: Row = dict(response_row_matched=True)
                     row["correlation"] = facts
-                    verdict, reason = correlation.observe(root, active["profiles"], started, facts)
+                    verdict, reason = correlation.observe(
+                        root, active["profiles"], started, facts, active.get("stable_ms", 0)
+                    )
                     awaiting_close = not facts.get("closed")
                     if verdict != "PASS":
                         gate = verdict

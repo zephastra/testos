@@ -6,6 +6,8 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [本机 P0、P1 开发与限定验证](docs/implementation-status.md#w4-local-relay)。快速接入、共享能力目录、复发选测、并发及关闭后复核、资源对比、插件筛选及锁文件、受控交接、MuJoCo 小车重放。保留首次超时及启动器误测。独立项目和真实客户端严格验收仍待复核。
+
 - [x] W4.P3 / P5 / P7 / P9、W4.EXT · [本地交接、扩展与二维运动回放](docs/implementation-status.md#w4-local-handoff)。本机验证编号提案、工具分工、授权切换、错误输出复测、历史排序、市场筛选、离线方法和候选便携包。外部验收仍按下列待办执行，不上传或发布。
 
 - [x] W4.P3 / P5 / P7 / P9、W4.EXT · [服务端数据、回执和缓存联测](docs/implementation-status.md#w4-server-receipts)。隔离环境中复用同一草案，PostgreSQL 和 MySQL 均拦截三类故障及恢复残留。真实 Codex 生成草案并通过 MCP 读证据、建议修复，应用与复测由夹具完成。保留 P7 / P9 的陌生项目计时和独立验收。

@@ -21,13 +21,25 @@ class Strict(BaseModel):
 
 class Limits(Strict):
     format: Literal["trace-check/1"]
-    kind: Literal["queue", "process", "latency", "sequence", "motion", "idempotency", "api_shape"]
+    kind: Literal[
+        "queue",
+        "process",
+        "latency",
+        "sequence",
+        "resources",
+        "mujoco",
+        "motion",
+        "idempotency",
+        "api_shape",
+    ]
     reference: str
     candidate: str
     limit: int = Field(ge=0, le=10**9)
 
     @model_validator(mode="after")
     def names(self) -> "Limits":
+        if self.kind == "mujoco" and self.limit > 100:
+            raise ValueError("Use 0 to 100 mm")
         if self.kind in ("api_shape", "idempotency") and self.limit:
             raise ValueError("A zero limit is required")
         if self.reference.casefold() == self.candidate.casefold() or any(
@@ -111,7 +123,7 @@ class Latency(Strict):
 
 
 def observe(plan: Limits, reference: Row, candidate: Row) -> Row:
-    if plan.kind in ("motion", "idempotency", "api_shape"):
+    if plan.kind in ("resources", "mujoco", "motion", "idempotency", "api_shape"):
         from .capability_catalog import registry
 
         try:
@@ -119,7 +131,16 @@ def observe(plan: Limits, reference: Row, candidate: Row) -> Row:
                 reference, candidate, plan.limit
             )
             return facts
-        except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+        except (
+            RuntimeError,
+            ImportError,
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            IndexError,
+            AttributeError,
+        ):
             return {"complete": False}
     if plan.kind in ("queue", "sequence"):
         order: Row = {}
@@ -186,6 +207,23 @@ def observe(plan: Limits, reference: Row, candidate: Row) -> Row:
 def verdict(plan: Limits, facts: Row) -> str:
     if facts["complete"] is not True:
         return "INCONCLUSIVE"
+    if plan.kind == "resources":
+        ok = (
+            facts["peak_rss_bytes"] <= facts["max_peak"]
+            and facts["rss_growth_bytes"] <= plan.limit
+            and facts["thread_growth"] <= facts["max_threads"]
+            and facts["handle_growth"] <= facts["max_handles"]
+        )
+        return "PASS" if ok else "BLOCK"
+    if plan.kind == "mujoco":
+        ok = (
+            facts["contacts"] == 0
+            and facts["peak_mm_s"] <= facts["speed_limit"]
+            and facts["final_mm_s"] <= facts["stop_limit"]
+            and facts["final_error_um"] <= plan.limit * 1000
+            and not facts["missed_deadline"]
+        )
+        return "PASS" if ok else "BLOCK"
     if plan.kind in ("motion", "idempotency", "api_shape"):
         from .offline_methods import judge
 
@@ -251,6 +289,21 @@ def perform(
         criteria["method"] = fingerprint(
             [scope.kind, hashlib.sha256(Path(offline_methods.__file__).read_bytes()).hexdigest()]
         )
+    if scope.kind in ("resources", "mujoco"):
+        import hashlib
+
+        from . import physics_trace, resource_trace
+
+        module = physics_trace if scope.kind == "mujoco" else resource_trace
+        if not module.__file__:
+            raise ValueError("Missing method path")
+        criteria["method"] = fingerprint(
+            [
+                scope.kind,
+                hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest(),
+                physics_trace.pin() if scope.kind == "mujoco" else None,
+            ]
+        )
     if previous and previous_sha and verified(previous, previous_sha)["criteria"] != criteria:
         raise ValueError("Changed trace criteria")
     binding = dict(
@@ -280,12 +333,13 @@ def trace_plan(
     connection: Path | None = None,
     reference: str = "reference.json",
     candidate: str = "trace.json",
+    project: Path | None = None,
 ) -> None:
-    """Draft trace checks. Motion uses mm. Set 0 for idempotency and api_shape."""
-    from .connection import operator
+    """Draft checks. Motion and MuJoCo use mm. Resources use bytes of RSS growth."""
+    from .connection import selected
 
     try:
-        root = operator(connection).bound_project()
+        root = selected(connection, project).bound_project()
         config = Limits.model_validate(
             dict(
                 format="trace-check/1",

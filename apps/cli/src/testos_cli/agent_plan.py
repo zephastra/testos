@@ -541,6 +541,15 @@ def collect(folder: Path, record: Row, plan: Plan, refs: Row, runtime: Row | Non
             monitors={str(i): s.observe for i, s in enumerate(plan.journey.steps, 1) if s.observe},
             managed="fixture" in record["pins"]["flow"],
         )
+        parallel = {
+            str(i): [s.workers, s.conflicts]
+            for i, s in enumerate(plan.journey.steps, 1)
+            if s.workers > 1
+        }
+        if parallel:
+            facts["journey"]["parallel"] = parallel
+        if linked.get("stable_ms"):
+            facts["journey"]["stable_ms"] = linked["stable_ms"]
     return dict(
         approval=fingerprint(record),
         gate=gate,

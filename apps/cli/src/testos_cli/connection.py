@@ -186,6 +186,24 @@ def explain(report: Row) -> Row:
             category = "record_difference"
         elif "trace" in report:
             trace = report["trace"]
+            if "first_contact_tick" in trace:
+                return dict(
+                    category="simulation_mismatch",
+                    unrun=unrun,
+                    first_violation=trace["first_contact_tick"],
+                    contacts=trace["contacts"],
+                    final_error_um=trace["final_error_um"],
+                    missed_deadline=trace["missed_deadline"],
+                    peak_mm_s=trace["peak_mm_s"],
+                )
+            if "rss_growth_bytes" in trace:
+                return dict(
+                    category="resource_limit",
+                    unrun=unrun,
+                    rss_growth_bytes=trace["rss_growth_bytes"],
+                    thread_growth=trace["thread_growth"],
+                    handle_growth=trace["handle_growth"],
+                )
             if "collision_steps" in trace:
                 return dict(
                     category="simulation_deviation",
@@ -377,6 +395,7 @@ class Connection:
             total_patterns=len(memory["failure_patterns"]),
             unverified=memory["unverified"],
             recent=memory["runs"][-5:],
+            trends=memory["trends"][-6:],
             regressions=memory["regressions"][-5:],
             total_regressions=len(memory["regressions"]),
         )
@@ -542,8 +561,15 @@ def setup(
     wizard: bool = False,
     origin: str = "",
     client: str = "",
+    quick: bool = False,
 ) -> None:
-    """Create a reusable connection outside PROJECT. Omit --project for a local CSV demo."""
+    """Use --quick in a project for a reusable local link. With no options, create a demo."""
+    if quick:
+        if wizard or client:
+            raise typer.BadParameter("Use --quick or --wizard separately")
+        project = (project or Path.cwd()).resolve()
+        if not connection:
+            connection = project_link(project)
     if client and (not wizard or client.lower() not in CLIENTS):
         raise typer.BadParameter("Use --wizard --client codex, workbuddy or openclaw")
     try:
@@ -586,6 +612,25 @@ def setup(
         raise typer.BadParameter(
             "Check the project. Use --connection with a fresh private path outside it."
         ) from exc
+    if quick:
+        discovery = info["discovery"]
+        typer.echo(
+            json.dumps(
+                dict(
+                    connection=info["connection"],
+                    profiles={name: str(root / value) for name, value in info["snippets"].items()},
+                    state=info["state"],
+                    choices=discovery["guide"]["choices"],
+                    gaps=discovery["guide"]["questions"],
+                    history=discovery["history"]["verified"],
+                    execution="NOT_RUN",
+                    next_tool={"AVAILABLE": "inspect_test", "COMPLETED": "test_result"}.get(
+                        info["state"], "inspect_project"
+                    ),
+                )
+            )
+        )
+        return
     if not wizard:
         typer.echo(json.dumps(info))
         return

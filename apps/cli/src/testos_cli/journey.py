@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import typer
-from pydantic import Field, SerializerFunctionWrapHandler, model_serializer
+from pydantic import Field, SerializerFunctionWrapHandler, model_serializer, model_validator
 
 from . import (
     api_flow,
@@ -43,10 +43,24 @@ class Suggestion(Strict):
     allowed_id: int | None = None
     observe: monitors.Mode | None = None
     correlate: correlation.Correlation | None = None
+    workers: int = Field(default=1, ge=1, le=4)
+    conflicts: int = Field(default=0, ge=0, le=3)
+    stable_ms: int = Field(default=0, ge=0, le=3000)
+
+    @model_validator(mode="after")
+    def explicit_parallel(self) -> Suggestion:
+        if self.workers > 1 and "conflicts" not in self.model_fields_set:
+            raise ValueError("Declare the expected HTTP 409 count, even if zero")
+        return self
 
     @model_serializer(mode="wrap")
     def serialize(self, handler: SerializerFunctionWrapHandler) -> Row:
         result: Row = handler(self)
+        for key, default in (("workers", 1), ("conflicts", 0), ("stable_ms", 0)):
+            if key == "conflicts" and self.workers > 1:
+                continue
+            if result.get(key) == default:
+                result.pop(key)
         if self.status is None:
             result.pop("status", None)
         if self.correlate is None:
@@ -101,6 +115,9 @@ def guide(root: Path) -> Row:
         "Optional sources: project-relative public code paths relevant to future reruns. "
         "Optional observe: mongodb/websocket/docker uses a preconfigured independent "
         "read-only observer. "
+        "Repeat writes only with workers (2..4), conflicts (HTTP 409 count, even zero) and "
+        "one net effect per key. Up to 12 requests. Use an independent concurrency rule. "
+        "Optional stable_ms checks the closed batch and cache for later changes. "
         "On one write optionally add correlate: {response, effect (1-based), column, "
         "cache_column (optional)}. Match an approved response ID to a persisted field, "
         "a single-column primary key, a dedicated Redis receipt batch and optionally "
@@ -115,7 +132,17 @@ def guide(root: Path) -> Row:
 def compile_steps(root: Path, basis: Basis) -> tuple[str, list[managed_sequence.Action]]:
     doc, options = flow_draft.contract(root)
     steps: list[managed_sequence.Action] = []
+    if sum(s.workers for s in basis.steps) > 12:
+        raise ValueError("Limit of twelve requests")
     for item in basis.steps:
+        if (
+            item.conflicts >= item.workers
+            or item.workers > 1
+            and (item.method == "GET" or not item.effects)
+        ):
+            raise ValueError("Require a successful write and one declared net change")
+        if item.stable_ms and not item.correlate:
+            raise ValueError("Stability requires a linked batch")
         choices = [o for o in options if (item.method, item.path) == (o["method"], o["path"])]
         if len(choices) != 1:
             raise ValueError("Use one observed operation")
@@ -172,6 +199,8 @@ def compile_steps(root: Path, basis: Basis) -> tuple[str, list[managed_sequence.
                     ),
                     effects=item.effects,
                     source=item.source,
+                    workers=item.workers,
+                    conflicts=item.conflicts,
                 )
             )
         )
@@ -318,7 +347,8 @@ def proposed(
         reply,
         status="DRAFT",
         steps=len(steps),
-        writes=sum(s.method != "GET" for s in steps),
+        writes=sum(s.workers for s in steps if s.method != "GET"),
+        requests=sum(s.workers for s in steps),
         observations=list(pins["observations"]) + list(pins["correlation"].get("profiles", {})),
         scope=fingerprint([basis.model_dump(), doc, entry, pins]),
         next_step="Review the cited behavior, isolated target, permitted writes and independent "

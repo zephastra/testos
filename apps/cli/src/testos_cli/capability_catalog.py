@@ -21,9 +21,11 @@ def registry() -> CapabilityRegistry:
         monitors,
         mysql_reader,
         offline_methods,
+        physics_trace,
         postgres_reader,
         queue_method,
         redis_reader,
+        resource_trace,
         schema_samples,
     )
 
@@ -69,6 +71,9 @@ def registry() -> CapabilityRegistry:
     }
     aliases = {"json-records": "json", "csv-export": "csv"}
     return CapabilityRegistry(
+        Capability("mujoco_trace", "method", "1", "trace", lambda: physics_trace.observe, "mujoco"),
+        Capability("sample_process", "method", "1", None, dependency="psutil"),
+        Capability("resources_trace", "method", "1", "trace", lambda: resource_trace.observe),
         Capability("motion_trace", "method", "1", "trace", lambda: offline_methods.motion),
         Capability(
             "idempotency_trace", "method", "1", "trace", lambda: offline_methods.idempotency
@@ -187,7 +192,20 @@ def registry() -> CapabilityRegistry:
     )
 
 
+def compatibility(item: Capability) -> dict[str, Any]:
+    from importlib.metadata import PackageNotFoundError, version
+
+    if item.id != "mujoco_trace":
+        return {}
+    try:
+        present = version("mujoco")
+    except PackageNotFoundError:
+        present = None
+    return dict(requires_version="3.3.7", compatible=item.installed and present == "3.3.7")
+
+
 def describe(root: Path) -> list[dict[str, Any]]:
+    from .capability_contracts import contract
     from .observer_plugins import bundled, status
 
     observers = bundled()
@@ -197,8 +215,11 @@ def describe(root: Path) -> list[dict[str, Any]]:
             installation=status(root, item.id) if item.id in observers else "builtin",
             kind=item.kind,
             version=item.version,
+            contract=contract(item),
+            **compatibility(item),
+            dependency=item.dependency,
             objective=item.objective,
-            dependency_present=item.installed if item.factory else None,
+            dependency_present=item.installed if item.factory or item.dependency else None,
             configured=item.configured(root) if item.configured else None,
             runtime_verified=False,
         )
@@ -278,6 +299,7 @@ def suggestions(
             "discover": ["reviewed_loopback_target"],
             "api": ["reviewed_loopback_target"],
             "requirement": ["local_rule_index"],
+            "trace": ["independent_reference", "candidate_artifact"],
             "regression": ["verified_asset_id"],
         }.get(item["objective"], ["local_profile"] if basis == ["manifest_hint_only"] else [])
         if item.get("installation", "active") != "active":

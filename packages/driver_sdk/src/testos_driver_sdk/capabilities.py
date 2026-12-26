@@ -9,6 +9,8 @@ from importlib.util import find_spec
 from pathlib import Path
 from typing import Any, Literal
 
+from .method_contract import MethodContract
+
 Kind = Literal["observer", "method", "driver"]
 
 
@@ -22,6 +24,7 @@ class Capability:
     factory: Callable[[], Any] | None = None
     dependency: str | None = None
     configured: Callable[[Path], bool] | None = None
+    contract: MethodContract | None = None
 
     @property
     def installed(self) -> bool:

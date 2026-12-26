@@ -21,7 +21,14 @@ def require(condition: object) -> None:
 
 
 def passed(row: Row, info: Row) -> None:
-    require(row["calls"] and all(call["status"] == "PASS" for call in row["calls"]))
+    workers, conflicts = info.get("parallel", {}).get(str(row["step"]), [1, 0])
+    require(1 <= workers <= 4 and 0 <= conflicts < workers)
+    calls = row["calls"]
+    require(len(calls) == workers)
+    require(sum(c["status"] == "PASS" for c in calls) == workers - conflicts)
+    require(sum(c["status"] == "CONFLICT" and c["http_status"] == 409 for c in calls) == conflicts)
+    if workers > 1:
+        require(row["batch"]["completed"] == workers and row["batch"]["overlap_ns"] > 0)
     require(
         all(
             t["matched"] is True
@@ -54,6 +61,8 @@ def passed(row: Row, info: Row) -> None:
         require(
             not any(facts[k] for k in ("missing", "unexpected", "duplicates", "failed", "late"))
         )
+        if stable := info.get("stable_ms"):
+            require(facts["stable_ms"] == stable and facts["stable_observed_ms"] >= stable > 0)
         if info["cache"]:
             require(facts["cache_matched"] is True)
 

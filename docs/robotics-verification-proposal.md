@@ -1,6 +1,6 @@
 # TestOS 长期备选方案 · 机器人仿真与跨系统验收
 
-2026-12-24 存档，2026-12-26 更新。按[总路线图](../ROADMAP.md)在 Phase 4 先做[二维离线运动回放](implementation-status.md#w4-local-handoff)，只读取固定场景和位移，不连接设备。下文的外部物理引擎与实际设备仍归 [D5 设备证据候选](../TASKS.md)，未授权设备操作。
+2026-12-24 存档，2026-12-26 更新。按[总路线图](../ROADMAP.md)在 Phase 4 先做[二维离线运动回放](implementation-status.md#w4-local-handoff)，只读取固定场景和位移，不连接设备。本轮另用可选 MuJoCo 3.3.7 验证[固定双轴小车](implementation-status.md#w4-local-relay)，仅支持受限数字控制序列。其他物理引擎与实际设备仍归 [D5 设备证据候选](../TASKS.md)，未授权设备操作。
 
 ## 长期价值
 

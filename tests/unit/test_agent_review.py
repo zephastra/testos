@@ -66,7 +66,14 @@ def service(tmp_path, monkeypatch):
                             out["id"] = 8
                     if self.command == "PATCH":
                         if "wait" in state:
-                            state["wait"].wait()
+                            slot = state["wait"].wait()
+                            if state.get("reject_duplicate") and slot:
+                                self.send_response(409)
+                                self.send_header("Content-Type", "application/json")
+                                self.send_header("Content-Length", "2")
+                                self.end_headers()
+                                self.wfile.write(b"{}")
+                                return
                         db.execute("UPDATE things SET qty=?", (1 if state["bad"] else data["qty"],))
                         if state.get("price"):
                             db.execute("UPDATE things SET cost=2")

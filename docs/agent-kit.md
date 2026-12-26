@@ -2,6 +2,54 @@
 
 操作员在客户端之外批准一次测试。使用可信的本地环境，保护配置和凭据目录，助手不应获得审批终端、测试基准或记录目录的写权限。另见[JSON、CSV、受限 GET 与隔离脚本](extensions.md#data-agent)。
 
+## 项目快速连接与自动交接
+
+在工程目录运行 `testos setup --quick`，从返回的 profiles 中选一份配置交给自己的客户端。重复调用复用当前项目连接，不覆盖客户端设置。助手调用 inspect_project，从 choices 选择合适的方案，先解决 gaps 和所选方案的 needs。连接只负责发现。服务地址、可恢复副本和独立预期仍由项目方提供。已有自定义连接时使用 `--connection <连接目录>` 代替以下命令中的 `--project .`。
+
+若希望规划、执行、修复和复核分开，给每个客户端单独使用 relay 返回目录中的配置。不要同时加载常规连接。配置文件含本机路径，只交给本机可信客户端。
+
+```text
+testos relay --project .
+testos review-next --project .
+testos relay --project . --run-approved --max-retries 2
+```
+
+1. 首次 relay 为规划者生成 Codex、WorkBuddy 和 OpenClaw 的本机配置及 context.json。使用者在外部客户端加载对应文件，助手提出计划后再查 relay，出现 review_next 时在独立终端核对并批准。助手无批准工具。
+2. 已批准时，普通 relay 准备执行角色。加 --run-approved 时由本机执行一次。可加 --wait-seconds 60 在本机等候一轮交接，最多 300 秒。逐行输出有变化的状态，不会启动助手或付费调用模型。
+3. BLOCK 后只给修复者读证据及申请复测的工具。修复由外部开发工具完成。复测仍需 review-next，再执行已授权的检查。PASS 后交给只读复核者。默认最多沿同一证据链调度两次复测，可设 0 至 8。预算限制这次调度，不替代底层逐次授权。恢复未完成、状态不明或额度耗尽时交回操作者。
+4. 中断后重新运行 relay。它会重读授权与回执，系统进程锁随进程退出释放。已领取但没有可核验回执的请求不能自动重放。不要删除领取记录。变更计划或连接后重新生成角色配置。
+
+有并发需求时，journey 写步骤可带 `"workers": 2, "conflicts": 1`。预期一份成功与一次 HTTP 409。冲突为零也必须显式声明。必须独立声明最终数据变化，每步最多 4 份，整条最多 12 次请求。不重放 GET。关联独占 Redis 批次的步骤可加 `"stable_ms": 400`，批次关闭后继续抽样，确认回执和可选缓存未变。最长 3 秒，计入原 50 轮及截止时间。时间或采样不足时不通过。请求重叠只证明客户端间隔重叠，最终数据相同也不能排除未观测的外部副作用。
+
+## 本机能力目录和可选方法
+
+```text
+testos plugins search --project . --kind template
+testos plugins search --project . --kind method
+testos plugins lock --project . --kind method --lockfile ../methods.json
+testos plugins verify --project . --kind method --lockfile ../methods.json
+```
+
+可按 driver、observer、method 或 template 筛选。模板给出 trace-plan 草案格式和单位。锁文件仅比较同一筛选下的版本、声明、依赖可见性及安装状态。请独立保管锁文件及摘要。MATCH 只表示匹配，不表示依赖健康、已经授权或已验签。DRIFT 返回退出码 2。命令不会下载或运行第三方代码。
+
+开发环境可在 TestOS 仓库用 `uv sync --locked --all-packages --dev --extra mcp --extra physics --extra sampling` 建立含可选依赖的环境，激活后从待测项目运行以下命令。此轮验证使用 Windows x64、CPython 3.12。建议给独立环境设置 UV_PROJECT_ENVIRONMENT，避免变动已有环境。MuJoCo 3.3.7 仅在支持的平台和 Python 版本安装。缺少运行时请检查 plugins search mujoco 的 compatible。
+
+- 单进程采样使用 `testos sample-process <PID> trace.json <负载指纹> --samples 60 --interval-ms 200` 预览，确认 PID 后再加 --confirm。指定实际工作进程。发现子进程时中止，不能把启动器的内存当成整个服务的内存。只采集 RSS、线程数和句柄数或文件描述符数。最多 4096 个点和一小时。工作负载指纹为操作者提供的 64 位小写十六进制摘要，需另行确认负载一致。采样器不生成负载。准备独立 reference.json 后执行 `testos trace-plan resources 4194304 --project .`。下方基准中的 profile 需换成实际摘要。
+- 物理仿真使用独立的空项目。下方第二段为 reference.json，第三段为故障候选 trace.json。运行 `testos trace-plan mujoco 2 --project .`，再由助手提出 objective=trace。批准后在两个全新物理世界分别执行一次。逐步核对接触、速度、到时误差和终速，2 表示允许的终点误差为 2 毫米。不接受任意模型文件、脚本或设备控制。每步 10 毫秒，质量 1 千克，半径 50 毫米，初始位置在原点附近，初速度为零。最多 100 段力、1000 个时间步。
+- 两种方法都要审核基准和候选。复测只替换候选，规则、方法和环境指纹变化时需重新审核。历史 trends 给出同一规则下相对首次合格测量的变化，不产生新的通过判据。
+
+```json
+{"profile":"<负载指纹>","warmup_ms":1000,"min_duration_ms":8000,"max_gap_ms":500,"peak_rss_bytes":134217728,"thread_growth":2,"handle_growth":4}
+```
+
+```json
+{"seed":37,"jitter_mm":1,"target_x_mm":1000,"target_y_mm":0,"obstacle_x_mm":500,"obstacle_y_mm":0,"radius_mm":100,"ticks":400,"max_speed_mm_s":1200,"stop_mm_s":5}
+```
+
+```json
+{"forces":[{"ticks":100,"x_mn":1000,"y_mn":0},{"ticks":100,"x_mn":-1000,"y_mn":0},{"ticks":200,"x_mn":0,"y_mn":0}]}
+```
+
 ## 本机分工和复测
 
 在现有的可恢复测试副本上使用以下入口。将尖括号替换为本地路径。授权和角色配置保存在工程之外的私有目录。已连接时直接查看项目。

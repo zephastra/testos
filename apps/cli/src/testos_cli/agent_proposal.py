@@ -374,6 +374,17 @@ def selection(
         path = root / "testos.json"
         try:
             plan = Limits.model_validate(read(path))
+            if plan.kind == "mujoco":
+                from .capability_catalog import compatibility, registry
+
+                if not compatibility(registry().spec("mujoco_trace"))["compatible"]:
+                    return dict(
+                        objective=objective,
+                        status="NEEDS_INPUT",
+                        missing=["compatible_mujoco_runtime"],
+                        execution="NOT_RUN",
+                        release="UNDECIDED",
+                    ), {}
             preview = perform(path, link.root / "preview", None, None, None)
         except agent_kit.ERRORS:
             return dict(
