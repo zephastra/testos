@@ -82,6 +82,7 @@ def sample_process(
     samples: int = 15,
     interval_ms: int = 100,
     confirm: bool = False,
+    budget_seconds: int = 3600,
 ) -> None:
     """Collect RSS, thread and handle counts for one explicitly chosen local process."""
     try:
@@ -90,7 +91,8 @@ def sample_process(
                 0 < pid < 2**31
                 and 9 <= samples <= 4096
                 and 50 <= interval_ms <= 60000
-                and (samples - 1) * interval_ms <= 3600000
+                and 1 <= budget_seconds <= 86400
+                and (samples - 1) * interval_ms <= budget_seconds * 1000
             )
             or output.exists()
         ):
@@ -104,6 +106,8 @@ def sample_process(
                         pid=pid,
                         samples=samples,
                         interval_ms=interval_ms,
+                        budget_seconds=budget_seconds,
+                        scheduled_ms=(samples - 1) * interval_ms,
                         profile=profile,
                     )
                 )
@@ -113,15 +117,19 @@ def sample_process(
         ps = importlib.import_module("psutil")
         try:
             proc = ps.Process(pid)
-            start = time.monotonic_ns()
+            start = last = time.monotonic_ns()
             for i in range(samples):
                 if i:
-                    time.sleep(interval_ms / 1000)
-                elapsed = (time.monotonic_ns() - start) // 1000000 if i else 0
+                    # Never manufacture missing readings or compress subsequent samples.
+                    # Record the actual gap. The approved budget decides its validity.
+                    due = last + interval_ms * 1000000
+                    time.sleep(max(0, due - time.monotonic_ns()) / 1000000000)
+                last = time.monotonic_ns()
+                elapsed = (last - start) // 1000000 if i else 0
                 if proc.children():
                     reason = "children_detected_select_worker"
                     break
-                if elapsed > 3600000:
+                if elapsed > budget_seconds * 1000:
                     reason = "time_budget"
                     break
                 row = Reading(
@@ -139,6 +147,9 @@ def sample_process(
                 elif proc.is_running():
                     series.complete = True
                     series.single_process = True
+        except KeyboardInterrupt:
+            reason = "interrupted"
+            series.complete = False
         except (ps.Error, OSError, ValueError):
             series.complete = False
         record = series.model_dump()

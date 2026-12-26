@@ -42,6 +42,9 @@ def inventory(artifact: Path) -> dict[str, str]:
                 key in files
                 or top not in ROOTS
                 or ".." in name.split("/")
+                or {"example", "project-example", "mutation-example"}.intersection(
+                    key.split("/")[:-1]
+                )
                 or key.endswith(("desk_samples.py", "pywin32.chm"))
                 or "/site-packages/pythonwin/" in key
             ):

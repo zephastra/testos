@@ -297,6 +297,9 @@ class DesktopSetup {
             string prior = Install("TestOS-Local-0",priorZip);
             string priorHash = HashFile(prior);
             string latest = Install(Build);
+            foreach (string sample in new[] {"example", "mutation-example", "project-example"}) {
+                if (Directory.Exists(Child(Path.GetDirectoryName(latest), sample))) return 11;
+            }
             Install(Build);
             if (!Same(Target(Link("TestOS Previous")),prior) || !Same(Target(Link("TestOS")),latest)) return 2;
             Rollback();

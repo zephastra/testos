@@ -101,16 +101,25 @@ class Barrier(Region):
 
 class Checkpoint(Region):
     deadline: int = Field(gt=0, le=1000)
+    dwell_ticks: int = Field(default=1, ge=1, le=1000)
 
 
 class Course(Arena):
     barriers: list[Barrier] = Field(min_length=1, max_length=6)
     checkpoints: list[Checkpoint] = Field(min_length=1, max_length=12)
     mass_g: int = Field(ge=250, le=5000)
+    latency_ticks: int = Field(default=0, ge=0, le=100)
+    drift_x_mn: int = Field(default=0, ge=-500, le=500)
+    drift_y_mn: int = Field(default=0, ge=-500, le=500)
 
     @model_validator(mode="after")
     def order(self) -> Course:
         deadlines = [c.deadline for c in self.checkpoints]
+        if self.latency_ticks >= self.ticks or any(
+            sum(c.dwell_ticks for c in self.checkpoints[:i]) > d
+            for i, d in enumerate(deadlines, 1)
+        ):
+            raise ValueError("Impossible delay or dwell time")
         if deadlines != sorted(set(deadlines)) or deadlines[-1] > self.ticks:
             raise ValueError("Use increasing checkpoint deadlines")
         for b in self.barriers:
@@ -153,9 +162,15 @@ def simulate(arena: Arena, program: Program) -> Row:
     trace: list[list[float]] = []
     contacts = peak = 0
     first = None
+    dwell = 0
+    delay = arena.latency_ticks if isinstance(arena, Course) else 0
+    drift = (arena.drift_x_mn, arena.drift_y_mn) if isinstance(arena, Course) else (0, 0)
+    commands = [(0, 0)] * delay
     for force in program.forces:
-        data.qfrc_applied[:] = [force.x_mn / 1000, force.y_mn / 1000]
         for _ in range(force.ticks):
+            commands.append((force.x_mn, force.y_mn))
+            fx, fy = commands[len(trace)]
+            data.qfrc_applied[:] = [(fx + drift[0]) / 1000, (fy + drift[1]) / 1000]
             x0, y0 = data.qpos * 1000
             tick = len(trace) + 1
             for j, b in enumerate(barriers):
@@ -186,7 +201,12 @@ def simulate(arena: Arena, program: Program) -> Row:
                     tick <= gate.deadline
                     and math.hypot(x - gate.x_mm, y - gate.y_mm) <= gate.radius_mm
                 ):
-                    passed.append(tick)
+                    dwell += 1
+                    if dwell == gate.dwell_ticks:
+                        passed.append(tick)
+                        dwell = 0
+                else:
+                    dwell = 0
             trace.append([float(x), float(y), float(speed), hit])
             if hit:
                 contacts += 1
@@ -197,6 +217,9 @@ def simulate(arena: Arena, program: Program) -> Row:
         **(
             dict(
                 checkpoint_ticks=passed,
+                dwell_ticks=[gate.dwell_ticks for gate in gates],
+                latency_ticks=delay,
+                drift_mn=list(drift),
                 required_checkpoints=len(gates),
                 deadlines=[gate.deadline for gate in gates],
             )

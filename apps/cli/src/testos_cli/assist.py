@@ -1,0 +1,108 @@
+"""One project entry point for interactive assistants and non-interactive callers."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+
+import typer
+
+from . import agent_kit, agent_review, connection
+from .agent_proposal import PROPOSAL
+from .guided import Reads
+
+Row = dict[str, Any]
+
+
+def propose(link: connection.Connection, objective: str = "") -> Row:
+    handlers = {
+        "inspect_project": link.inspect_project,
+        "propose_test_plan": link.propose_test_plan,
+        "propose_retest": link.propose_retest,
+        "test_result": link.result,
+        "inspect_test": link.inspect,
+    }
+    reads = Reads(link.root, handlers, schemas={"propose_test_plan": PROPOSAL})
+    info = reads.read("inspect_project", {})
+    guide = info["guide"]
+    focus = info["focus"]
+    choices = [c["arguments"] for c in guide["choices"]]
+    response: Row = dict(
+        focus=focus,
+        choices=choices,
+        questions=guide["questions"],
+        quality=info["history"]["quality"],
+        execution="NOT_RUN",
+        release="UNDECIDED",
+    )
+    active = link.active()
+    state = active.status()["state"] if active else "NEEDS_APPROVAL"
+    if state == "AVAILABLE":
+        response["approval"] = reads.read("inspect_test", {})
+        response["next"] = "run_test"
+        return response
+    if state == "COMPLETED" and not objective:
+        response["result"] = reads.read("test_result", {})
+        response["next"] = "review_result"
+        return response
+    if state not in ("COMPLETED", "NEEDS_APPROVAL"):
+        return dict(response, next="operator_review")
+    tool = "propose_test_plan"
+    args: Row = {}
+    if objective == "retest":
+        if state != "COMPLETED":
+            raise ValueError("Missing prior run")
+        tool = "propose_retest"
+    elif objective:
+        matching = [c for c in choices if c["objective"] == objective]
+        if len(matching) != 1:
+            return dict(response, next="choose_scope")
+        args = matching[0]
+    elif focus["proposal"]:
+        args = focus["proposal"]
+    elif focus["action"] == "choose_scope" and len(choices) == 1:
+        args = choices[0]
+    else:
+        return dict(response, next=focus["action"])
+    result = reads.read(tool, args)
+    response["draft"] = result
+    if result.get("status") == "DRAFT" or (
+        result.get("state") == "NEEDS_APPROVAL" and result.get("original")
+    ):
+        agent_review.remember(link, tool, args, result, reads.last_audit)
+        response["next"] = "review-next"
+    else:
+        response["next"] = "resolve_missing_inputs"
+    return response
+
+
+def assist(
+    project: Path = Path("."),
+    objective: str = "",
+    stdio: bool = False,
+    plan_pin: str = "",
+) -> None:
+    """Connect once. Draft a reviewable check, read results, or serve MCP with --stdio."""
+    try:
+        project = project.resolve(strict=True)
+        root = connection.project_link(project)
+        if sum(map(bool, (stdio, objective, plan_pin))) > 1:
+            raise ValueError("Use only one mode")
+        if not root.exists() and not plan_pin:
+            connection.start(root, project)
+        link = connection.selected(None, project)
+        if stdio:
+            connection.link_serve(root, link.pin)
+        elif plan_pin:
+            from .ci_check import ci_check
+
+            ci_check(project, None, plan_pin, False)
+        else:
+            typer.echo(json.dumps(propose(link, objective)))
+    except typer.Exit:
+        raise
+    except agent_kit.ERRORS as exc:
+        raise typer.BadParameter(
+            "Check project, connection, prior result and selected scope."
+        ) from exc

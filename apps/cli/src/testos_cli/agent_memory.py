@@ -167,6 +167,41 @@ def defect_history(runs: list[Row], assets: list[Row]) -> list[Row]:
     return sorted(groups.values(), key=lambda r: (r["state"] != "needs_review", -r["occurrences"]))
 
 
+def quality(runs: list[Row], unverified: int, not_run: int) -> Row:
+    """Compare only verified runs under identical criteria. Counts are not a verdict."""
+    series: dict[str, list[str]] = {}
+    for row in runs:
+        series[row["rules"]] = series.pop(row["rules"], [])
+        series[row["rules"]].append(row["gate"])
+    changes: list[Row] = []
+    for rules, gates in series.items():
+        if len(gates) < 2:
+            continue
+        size = min(10, len(gates) // 2)
+        current, previous = gates[-size:], gates[-2 * size : -size]
+        changes.append(
+            dict(
+                rules=rules,
+                window=size,
+                latest=current[-1],
+                passes=current.count("PASS"),
+                blocks=current.count("BLOCK"),
+                inconclusive=size - current.count("PASS") - current.count("BLOCK"),
+                block_delta=current.count("BLOCK") - previous.count("BLOCK"),
+                last_two=gates[-2:],
+            )
+        )
+    return dict(
+        verified=len(runs),
+        unverified=unverified,
+        not_run=not_run,
+        distinct_rules=len(series),
+        comparable=len(changes),
+        changes=changes,
+        evaluation="OBSERVATION_ONLY",
+    )
+
+
 def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
     from .connection import explain
 
@@ -349,6 +384,7 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
             asset["failure"]
         ].get("location")
     return dict(
+        quality=quality(runs, skipped, missing),
         trends=[dict(rules=r["rules"], **r["measurements"]) for r in runs if "measurements" in r],
         runs=runs,
         behavior_baselines=[

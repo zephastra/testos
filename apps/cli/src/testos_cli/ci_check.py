@@ -42,9 +42,28 @@ def ci_check(
     connection_path: Path | None = typer.Option(None, "--connection"),
     plan_pin: str | None = None,
     junit: bool = typer.Option(False, "--junit", help="Emit one JUnit result for a pinned check."),
+    base: str = "",
 ) -> None:
     """Print change impact only, or consume an explicitly pinned local approval once."""
     try:
+        if base:
+            if (
+                not project
+                or connection_path
+                or plan_pin
+                or junit
+                or not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", base)
+            ):
+                raise ValueError("Supply only project and a full base commit")
+            from .project_center import analyze
+
+            impact = analyze(project.resolve(strict=True), base=base)
+            typer.echo(
+                json.dumps(
+                    dict(mode="impact", execution="NOT_RUN", release="UNDECIDED", impact=impact)
+                )
+            )
+            return
         if not project and not connection_path:
             raise ValueError("Choose a project")
         link = connection.selected(connection_path, project)

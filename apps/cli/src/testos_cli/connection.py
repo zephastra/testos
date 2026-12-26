@@ -400,6 +400,7 @@ class Connection:
 
         inventory["guide"] = guide(self, inventory, memory)
         inventory["history"] = dict(
+            quality=dict(memory["quality"], changes=memory["quality"]["changes"][-6:]),
             behavior_baselines=memory["behavior_baselines"][-6:],
             templates=memory["templates"][-6:],
             verified=len(memory["runs"]),

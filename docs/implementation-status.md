@@ -1,5 +1,14 @@
 # TestOS 实现状态
 
+<a id="w4-assisted-preview"></a>
+
+### 2026-12-27 · Phase 4 · W4.P3 / P5 / P7 / P9、W4.EXT · alpha.4 开发验证
+
+- [操作说明](agent-kit.md#project-focus) · [入口与兼容](adr/0091-assisted-preview.md)。Windows x64、Python 3.12。新增 assist 共用本机审核、单次执行、原计划复测和 MCP。ci-check --base 读取完整提交与工作目录差异，PR 仅显示建议。相同判据下比较两个历史窗口，未核验和未运行分列。
+- 在 examples/payment 的一次性 Git 副本上复现已知通知去重缺陷。收到 200 时库存 8、发货 2，独立预期为 9、1。由编程助手按证据修改副本，以同一计划重跑四个 SQLite 场景，BLOCK → PASS。原样例不变。没有在客户系统操作或宣称新发现的真实缺陷。
+- 本机 work/w123/recheck.xml 75 项通过，另跑 extra.log 40 项通过（含前一次跳过的 Chromium）。首次短间隔采样过早中断，错误计划摘要导致 CLI 混入非 JSON 输出，均已修正。MuJoCo 3.3.7 实测延迟、扰动与连续停留，未接设备。生成 5010 个模块，扫描到 5000 时标记截断。首次误选启动器被中止，改用独立工作进程采得 121 个读数；一天为显式预算上限，未做一整天耐久验收。
+- 共享界面检查、Web 构建、桌面构建及官方 SDK 1 目录在线验签通过。node scripts/check-market-cache.mjs 检查增量取包、缓存破坏、降级拒绝；附加 --online 在隔离缓存中核对线上序列 2。Windows 包内运行离线失败与复测、assist 转账检查、旧回执跨版本读取通过，见 work/w123/handoff.log、packaged/result.json 和 compat.log。正式试用包以 GitHub 预发布附件和校验值为准。保持真实用户、陌生副本及第三方客户端的独立验收条件。
+
 <a id="w4-project-focus"></a>
 
 ### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT · 项目选测、交易一致性与恢复

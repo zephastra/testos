@@ -72,12 +72,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
           enable-cache: true
       - name: Install workspace
         run: uv sync --all-packages --dev --extra mcp
+      - name: Report pull request impact without executing or approving a selected plan
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REVISION: ${{ github.event.pull_request.base.sha }}
+        run: uv run --no-sync testos ci-check --project . --base "$BASE_REVISION"
       - name: Lint
         run: uv run ruff check .
       - name: Type check

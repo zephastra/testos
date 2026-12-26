@@ -4,6 +4,20 @@
 
 <a id="project-focus"></a>
 
+### 从工程启动助手
+
+`testos assist --project .` 首次建立项目专属连接，读取脱敏信息并生成可审核的提案。已有任务优先读取授权或结果。使用 `--objective retest` 请求复测，或从 choices 选择唯一匹配的 objective。缺少业务预期、存在多个同类候选或需要额外参数时，由助手通过 MCP 补充，不能代替本地审批。使用 `testos review-next --project .` 核实本次提案。获准后可通过 `testos assist --project . --plan-pin <计划摘要>` 消耗一次授权。成功、拦截、缺失证据分别退出 0、1、2。默认草稿退出 0 只表示命令成功。
+
+支持标准输入输出的客户端可以把 TestOS 的启动命令设为 `testos`，参数设为 `["assist","--stdio","--project","工程绝对路径"]`。Windows 便携版可直接指定 runtime 下的 python.exe 并在参数前添加 `-I -B -m testos_cli.main`。使用受信的安装路径。已生成的固定连接继续有效。质量变化只按相同规则比较相邻两组已核对记录，每组最多 10 次。缺证、未运行、未核实分别计数。
+
+### 持续检查
+
+在 PR 合并预览检出目录执行 `testos ci-check --project . --base "$BASE_REVISION"`。BASE_REVISION 必须是已在本地的完整基线提交 ID。可指定单个子目录，范围仅限目录内，跨目录依赖须另做全库检查。输出为变更影响建议，不能据此放行。也可以在已有的 pre-commit 或 pre-push 脚本中调用此命令，比较基线与当前工作目录，包含未暂存内容。不会修改钩子。精确核验待推送的提交请使用独立检出目录。执行仍沿用 examples/ci 中的固定授权流程。
+
+资源采样保留默认一小时上限。显式设置 `sample-process --budget-seconds 86400` 可把时间预算延长到一天，最多 4096 个读数。需指定 PID、输出路径、profile、间隔、数量并确认。实际间隔过大仍由原规则判为缺证，中断不会伪装成完整采样。
+
+MuJoCo 路线参考可指定 latency_ticks（控制延迟）、drift_x_mn / drift_y_mn（恒定扰动力）及每个途经点的 dwell_ticks（连续停留），默认无延迟、无扰动、单次到达。物理方法版本变化需重新审核，旧证据不重写。
+
 ## 让助手按项目变化选测
 
 `setup --quick` 和 `inspect_project` 返回 focus。先看 action，再根据 guide.pack.checks 中的 reasons 和 memory 选择编号。prior_failures 是曾经失败的项，impacted 是已观察到输入或关联源码变化的项，refresh 表示需要重采。未核实的回执单列。已授权或有结果时先检查当前任务。建议不能代替授权，返回 NOT_RUN 不代表通过。

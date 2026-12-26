@@ -154,13 +154,15 @@ def selection(
     return impact, records, errors
 
 
-def analyze(root: Path, link: "Connection | None" = None) -> Record:
+def analyze(root: Path, link: "Connection | None" = None, *, base: str = "") -> Record:
     files: dict[str, bytes] = {}
     data = scan(root, inventory=files)
     from .project_scope import since_pass
 
-    revision, invalid = since_pass(link, files) if link else (None, 0)
-    impact, _, errors = selection(root, files, data, "HEAD", revision=revision)
+    revision, invalid = since_pass(link, files) if link and not base else (None, 0)
+    impact, _, errors = selection(root, files, data, base or "HEAD", revision=revision)
+    if base and impact["base"] != base:
+        raise ValueError("Fetch the requested Git baseline before review")
     errors += invalid
     if errors:
         impact.update(mode="full", selected=sorted(data["tests"]))
@@ -183,7 +185,7 @@ def analyze(root: Path, link: "Connection | None" = None) -> Record:
             )
         )
     return dict(
-        baseline="verified_full_pass" if revision else "git_or_full",
+        baseline=base or ("verified_full_pass" if revision else "git_or_full"),
         mode=impact["mode"],
         reasons=impact["reasons"],
         changed=len(impact["changed"]),
