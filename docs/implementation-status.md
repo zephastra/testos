@@ -1,5 +1,18 @@
 # TestOS 实现状态
 
+<a id="w4-local-handoff"></a>
+
+### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT · 助手交接与离线扩展
+
+Windows x64、本机 dev/next、0.2.0-alpha.4 候选。见 [ADR 0087](adr/0087-local-handoff.md)、[接入说明](agent-kit.md)、[角色与计划](../tests/unit/test_agent_handoff.py) 和 [离线方法](../tests/unit/test_offline_methods.py)。
+
+- 编程助手可按本机发现的接口编号和目录指纹提交草案。项目方提供可信需求文件、目标、副本和独立预期，助手无需另存接口路径清单。角色配置沿用 Codex、WorkBuddy 和 OpenClaw 的接入格式。独立 MCP 进程验证四个工具集合、未检查先运行被拒、复核角色不能执行、旧授权失效、原失败保留和复测差异。
+- 本轮使用获准的三次真实 Codex CLI 隔离会话。规划助手依据给定的虚构需求、匿名接口编号和字段约束调用 propose_test_plan，一次生成与独立预期一致的四步草案。第二步接口成功，受控故障却将更新数量固定为 1，数据库差异使执行 BLOCK 并恢复。修复助手调用 test_result 和 propose_retest，提出保存实际数量。本地程序只接受预先允许的合成函数语法，未执行任意模型代码。重新批准并复测，新增、修改、查询、删除共四步 PASS，再次恢复。第三位助手调用 inspect_test 和 test_result，正确复核两次判定、四步和恢复状态，发布仍未决。五次 MCP 调用完成。三个客户端退出码均为 0，各有一条未归因 error 事件，保留严格客户端验收待复核。故障由夹具注入，批准、启动、应用修复和重跑由本地程序完成。见 work/w119/live 下 summary.json、failed.json、fixed.json 和各角色的事件摘要。
+- 本机在隔离目录复制当时的 JUnit 生成模块，用独立 CSV 核对五种结果。缺失和格式错误的回执原来均显示成功，原输出 BLOCK，修复后按原预期 PASS。原执行命令有独立回执验证，未证明已有真实执行误报成功。保留 work/w119/self 下的原始实现、回执和复测结果，持续验证放在 test_independent_junit_oracle。
+- 扩展中心新增测试能力筛选和 Quality Toolkit，全部六个内置包共 17 个模板，个人版隐藏团队专用内容。命令行可按能力、依赖安装状态或中英文标签查询已注册条目。增加离线记录幂等、OpenAPI 必填结构变化和二维运动检查。历史排序区分候选变化和基准变化。Windows 便携包内 146 个 CLI 模块逐一与本机来源一致。包内及开发环境运行 [离线交接脚本](../scripts/check-offline-handoff.py)，同一终点直线路径穿越障碍 BLOCK，绕行 PASS，重复消费授权返回未决。见 work/w119/sim、sim.log 和 ci.log。无物理引擎、设备动作、真实消息生产或整份 API 兼容承诺。
+- 回归共 302 个不同用例通过。work/w119 下 checks.xml、rest.xml、db.xml、offline.xml、roles.xml 按用例去重。包含一次性 PostgreSQL 18、MySQL 8.4、Redis 7、浏览器、k6 相关检查及 Schemathesis 离线样本。Ruff、mypy、双端构建、共享组件、目录签名和扩展生命周期检查通过。首次配对巡检等待超时，指定缓存浏览器路径后通过，见 checkui.log 和 ui2.log。桌面首次按全部六包断言失败，改为精确检查个人模式下的五个编号，深浅主题和三种窗口宽度通过，见 market.log 和 market2.log。未以这些检查代替干净 Windows 安装升级。
+- 本机保留候选目录和证据，未提交产物到版本库。未上传、触发远端 CI、发布版本或变更官网。P7 / P9 的陌生应用冷启动计时、独立试用仍需项目方提供可恢复副本、角色和独立业务预期。真实 WorkBuddy 和 OpenClaw 客户端尚未执行。
+
 <a id="w4-server-receipts"></a>
 
 ### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT · 助手复测与服务端数据核对

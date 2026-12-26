@@ -4,6 +4,11 @@
 
 ## alpha.4 本地候选的审核入口
 
+- 连接项目后，在便携包目录运行 `testos.cmd plugins search` 浏览本机能力，后面可以加 `仿真`、`幂等` 或 `kafka` 筛选。扩展中心的 Quality Toolkit 提供三个工作流模板。模板不包含目标和授权。
+- `testos.cmd handoff` 查看下一步。为助手单独生成配置可用 `testos.cmd handoff --role planner --out <新目录>`。四个角色依次为 planner、runner、repair、reviewer。每次新授权后再给下一位助手生成配置。不同角色共用同一个项目连接。它们约束工具，无法隔离能直接读写同一本机账户文件的其他程序。
+- 离线检查仅比较本机合成记录，不连接机器人。独立基准放在 reference.json，候选记录放在 trace.json。新项目用 `testos.cmd trace-plan motion 0` 创建草案。单位为毫米，幂等或接口结构检查将 motion 换成 idempotency 或 api_shape，阈值必须为零。让助手用 trace 提案，再按下文审核。不要用同一候选输出生成基准。
+
+
 在默认连接下，请助手用 TestOS 提出测试计划。使用 Windows 开始菜单中的 **TestOS Review**，或双击便携目录中的 **TestOS-Review.cmd**，检查建议并按提示确认。无需复制选择编号。保存计划不会自动运行。批准后请助手重新核对授权，再执行一次。修复后让助手申请复测，再次打开审核入口。
 
 独立连接目录用 `testos review-next --connection <连接目录>`。接口序列可使用受管 SQLite，或绑定本机 PostgreSQL、MySQL 只读观察账号。外部数据库由操作者恢复并确认。异步检查支持本机 Redis 合成状态和消息回执，须事先通过 testos setup-redis 绑定。服务必须由你确认连接到专用副本，且没有其他外部副作用。浏览器探索及可恢复控件检查需逐轮批准。详细步骤见仓库 docs/agent-kit.md。回退到 alpha.3 前请结束测试并保留原连接和凭据。alpha.3 无法读取 v2 到 v6 的计划。清理版将内部文件移至 resources，请整包解压到新目录，避免覆盖旧版。

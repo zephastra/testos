@@ -2,6 +2,39 @@
 
 操作员在客户端之外批准一次测试。使用可信的本地环境，保护配置和凭据目录，助手不应获得审批终端、测试基准或记录目录的写权限。另见[JSON、CSV、受限 GET 与隔离脚本](extensions.md#data-agent)。
 
+## 本机分工和复测
+
+在现有的可恢复测试副本上使用以下入口。将尖括号替换为本地路径。授权和角色配置保存在工程之外的私有目录。已连接时直接查看项目。
+
+```text
+testos setup --project <项目目录> --connection <连接目录>
+testos project-profile --connection <连接目录>
+testos plugins search --connection <连接目录>
+testos handoff --connection <连接目录>
+testos handoff --connection <连接目录> --role planner --out <新的规划配置目录>
+```
+
+每次只将专用配置交给对应助手。输出目录中的 codex.toml、workbuddy.json、openclaw.json 是三种客户端的接入片段。不要同时暴露旧的全工具连接。配置不会自动写入客户端。可使用单个助手，也可分别启动多个客户端。
+
+| 角色 | 工作 | 下一步 |
+| --- | --- | --- |
+| planner | 查项目、能力和变更，调用 propose_test_plan | 操作员运行 `testos review-next --connection <连接目录>` 核对原文和执行范围 |
+| runner | 读取 inspect_test，再调用 run_test | 每份新授权只允许一次执行，失败保留证据 |
+| repair | 读取 test_result 和变更影响，修复后用 propose_retest 请求复测 | 操作员独立核对改动和环境，重新批准，重新生成 runner 配置 |
+| reviewer | 读取 inspect_test 和 test_result | 核对原失败、当前证据、实际执行和恢复范围，无执行或批准权 |
+
+运行 handoff 查看当前交接状态。将 planner 换成下一角色并指定新目录来生成对应片段。新授权让旧角色配置失效。角色限制只作用于该连接的 MCP 工具，不能阻止有操作系统写权限的进程修改文件。禁止把审批目录、凭据或真实样本发给模型。
+
+**免写草案文件的接口流程**。已有独立需求 spec.md、一个支持的 OpenAPI 文件、获准的本机服务和隔离数据副本时，使用 inspect_project.guide.journey.inline 返回的 asset 与操作编号。在 propose_test_plan 中传 objective=journey、asset 和 JSON 字符串 recipe。recipe 含原文行号 line 和 steps，每步含 op、expect，可有 body 和 effects。动态 ID 使用 source 和 id_field 引用之前的响应，编号均从 1 开始。目录只描述结构，字段名和真实预期需来自获准材料。仅使用公开字段、合成整数、布尔值、空值和受限数字文本。无法表达时保留原文件入口。[四步示例](../tests/unit/test_agent_handoff.py) 展示独立核对、拒绝过期契约和首次失败后的复测。
+
+**离线方法**。在新项目中分别准备 reference.json、trace.json，执行 `testos trace-plan motion 0 --connection <连接目录>`，再由助手提议 objective=trace。已有 testos.json 时不会覆盖。可将 motion 换成以下其他方法。每次执行审查与复测都要使用相同的连接。
+
+- motion 用 world-mm 坐标、起终点、步数、毫秒步长、速度上限、净距和障碍点构成独立场景，输入是逐步位移，阈值是终点允许偏差的毫米数。每次从起点重算，线段擦碰也会拦截。计时或步数不匹配时保留未决状态。
+- idempotency 使用含重复键的 attempts 数组，以及独立取得的 requests、commits 和 closed。仅核对封闭批次的请求计数、同键结果一致性和每键一次提交。漏采请求与未结束的批次均不能判通过。阈值为 0。
+- api_shape 对照两份有限的 OpenAPI 3 文件，核对路径、方法、200 或 201 状态、必要 JSON 字段名和类型。允许增加操作。范围不含所有约束、可选字段、授权语义或运行时业务正确性。阈值为 0。
+
+[输入样例](../tests/unit/test_offline_methods.py) · [可复现的仿真交接检查](../scripts/check-offline-handoff.py)。在已安装开发环境下可用 `uv run --no-sync python scripts/check-offline-handoff.py`，Windows 加 `--package <便携目录>` 即可改用包内运行时。只使用脚本创建的合成项目。可用 `--output <新目录>` 留存私有证据。
+
 ## 开发分支 · 从项目直接接入助手
 
 下面的入口尚未随公开版本交付。已安装的 alpha.3 仍可使用下文的 setup 向导。用本机开发环境时可以将 `testos` 换成 `uv run --no-sync testos`。以下操作都在可信项目副本中进行。
