@@ -9,7 +9,6 @@ import tempfile
 import time
 from contextlib import contextmanager
 from pathlib import Path
-from unittest.mock import patch
 from uuid import uuid4
 
 from testos_cli import flow_observer as observer
@@ -120,11 +119,16 @@ def server(engine, image):
                 database="testos_lab",
                 tables={"stock": ["id", "qty", "cost"], "events": ["id", "item"]},
             )
-            with patch.dict(
-                os.environ,
-                TESTOS_PROJECT_HOME=str(base / "history"),
-            ):
+            # Restoring all of os.environ deletes unrelated empty values on Windows.
+            previous = os.environ.get("TESTOS_PROJECT_HOME")
+            os.environ["TESTOS_PROJECT_HOME"] = str(base / "history")
+            try:
                 yield cfg, root, sql, writer
+            finally:
+                if previous is None:
+                    os.environ.pop("TESTOS_PROJECT_HOME", None)
+                else:
+                    os.environ["TESTOS_PROJECT_HOME"] = previous
     finally:
         command("stop", "--time", "5", name)
 
