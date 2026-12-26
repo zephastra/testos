@@ -300,7 +300,8 @@ async def serve(session: "Session | Connection", *, role: str = "", scope: str =
     handlers = {"inspect_test": session.inspect, "test_result": session.result}
     if not isinstance(session, Session):
         descriptions["inspect_project"] = (
-            "Read project capabilities and gaps. No files or inputs returned."
+            "Start with focus for next action, history and affected checks. "
+            "Use guide.pack for evidence and reasons. No file contents returned."
         )
         handlers["inspect_project"] = session.inspect_project
         handlers["list_capabilities"] = session.list_capabilities
@@ -328,7 +329,8 @@ async def serve(session: "Session | Connection", *, role: str = "", scope: str =
             "For guide.pack choose observed checks by index with objective pack, asset and "
             "operations. Required checks are always included. Refresh stale evidence first. "
             "Use trace for an operator's local trace-check plan, including offline motion, "
-            "MuJoCo, resource growth, API shapes and idempotency. "
+            "MuJoCo, resource growth, API shapes and idempotency. Use transfer for linked debits "
+            "and credits or recovery for isolated SQLite fault replay within a trace plan. "
             "Use queue for a configured Redis completion log or eventual for a state change. "
             "For live PostgreSQL/MySQL or concurrent writes use sequence. Read its catalog "
             "and candidates, choose operations and optionally a 1-based parallel_step "

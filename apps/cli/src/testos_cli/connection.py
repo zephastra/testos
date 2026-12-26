@@ -412,6 +412,12 @@ class Connection:
             regressions=memory["regressions"][-5:],
             total_regressions=len(memory["regressions"]),
         )
+        from .agent_guide import focus
+
+        current = self.active()
+        inventory["focus"] = focus(
+            inventory, current.status()["state"] if current else "NEEDS_APPROVAL"
+        )
         candidates = []
         if (project / "testos.json").is_file():
             candidates.append("review_local_plan")
@@ -642,6 +648,7 @@ def setup(
                         if not client or client.lower() == name
                     },
                     pack=discovery["guide"]["pack"],
+                    focus=discovery["focus"],
                     review=["review-next", "--connection", str(root)],
                     handoff=["relay", "--connection", str(root)],
                     state=info["state"],

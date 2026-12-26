@@ -13,8 +13,106 @@ from . import check_pack, trace_check
 from .local_retest import write
 from .state_check import ERRORS
 
+STARTERS = ("transfer_trace", "recovery_trace", "route_trace")
 
-def scaffold(dest: Path) -> None:
+
+def example(method: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    if method not in STARTERS:
+        raise ValueError("Unknown starter")
+    ref: dict[str, Any] = dict(
+        opening=[dict(key=1, balance=50), dict(key=2, balance=10)],
+        transfers=[dict(op=7, debit=1, credit=2, amount=4)],
+    )
+    data: dict[str, Any] = dict(
+        closed=True,
+        before=ref["opening"],
+        after=[dict(key=1, balance=46), dict(key=2, balance=14)],
+        entries=[dict(op=7, key=1, change=-4), dict(op=8, key=2, change=4)],
+    )
+    if method == "recovery_trace":
+        ref["cuts"] = [
+            dict(transaction=1, point=p) for p in ("after_debit", "before_commit", "after_commit")
+        ]
+        data = dict(atomic=False, deduplicate=False, retry=True)
+    if method == "route_trace":
+        ref = dict(
+            seed=7,
+            jitter_mm=0,
+            target_x_mm=1000,
+            target_y_mm=0,
+            obstacle_x_mm=500,
+            obstacle_y_mm=0,
+            radius_mm=100,
+            ticks=400,
+            max_speed_mm_s=1400,
+            stop_mm_s=5,
+            barriers=[dict(x_mm=500, y_mm=-400, end_x_mm=500, end_y_mm=0, radius_mm=90)],
+            checkpoints=[dict(x_mm=500, y_mm=400, radius_mm=70, deadline=225)],
+            mass_g=1000,
+        )
+        data = dict(
+            forces=[
+                dict(ticks=100, x_mn=x, y_mn=y) for x, y in [(0, 0), (1000, 0), (-1000, 0), (0, 0)]
+            ]
+        )
+    return dict(method=method, reference=ref, limit=2 if method == "route_trace" else 0), data
+
+
+def exchange(action: str, root: Path, archive: Path, digest: str) -> None:
+    from testos_driver_sdk.check_pack import Bundle
+
+    from .local_retest import read
+    from .project_scan import fingerprint
+
+    if action == "bundle":
+        if digest or archive.exists() or archive.resolve() != archive:
+            raise ValueError("Choose a new bundle file")
+        package = Bundle(format="testos-bundle/1", pack=check_pack.manifest(root))
+    else:
+        package = Bundle.model_validate(read(archive))
+    for rule in package.pack.checks:
+        trace_check.validate_reference(check_pack.capability(rule), rule.reference)
+    doc = package.model_dump()
+    pin = fingerprint(doc)
+    status = "PREVIEW"
+    if action == "bundle":
+        if len(json.dumps(doc, allow_nan=False).encode()) > 1024 * 1024:
+            raise ValueError("Oversize bundle")
+        write(archive, doc)
+        status = "EXPORTED"
+    elif digest:
+        if pin != digest or root.resolve() != root:
+            raise ValueError("Changed bundle or unsafe destination")
+        root.mkdir(mode=0o700)
+        write(root / "schema.json", CheckPack.model_json_schema())
+        write(root / check_pack.NAME, doc["pack"])
+        status = "IMPORTED"
+    typer.echo(
+        json.dumps(
+            dict(
+                status=status,
+                digest=pin,
+                checks=[
+                    dict(method=c.method, version=c.version, required=c.required)
+                    for c in package.pack.checks
+                ],
+                execution="NOT_RUN",
+                includes_observations=False,
+            )
+        )
+    )
+
+
+def scaffold(dest: Path, starter: str = "") -> None:
+    if starter:
+        rule, data = example(starter)
+        if dest.resolve() != dest:
+            raise ValueError("Choose a fresh folder")
+        dest.mkdir(mode=0o700)
+        write(dest / "schema.json", CheckPack.model_json_schema())
+        write(dest / check_pack.NAME, dict(format="testos-checks/1", checks=[rule]))
+        write(check_pack.file(dest, 1), data)
+        return
     if dest.resolve() != dest:
         raise ValueError("New local directory required")
     dest.mkdir(mode=0o700)
@@ -80,12 +178,21 @@ def inspect(root: Path) -> dict[str, Any]:
     )
 
 
-def command(action: str, name: str) -> None:
+def command(
+    action: str, name: str, starter: str = "", archive: Path | None = None, digest: str = ""
+) -> None:
     if not name:
         raise ValueError("Specify the pack directory")
     root = Path(name).absolute()
+    if action in ("bundle", "import"):
+        if not archive or starter:
+            raise ValueError("Specify --bundle-file")
+        exchange(action, root, archive.absolute(), digest)
+        return
+    if archive or digest or (starter and action != "scaffold"):
+        raise ValueError("Inapplicable pack option")
     if action == "scaffold":
-        scaffold(root)
+        scaffold(root, starter)
     result = inspect(root)
     typer.echo(json.dumps(result))
     if not result["required_ready"]:

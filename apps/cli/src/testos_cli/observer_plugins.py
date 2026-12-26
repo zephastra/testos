@@ -168,9 +168,12 @@ def market(root: Path, query: str = "") -> list[Row]:
             "sample_process": "process sampling memory handles 进程 采样 内存",
             "resources_trace": "rss thread handles process resource stability 资源 增长",
             "mujoco_trace": "physics simulation contact collision 物理 仿真 碰撞",
+            "route_trace": "mujoco dynamic barrier payload checkpoint 动态障碍 负载 途经点",
             "sweep_trace": "mujoco simulation multi seed 多场景 物理 重放",
             "endurance_trace": "resource soak memory RSS 长时间 稳定性 内存",
             "sustained_trace": "performance latency consecutive 持续退化 延迟",
+            "transfer_trace": "correlated debit credit ledger 多账户 对账 转账 关联",
+            "recovery_trace": "sqlite commit retry crash fault rollback 故障 注入 恢复 重试",
             "reconcile_trace": "business consistency records events reconciliation 业务 对账 事件",
             "motion_trace": "robotics simulation trajectory collision 机器人 仿真 碰撞 轨迹",
             "api_shape_trace": "openapi contract required fields 接口 契约 必填",
@@ -207,9 +210,12 @@ def market(root: Path, query: str = "") -> list[Row]:
                 format="trace-check/1",
                 unit={
                     "sweep_trace": "mm",
+                    "route_trace": "mm",
                     "endurance_trace": "bytes",
                     "sustained_trace": "percent",
                     "reconcile_trace": "zero",
+                    "transfer_trace": "zero",
+                    "recovery_trace": "zero",
                     "motion_trace": "mm",
                     "resources_trace": "bytes",
                     "mujoco_trace": "mm",
@@ -226,6 +232,8 @@ def market(root: Path, query: str = "") -> list[Row]:
 def selection(root: Path, query: str, kind: str) -> list[Row]:
     if kind not in ("", "observer", "driver", "method", "template"):
         raise ValueError("Unknown category")
+    from .pack_author import STARTERS
+
     rows = market(root, query)
     if kind == "template":
         return [
@@ -236,6 +244,9 @@ def selection(root: Path, query: str, kind: str) -> list[Row]:
                 plan=r["plan"],
                 available=r["dependency_present"] is not False and r.get("compatible", True),
                 draft=["trace-plan", r["plan"]["kind"], "<limit>"],
+                scaffold=["plugins", "scaffold", "<folder>", "--starter", r["id"]]
+                if r["id"] in STARTERS
+                else None,
                 requires=["reference", "candidate", "limit", "operator_review"],
                 execution="NOT_RUN",
             )
@@ -276,24 +287,31 @@ def plugins(
     project: Path | None = None,
     kind: str = "",
     lockfile: Path | None = None,
+    starter: str = "",
+    bundle_file: Path | None = None,
+    digest: str = "",
 ) -> None:
     """Search capabilities with search [terms].
 
     Search by --kind observer, driver, method or template. Lock or verify with --lockfile.
     Use scaffold NEW_FOLDER or validate FOLDER for data-only check packs.
+    Choose --starter METHOD for scaffold. Bundle FOLDER --bundle-file NEW_FILE exports rules.
+    Import NEW_FOLDER --bundle-file FILE previews. Verify rules before adding --digest.
     List, doctor, install, disable, enable, remove or rollback bundled observers.
     """
     from .capability_catalog import describe
     from .connection import selected
 
     try:
-        if action in ("scaffold", "validate"):
+        if action in ("scaffold", "validate", "bundle", "import"):
             from .pack_author import command
 
             if any((connection, project, kind, version, preview, lockfile)):
                 raise ValueError("Only a package directory is supported")
-            command(action, name)
+            command(action, name, starter, bundle_file, digest)
             return
+        if starter or digest or bundle_file:
+            raise ValueError("Only available for local check packs")
         root = selected(connection, project).bound_project()
         if action in ("lock", "verify"):
             if not lockfile or version is not None or preview:
@@ -349,6 +367,10 @@ def plugins(
             return
         typer.echo(json.dumps(manage(root, action, name, version, preview=preview)))
     except ERRORS as exc:
+        if action in ("bundle", "import"):
+            raise typer.BadParameter(
+                "Check bundle format, supported methods, digest and new destination."
+            ) from exc
         if action in ("scaffold", "validate"):
             raise typer.BadParameter(
                 "Scaffold needs a new folder. Check testos-checks.json, versions and baselines."

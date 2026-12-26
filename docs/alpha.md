@@ -4,6 +4,15 @@
 
 ## alpha.4 本地候选的审核入口
 
+想直接试用中断恢复检查，在便携目录打开终端，选一个尚不存在的示例目录。以下命令只生成示例和本机连接，不会修改任何已运行的数据库。
+
+```text
+testos.cmd plugins scaffold my-check --starter recovery_trace
+testos.cmd setup --quick --project my-check --client codex
+```
+
+将 profiles 中的配置提供给助手，也可选择 workbuddy 或 openclaw。让助手先 inspect_project，按 focus 和 guide.pack 提出本机核验计划。用 `testos.cmd review-next --project my-check` 查看三种断连位置、策略和授权范围。批准后让助手调用 inspect_test、run_test、test_result。示例故意没有启用原子写和去重，应该被拦截。要验证不同策略，在示例 observation-1.json 中将 atomic、deduplicate、retry 全部设为 true，要求助手 propose_retest，再审核、复测。这里只验证给定写入策略。接入实际业务数据时请使用独立采集并审核的记录。MuJoCo 3.3.7 为开发环境可选依赖，未包含在本便携包中。
+
 - 连接项目后，在便携包目录运行 `testos.cmd plugins search` 浏览本机能力，后面可以加 `仿真`、`幂等` 或 `kafka` 筛选。扩展中心的 Quality Toolkit 提供三个工作流模板。模板不包含目标和授权。
 - `testos.cmd handoff` 查看下一步。为助手单独生成配置可用 `testos.cmd handoff --role planner --out <新目录>`。四个角色依次为 planner、runner、repair、reviewer。每次新授权后再给下一位助手生成配置。不同角色共用同一个项目连接。它们约束工具，无法隔离能直接读写同一本机账户文件的其他程序。
 - 离线检查仅比较本机合成记录，不连接机器人。独立基准放在 reference.json，候选记录放在 trace.json。新项目用 `testos.cmd trace-plan motion 0` 创建草案。单位为毫米，幂等或接口结构检查将 motion 换成 idempotency 或 api_shape，阈值必须为零。让助手用 trace 提案，再按下文审核。不要用同一候选输出生成基准。

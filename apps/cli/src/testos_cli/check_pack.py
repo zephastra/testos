@@ -63,17 +63,54 @@ def revision(pack: CheckPack) -> str:
     return fingerprint(pack.model_dump())
 
 
+class Inventory(dict[str, bytes]):
+    """A single scan snapshot. Never reuse its graph across scans or approvals."""
+
+    graph: tuple[dict[str, list[str]], set[str]] | None = None
+    truncated = False
+
+
 def inventory(root: Path, pack: CheckPack) -> dict[str, bytes]:
-    contents: dict[str, bytes] = {}
+    contents = Inventory()
     if any(c.sources for c in pack.checks):
-        scan(root, inventory=contents)
+        contents.truncated = bool(scan(root, inventory=contents)["truncated"])
     return contents
 
 
-def code_id(check: Check, files: dict[str, bytes]) -> str | None:
+def dependencies_for(check: Check, files: dict[str, bytes]) -> tuple[list[str], bool]:
+    """Keep explicit roots; trace statically resolved local imports without executing them."""
     if not check.sources:
+        return [], False
+    from .project_impact import WEB, dependencies
+
+    if any(src not in files for src in check.sources):
+        raise ValueError("Missing declared source")
+    if isinstance(files, Inventory):
+        if files.truncated:
+            raise ValueError("Incomplete dependency scan")
+        if files.graph is None:
+            files.graph = dependencies(files)
+        edges, uncertain = files.graph
+    else:
+        edges, uncertain = dependencies(files)
+    seen: set[str] = set()
+    stack = list(check.sources)
+    while stack:
+        path = stack.pop()
+        if path not in seen:
+            seen.add(path)
+            stack.extend(edges.get(path, []))
+    fallback = bool(uncertain & seen) or any(not p.endswith((".py", *WEB)) for p in seen)
+    if fallback:
+        seen.update(files)
+    return [*check.sources, *sorted(seen.difference(check.sources))], fallback
+
+
+def code_id(check: Check, files: dict[str, bytes]) -> str | None:
+    paths, _ = dependencies_for(check, files)
+    if not paths:
         return None
-    return fingerprint([(name, hashlib.sha256(files[name]).hexdigest()) for name in check.sources])
+    return fingerprint([(name, hashlib.sha256(files[name]).hexdigest()) for name in paths])
 
 
 def subject(root: Path, index: int, check: Check, files: dict[str, bytes]) -> tuple[Row, Row]:
@@ -88,6 +125,29 @@ def subject(root: Path, index: int, check: Check, files: dict[str, bytes]) -> tu
             raise ValueError("Regenerate observations against current sources")
         sample = sample["data"]
     return dict(sample=fingerprint(sample), code=code), sample
+
+
+def track(history: Row, asset: str, index: int) -> Row:
+    """Verified per-check history, including runs with a different subset of the same pack."""
+    counts = {"PASS": 0, "BLOCK": 0, "INCONCLUSIVE": 0}
+    failure = None
+    passed = None
+    reopened = 0
+    previous = None
+    for run in history.get("runs", []):
+        if run.get("pack") != asset or str(index) not in run["checks"]:
+            continue
+        outcome = run["checks"][str(index)]["gate"]
+        counts[outcome] += 1
+        if outcome == "BLOCK":
+            if previous == "PASS" and failure is not None:
+                reopened += 1
+            failure = run["receipt"]
+        if outcome == "PASS":
+            passed = run["receipt"]
+        if outcome != "INCONCLUSIVE":
+            previous = outcome
+    return dict(counts=counts, last_failure=failure, last_pass=passed, recurrences=reopened)
 
 
 def catalog(root: Path, history: Row) -> Row:
@@ -107,7 +167,13 @@ def catalog(root: Path, history: Row) -> Row:
     for i, c in enumerate(pack.checks, 1):
         row: Row = dict(index=i, method=c.method, required=c.required)
         latest = last.get(str(i))
+        row["memory"] = track(history, asset, i)
+        if latest:
+            row["prior"] = latest["gate"]
         try:
+            if c.sources:
+                closure, fallback = dependencies_for(c, files)
+                row.update(dependency_count=len(closure), conservative=fallback)
             if latest and latest["code"] != code_id(c, files):
                 row["source_changed"] = True
             current, _ = subject(root, i, c, files)
@@ -121,6 +187,20 @@ def catalog(root: Path, history: Row) -> Row:
 
         except (ValueError, KeyError, OSError, TypeError, RecursionError, OverflowError):
             row.update(observed=False, refresh_evidence=True)
+            if c.sources and latest and "dependency_count" not in row:
+                row["dependency_unknown"] = True
+        row["reasons"] = [
+            reason
+            for flag, reason in (
+                (c.required, "required"),
+                (latest is None, "unverified"),
+                (row.get("changed"), "new_observation"),
+                (row.get("source_changed"), "source_change"),
+                (row.get("prior") in ("BLOCK", "INCONCLUSIVE"), "prior_unresolved"),
+                (row["memory"]["recurrences"], "recurring_failure"),
+            )
+            if flag
+        ]
         options.append(row)
     return dict(asset=asset, checks=options, execution="NOT_RUN")
 

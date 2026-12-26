@@ -156,6 +156,10 @@ def show_scope(review: Row, details: bool) -> None:
         typer.echo("本机核验选中记录。请确认独立基准、观测来源和未选项，不推断其他范围。")
         for rule in review["criteria"]["rules"]:
             i = rule["index"]
+            if rule["method"] in ("route_trace", "mujoco_trace", "sweep_trace"):
+                typer.echo("仅在本机运行 MuJoCo，不连接设备。")
+            if rule["method"] == "recovery_trace":
+                typer.echo("仅在临时 SQLite 副本模拟断连和重试，结束后清理。")
             typer.echo(
                 f"#{i} · observation-{i}.json · "
                 + json.dumps(review["review"]["checks"][i - 1], ensure_ascii=False)
@@ -164,7 +168,9 @@ def show_scope(review: Row, details: bool) -> None:
         omitted = [i for i in range(1, len(review["review"]["checks"]) + 1) if i not in selected]
         typer.echo(f"本次不核验 {omitted}")
     elif review.get("format") == "trace-check/1":
-        if review["criteria"]["plan"]["kind"] in ("mujoco", "sweep"):
+        if review["criteria"]["plan"]["kind"] == "recovery":
+            typer.echo("仅在临时 SQLite 副本模拟断连和重试，结束后清理。")
+        elif review["criteria"]["plan"]["kind"] in ("mujoco", "sweep", "route"):
             typer.echo("仅在本机 MuJoCo 物理仿真中重复两次，不会连接设备。")
         else:
             typer.echo(

@@ -9,7 +9,7 @@ import random
 from pathlib import Path
 from types import ModuleType
 
-from pydantic import Field
+from pydantic import Field, model_validator
 
 from .project_scan import fingerprint
 from .trace_check import Row, Strict
@@ -82,13 +82,62 @@ def pin() -> str:
     )
 
 
+class Region(Strict):
+    x_mm: int = Field(ge=-5000, le=5000)
+    y_mm: int = Field(ge=-5000, le=5000)
+    radius_mm: int = Field(ge=10, le=500)
+
+
+class Barrier(Region):
+    end_x_mm: int = Field(ge=-5000, le=5000)
+    end_y_mm: int = Field(ge=-5000, le=5000)
+
+    def at(self, phase: float) -> tuple[float, float]:
+        return (
+            self.x_mm + (self.end_x_mm - self.x_mm) * phase,
+            self.y_mm + (self.end_y_mm - self.y_mm) * phase,
+        )
+
+
+class Checkpoint(Region):
+    deadline: int = Field(gt=0, le=1000)
+
+
+class Course(Arena):
+    barriers: list[Barrier] = Field(min_length=1, max_length=6)
+    checkpoints: list[Checkpoint] = Field(min_length=1, max_length=12)
+    mass_g: int = Field(ge=250, le=5000)
+
+    @model_validator(mode="after")
+    def order(self) -> Course:
+        deadlines = [c.deadline for c in self.checkpoints]
+        if deadlines != sorted(set(deadlines)) or deadlines[-1] > self.ticks:
+            raise ValueError("Use increasing checkpoint deadlines")
+        for b in self.barriers:
+            if (
+                math.hypot(b.end_x_mm - self.target_x_mm, b.end_y_mm - self.target_y_mm)
+                <= 50 + b.radius_mm
+            ):
+                raise ValueError("Target obstructed at end")
+        return self
+
+
 def simulate(arena: Arena, program: Program) -> Row:
     mj = runtime()
+    barriers = arena.barriers if isinstance(arena, Course) else []
+    gates = arena.checkpoints if isinstance(arena, Course) else []
+    mass = arena.mass_g / 1000 if isinstance(arena, Course) else 1
+    passed: list[int] = []
+    dynamic = "".join(
+        f'<body mocap="true" pos="{b.x_mm / 1000} {b.y_mm / 1000} 0">'
+        f'<geom type="sphere" size="{b.radius_mm / 1000}"/></body>'
+        for b in barriers
+    )
     world = f"""<mujoco><option timestep="0.01" gravity="0 0 0" integrator="Euler"/>
     <worldbody><geom type="sphere" size="{arena.radius_mm / 1000}"
         pos="{arena.obstacle_x_mm / 1000} {arena.obstacle_y_mm / 1000} 0"/>
-    <body><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/>
-    <geom type="sphere" size="0.05" mass="1"/></body></worldbody></mujoco>"""
+    {dynamic}<body><joint type="slide" axis="1 0 0"/><joint type="slide" axis="0 1 0"/>
+    <geom type="sphere" size="0.05" mass="{mass}"/></body></worldbody></mujoco>"""
     model = mj.MjModel.from_xml_string(world)
     data = mj.MjData(model)
     data.qpos[1] = random.Random(arena.seed).randint(-arena.jitter_mm, arena.jitter_mm) / 1000
@@ -101,13 +150,17 @@ def simulate(arena: Arena, program: Program) -> Row:
         <= arena.radius_mm + 50
     ):
         raise ValueError("Invalid world")
-    trace = []
+    trace: list[list[float]] = []
     contacts = peak = 0
     first = None
     for force in program.forces:
         data.qfrc_applied[:] = [force.x_mn / 1000, force.y_mn / 1000]
         for _ in range(force.ticks):
             x0, y0 = data.qpos * 1000
+            tick = len(trace) + 1
+            for j, b in enumerate(barriers):
+                bx, by = b.at(tick / arena.ticks)
+                data.mocap_pos[j, :2] = [bx / 1000, by / 1000]
             mj.mj_step(model, data)
             mj.mj_forward(model, data)
             x, y = data.qpos * 1000
@@ -118,6 +171,22 @@ def simulate(arena: Arena, program: Program) -> Row:
             ox, oy = arena.obstacle_x_mm - x0, arena.obstacle_y_mm - y0
             t = max(0.0, min(1.0, (ox * dx + oy * dy) / (dx * dx + dy * dy or 1.0)))
             hit = bool(data.ncon or math.hypot(ox - t * dx, oy - t * dy) <= arena.radius_mm + 50)
+            # Use relative displacement to catch two bodies crossing between ticks.
+            for b in barriers:
+                u, v = b.at((tick - 1) / arena.ticks)
+                end_x, end_y = b.at(tick / arena.ticks)
+                ax, ay = u - x0, v - y0
+                vx, vy = dx - (end_x - u), dy - (end_y - v)
+                f = max(0.0, min(1.0, (ax * vx + ay * vy) / (vx * vx + vy * vy or 1.0)))
+                if math.hypot(ax - f * vx, ay - f * vy) <= b.radius_mm + 50:
+                    hit = True
+            if len(passed) < len(gates):
+                gate = gates[len(passed)]
+                if (
+                    tick <= gate.deadline
+                    and math.hypot(x - gate.x_mm, y - gate.y_mm) <= gate.radius_mm
+                ):
+                    passed.append(tick)
             trace.append([float(x), float(y), float(speed), hit])
             if hit:
                 contacts += 1
@@ -125,6 +194,15 @@ def simulate(arena: Arena, program: Program) -> Row:
     if any(w.number for w in data.warning) or not math.isclose(data.time, arena.ticks * 0.01):
         raise ValueError("Invalid simulation")
     return dict(
+        **(
+            dict(
+                checkpoint_ticks=passed,
+                required_checkpoints=len(gates),
+                deadlines=[gate.deadline for gate in gates],
+            )
+            if gates
+            else {}
+        ),
         trajectory=fingerprint(trace),
         contacts=contacts,
         first_contact_tick=first,
@@ -138,7 +216,14 @@ def simulate(arena: Arena, program: Program) -> Row:
 
 
 def observe(reference: Row, candidate: Row, limit: int) -> Row:
-    arena = Arena.model_validate(reference)
+    return replay(Arena.model_validate(reference), candidate, limit)
+
+
+def route(reference: Row, candidate: Row, limit: int) -> Row:
+    return replay(Course.model_validate(reference), candidate, limit)
+
+
+def replay(arena: Arena, candidate: Row, limit: int) -> Row:
     program = Program.model_validate(candidate)
     if sum(f.ticks for f in program.forces) != arena.ticks:
         return {"complete": False}

@@ -46,3 +46,10 @@ class CheckPack(Data):
         ):
             raise ValueError("Choose distinct observed indexes")
         return [i for i, check in enumerate(self.checks, 1) if check.required or i in requested]
+
+
+class Bundle(Data):
+    """Portable contract only. No observations, history, code, grants or executable hooks."""
+
+    format: Literal["testos-bundle/1"]
+    pack: CheckPack

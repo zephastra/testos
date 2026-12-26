@@ -33,14 +33,24 @@ def contract(item: Capability) -> dict[str, Any]:
             "rss threads handles",
             "close_handle",
         )
+    if name == "recovery_trace":
+        return describe(
+            "independent_reference strategy cuts",
+            "read_files create_temp_db",
+            "isolated_sqlite",
+            "checkpoint balance events cleanup",
+            "discard_copy",
+        )
     if name.endswith("_trace"):
         return describe(
             "independent_reference candidate limit",
             "read_files",
-            "local_compute" if name in {"mujoco_trace", "sweep_trace"} else "read_only",
+            "local_compute"
+            if name in {"mujoco_trace", "sweep_trace", "route_trace"}
+            else "read_only",
             name + " measurements receipt",
             "fresh_world"
-            if name in {"motion_trace", "mujoco_trace", "sweep_trace"}
+            if name in {"motion_trace", "mujoco_trace", "sweep_trace", "route_trace"}
             else "no_changes",
         )
     if item.kind == "observer":

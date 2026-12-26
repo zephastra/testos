@@ -111,7 +111,9 @@ def guide(link: Connection, inventory: Row, memory: Row) -> Row:
             or (c["observed"] and "prior" not in c)
             or c.get("changed")
             or c.get("source_changed")
+            or c.get("dependency_unknown")
             or c.get("prior") in ("BLOCK", "INCONCLUSIVE")
+            or c["memory"]["recurrences"]
         ]
         priority = priority or [c["index"] for c in options_pack]
         needs = ["operator_approval"]
@@ -144,6 +146,43 @@ def guide(link: Connection, inventory: Row, memory: Row) -> Row:
         previous_unverified=memory["unverified"],
         execution="NOT_RUN",
         next_step="Choose a relevant proposal, resolve missing evidence, then review locally.",
+    )
+
+
+def focus(info: Row, state: str) -> Row:
+    """Select a safe next action without selecting the user's test goal."""
+    guide = info["guide"]
+    history = info["history"]
+    pack = guide["pack"]
+    checks = pack.get("checks", [])
+    refresh = [item["index"] for item in checks if item.get("refresh_evidence")]
+    goal = next(
+        (c["arguments"] for c in guide["choices"] if c["arguments"].get("objective") == "pack"),
+        None,
+    )
+    action = "choose_scope"
+    if pack.get("missing"):
+        action = "repair_manifest"
+    elif goal and set(refresh).intersection(goal["operations"]):
+        action = "refresh_observations"
+    elif goal:
+        action = "propose_selected_checks"
+    if state == "AVAILABLE":
+        action = "inspect_approval"
+    elif state == "COMPLETED":
+        if action not in ("refresh_observations", "repair_manifest"):
+            action = "read_result"
+    elif state != "NEEDS_APPROVAL":
+        action = "operator_review"
+    return dict(
+        action=action,
+        unverified=history["unverified"],
+        verified=history["verified"],
+        refresh=refresh,
+        prior_failures=[x["index"] for x in checks if x["memory"]["last_failure"]],
+        impacted=[x["index"] for x in checks if x.get("changed") or x.get("source_changed")],
+        proposal=goal if action == "propose_selected_checks" else None,
+        execution="NOT_RUN",
     )
 
 

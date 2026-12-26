@@ -2,6 +2,35 @@
 
 操作员在客户端之外批准一次测试。使用可信的本地环境，保护配置和凭据目录，助手不应获得审批终端、测试基准或记录目录的写权限。另见[JSON、CSV、受限 GET 与隔离脚本](extensions.md#data-agent)。
 
+<a id="project-focus"></a>
+
+## 让助手按项目变化选测
+
+`setup --quick` 和 `inspect_project` 返回 focus。先看 action，再根据 guide.pack.checks 中的 reasons 和 memory 选择编号。prior_failures 是曾经失败的项，impacted 是已观察到输入或关联源码变化的项，refresh 表示需要重采。未核实的回执单列。已授权或有结果时先检查当前任务。建议不能代替授权，返回 NOT_RUN 不代表通过。
+
+每项历史按同一份清单与编号归集。可跨不同选测组合核对失败、通过、上次回执和失败后通过又失败的次数。清单变化后旧回执仍可读，不直接替新规则背书。sources 声明入口文件后，Python 及 JS/TS 静态本地导入会纳入修订摘要。无法确定的动态引用和不支持的语言会扩大到已扫描文件。超出扫描上限须缩小项目范围重采。不会执行被测项目的代码，无法保证扫描未纳入的服务或配置不受影响。
+
+### 本机扩展目录与检查包
+
+```text
+testos plugins search recovery --kind template --project .
+testos plugins scaffold new-checks --starter recovery_trace
+testos plugins validate new-checks
+testos plugins bundle new-checks --bundle-file rules.json
+testos plugins import review-copy --bundle-file rules.json
+testos plugins import review-copy --bundle-file rules.json --digest <审核后的摘要>
+```
+
+先通过 setup 建立搜索所用的项目连接。也可使用 transfer_trace、route_trace 作为 starter。模板带故障候选，便于核对检测效果。SDK 的 CheckPack、Bundle 类型在 testos_driver_sdk.check_pack。导出只包含清单，可含预期值和源码相对路径，分享前检查内容。不得携带账号或敏感业务值。导入先预览，再检查文件内容、来源与预期，核实摘要后只写入新目录。摘要用于绑定审核内容，不能证明作者身份。导入后需自己提供独立观测并重新审批。不会加载脚本或复用任何授权。
+
+| 方法 | 最小输入 | 核验范围 |
+| --- | --- | --- |
+| transfer_trace | 基准 opening 和 transfers。候选 closed、before、after 与 entries | 按 op 关联每笔借贷与账户，精确核对期初、期末、重复、遗漏和守恒。数值使用统一最小单位的整数，limit 为 0。 |
+| recovery_trace | 同样的基准加 cuts 数组。候选策略 atomic、deduplicate、retry | 每个注入点新建临时 SQLite 库，在扣减后、提交前或提交后未获确认时关闭连接，独立重连验库再检查重试结果。最多 12 笔操作、8 个故障点，limit 为 0。只验证指定策略模型。 |
+| route_trace | MuJoCo 场景另加 mass_g、barriers 和 checkpoints。候选 forces | 1 到 6 个随时间直线移动的障碍，1 到 12 个按顺序限时到达的途经点，逐步检查相对运动、碰撞、限速与停车。limit 为终点容差（毫米），需 MuJoCo 3.3.7。 |
+
+在已有单项计划的项目中也可按 `testos trace-plan recovery 0 --project .` 的格式创建新草案，需先准备独立 reference.json 和候选 trace.json。未给出真实系统访问权限时，任何检查都不会向实际数据库注入故障。
+
 <a id="local-pack"></a>
 
 ## 从现有能力组合项目检查
