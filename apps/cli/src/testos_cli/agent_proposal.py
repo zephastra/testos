@@ -63,6 +63,7 @@ PROPOSAL = dict(
         operations=dict(
             type="array", minItems=1, maxItems=8, items=dict(type="integer", minimum=1, maximum=32)
         ),
+        recipe=dict(type="string", minLength=2, maxLength=8192),
         asset=dict(type="string", minLength=64, maxLength=64, pattern="^[0-9a-f]{64}$"),
     ),
 )
@@ -341,13 +342,19 @@ def selection(
     parallel_step: int | None = None,
     rule: int | None = None,
     target: int | None = None,
+    recipe: str | None = None,
 ) -> tuple[Row, Row]:
     """Resolve only the local operator's reviewed origin. Never expose routes over stdio."""
     root = link.bound_project()
     step = get_step
     if (
-        (rule is not None and objective != "requirement")
-        or (asset is not None and objective not in {"regression", "reuse", "interact", "expand"})
+        (recipe is not None and (objective != "journey" or asset is None))
+        or (rule is not None and objective != "requirement")
+        or (
+            asset is not None
+            and recipe is None
+            and objective not in {"regression", "reuse", "interact", "expand"}
+        )
         or (target is not None and objective != "examples")
         or (operations is not None and objective not in ("flow", "sequence", "interact", "expand"))
         or (parallel_step is not None and objective != "sequence")
@@ -361,10 +368,34 @@ def selection(
         from .monitors import proposal as monitor_proposal
 
         return monitor_proposal(root, cast(Mode, objective))
+    if objective == "trace":
+        from .trace_check import Limits, perform
+
+        path = root / "testos.json"
+        try:
+            plan = Limits.model_validate(read(path))
+            preview = perform(path, link.root / "preview", None, None, None)
+        except agent_kit.ERRORS:
+            return dict(
+                objective=objective,
+                status="NEEDS_INPUT",
+                missing=["operator_trace_plan_and_files"],
+                execution="NOT_RUN",
+                release="UNDECIDED",
+            ), {}
+        return dict(
+            objective=objective,
+            status="DRAFT",
+            missing=[],
+            kind=plan.kind,
+            scope=preview["digest"],
+            execution="NOT_RUN",
+            release="UNDECIDED",
+        ), plan.model_dump()
     if objective == "journey":
         from .journey import proposed
 
-        return proposed(link)[0], {}
+        return proposed(link, recipe, asset)[0], {}
     if objective == "contract":
         from .rule_check import propose as contract_proposal
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import xml.etree.ElementTree as xml
 from pathlib import Path
 
@@ -13,6 +14,10 @@ from . import agent_kit, connection
 
 def junit_summary(gate: str, receipt: str = "") -> str:
     """One XML test per approved run, with no project paths, inputs or response data."""
+    if not isinstance(receipt, str) or not re.fullmatch("[0-9a-f]{64}", receipt):
+        receipt = ""
+        if gate == "PASS":
+            gate = "INCONCLUSIVE"
     failed = gate == "BLOCK"
     incomplete = not failed and gate != "PASS"
     suite = xml.Element(
@@ -60,7 +65,9 @@ def ci_check(
         if current.inspect()["state"] != "AVAILABLE":
             raise ValueError("Not available")
         report = current.run(require_fresh=True)
-        if report["state"] != "COMPLETED":
+        if report["state"] != "COMPLETED" or not re.fullmatch(
+            "[0-9a-f]{64}", report.get("receipt", "")
+        ):
             raise ValueError("Missing receipt")
         typer.echo(
             junit_summary(report["gate"], report["receipt"])

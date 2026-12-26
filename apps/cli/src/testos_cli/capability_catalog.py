@@ -20,6 +20,7 @@ def registry() -> CapabilityRegistry:
         file_checks,
         monitors,
         mysql_reader,
+        offline_methods,
         postgres_reader,
         queue_method,
         redis_reader,
@@ -58,16 +59,21 @@ def registry() -> CapabilityRegistry:
         "sqlite": "state",
         "postgresql_projection": None,
         "mysql_projection": None,
-        "latency_trace": None,
-        "queue_trace": None,
-        "sequence_trace": None,
-        "process_trace": None,
+        "latency_trace": "trace",
+        "queue_trace": "trace",
+        "sequence_trace": "trace",
+        "process_trace": "trace",
         "overlap": "state",
         "repeated_state": "state",
         "response_records": None,
     }
     aliases = {"json-records": "json", "csv-export": "csv"}
     return CapabilityRegistry(
+        Capability("motion_trace", "method", "1", "trace", lambda: offline_methods.motion),
+        Capability(
+            "idempotency_trace", "method", "1", "trace", lambda: offline_methods.idempotency
+        ),
+        Capability("api_shape_trace", "method", "1", "trace", lambda: offline_methods.api_shape),
         Capability(
             "schemathesis_samples",
             "method",
@@ -212,6 +218,15 @@ def suggestions(
         )
         obj["basis"].append(basis)
 
+    from .local_retest import read
+    from .state_check import ERRORS
+    from .trace_check import Limits
+
+    try:
+        trace = Limits.model_validate(read(root / "testos.json"))
+        add("trace", trace.kind + "_trace")
+    except ERRORS:
+        pass
     if history["regressions"]:
         add("regression", "verified_failure_and_retest")
     if inventory["tests"]:

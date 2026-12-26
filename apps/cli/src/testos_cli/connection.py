@@ -185,6 +185,17 @@ def explain(report: Row) -> Row:
         if "difference" in report:
             category = "record_difference"
         elif "trace" in report:
+            trace = report["trace"]
+            if "collision_steps" in trace:
+                return dict(
+                    category="simulation_deviation",
+                    unrun=unrun,
+                    first_violation=trace["first_violation"],
+                )
+            if "inconsistent_results" in trace:
+                return dict(category="idempotency_mismatch", unrun=unrun)
+            if "removed" in trace:
+                return dict(category="api_shape_change", unrun=unrun)
             category = (
                 "out_of_order_delivery"
                 if report["trace"].get("reordered_streams")
@@ -292,12 +303,13 @@ class Connection:
         parallel_step: int | None = None,
         rule: int | None = None,
         target: int | None = None,
+        recipe: str | None = None,
     ) -> Row:
         from .agent_proposal import selection
 
-        return selection(self, objective, get_step, operations, asset, parallel_step, rule, target)[
-            0
-        ]
+        return selection(
+            self, objective, get_step, operations, asset, parallel_step, rule, target, recipe
+        )[0]
 
     def analyze_changes(self) -> Row:
         from .agent_memory import recommend
@@ -710,10 +722,10 @@ def recheck(
         ) from exc
 
 
-def link_serve(connection: Path, pin: str) -> None:
+def link_serve(connection: Path, pin: str, role: str = "", scope: str = "") -> None:
     """Start the stdio server pinned in a generated client profile."""
     try:
-        asyncio.run(agent_kit.serve(Connection(directory(connection), pin)))
+        asyncio.run(agent_kit.serve(Connection(directory(connection), pin), role=role, scope=scope))
     except ImportError as exc:
         raise typer.BadParameter("Install testos-cli[mcp]") from exc
     except agent_kit.ERRORS as exc:

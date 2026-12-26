@@ -49,10 +49,12 @@ def guide(link: Connection, inventory: Row, memory: Row) -> Row:
         if obj == "examples" and len(targets) == 1:
             args["target"] = targets[0]["target"]
         candidates.append(dict(arguments=args, basis=option["basis"], needs=option["needs"]))
+    from .inline_journey import catalog
     from .journey import guide as journey_guide
     from .rule_check import guide as contract_guide
 
     journey = journey_guide(link.bound_project())
+    journey["inline"] = catalog(link.bound_project())
     contract = contract_guide(link.bound_project())
     if not candidates and not contract["draft_present"] and not journey["draft_present"]:
         questions.append(

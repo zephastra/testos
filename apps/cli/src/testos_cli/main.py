@@ -11,6 +11,7 @@ import yaml
 from .accept import register_accept
 from .agent_commands import register_agent
 from .agent_guide import project_profile
+from .agent_handoff import handoff
 from .agent_kit import agent_kit, agent_retest, agent_serve
 from .agent_memory import history as agent_history
 from .agent_memory import regression as agent_regression
@@ -133,6 +134,7 @@ app.command("verify-journey")(verify_journey)
 app.command("review-plan")(review_plan)
 app.command("review-next")(review_next)
 app.command("project-profile")(project_profile)
+app.command("handoff")(handoff)
 app.command("ci-check")(ci_check)
 app.command("schema-samples")(schema_samples)
 app.command("project-history")(agent_history)

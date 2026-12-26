@@ -152,6 +152,64 @@ def manage(
         lock.rmdir()
 
 
+def market(root: Path, query: str = "") -> list[Row]:
+    """Search the host catalog without loading plugin code or opening a connection."""
+    from .capability_catalog import describe, registry
+
+    terms = query.casefold().split()
+    catalog = registry()
+    result = []
+    for item in describe(root):
+        name = item["id"]
+        spec = catalog.spec(name)
+        observer = item["kind"] == "observer" and spec.factory is not None
+        trace = name.endswith("_trace")
+        labels = {
+            "motion_trace": "robotics simulation trajectory collision 机器人 仿真 碰撞 轨迹",
+            "api_shape_trace": "openapi contract required fields 接口 契约 必填",
+            "idempotency_trace": "duplicate request replay commits 幂等 重复提交",
+            "latency_trace": "performance latency 性能 延迟",
+            "sequence_trace": "event order 消息 顺序",
+            "queue_trace": "delivery 队列 投递",
+            "process_trace": "stability memory 长稳 内存",
+        }
+        tags = labels.get(name, "")
+        text = " ".join(
+            [name, tags, item["kind"], item["objective"] or "", item["installation"]]
+        ).casefold()
+        if not all(t in text for t in terms):
+            continue
+        data = dict(
+            **item,
+            source="bundled",
+            tags=tags,
+            installable=observer,
+            offline_trace=trace,
+            execution="NOT_RUN",
+        )
+        if observer:
+            data["manifest"] = catalog.observer_manifest(name)
+            data["preview_action"] = {
+                "active": "disable",
+                "removed": "install",
+                "disabled": "enable",
+            }.get(item["installation"])
+        if trace:
+            data["plan"] = dict(
+                kind=name.removesuffix("_trace"),
+                format="trace-check/1",
+                unit={
+                    "motion_trace": "mm",
+                    "latency_trace": "percent",
+                    "process_trace": "bytes",
+                    "idempotency_trace": "zero",
+                    "api_shape_trace": "zero",
+                }.get(name, "ms"),
+            )
+        result.append(data)
+    return result
+
+
 def plugins(
     action: str = typer.Argument("list"),
     name: str = typer.Argument(""),
@@ -160,12 +218,20 @@ def plugins(
     preview: bool = False,
     project: Path | None = None,
 ) -> None:
-    """list, doctor, install, disable, enable, remove or rollback a bundled observer."""
+    """Search capabilities with search [terms].
+
+    List, doctor, install, disable, enable, remove or rollback bundled observers.
+    """
     from .capability_catalog import describe
     from .connection import selected
 
     try:
         root = selected(connection, project).bound_project()
+        if action == "search":
+            if version is not None or preview:
+                raise ValueError("Search takes a query only")
+            typer.echo(json.dumps(market(root, name)))
+            return
         if action in {"list", "doctor"}:
             entries = [
                 e for e in describe(root) if e["id"] in bundled() and (not name or e["id"] == name)

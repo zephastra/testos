@@ -110,7 +110,7 @@ def location(report: Row) -> Row:
     detail = explain(report)
     output: Row = {
         k: detail[k]
-        for k in ("method", "category", "reason", "step", "failed_tables")
+        for k in ("method", "category", "reason", "step", "failed_tables", "first_violation")
         if k in detail
     }
     if "differences" in detail:
@@ -205,7 +205,11 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
             rules=key,
             gate=report["gate"],
             approved=str(session.auth.approved_at),
-            methods=session.ticket.get("methods", [record["format"]]),
+            methods=(
+                [record["criteria"]["plan"]["kind"] + "_trace"]
+                if record["format"] == "trace-check/1"
+                else session.ticket.get("methods", [record["format"]])
+            ),
             category=explain(report)["category"] if report["gate"] != "PASS" else "passed",
         )
         if record["format"] == "agent-plan/10":
@@ -347,6 +351,20 @@ def recommend(link: Connection, changes: Row) -> Row:
                     reason = "uncertain_impact" if not basis.sources else "no_proven_dependency"
             except (*agent_kit.ERRORS, ImportError, AttributeError, IndexError):
                 reason = "scope_changed"
+        elif src.ticket["format"] == "trace-check/1":
+            from .trace_check import perform
+
+            try:
+                original = read(src.folder / "approval.json")
+                live = perform(Path(src.ticket["plan"]), src.folder, None, None, None)
+                if original["criteria"] != live["criteria"]:
+                    reason = "scope_changed"
+                elif original["subject"] != live["subject"]:
+                    reason = "changed_trace"
+                else:
+                    reason = "no_proven_dependency"
+            except agent_kit.ERRORS:
+                reason = "scope_changed"
         elif "contract" in methods:
             from .rule_check import Rule, bind
 
@@ -381,6 +399,7 @@ def recommend(link: Connection, changes: Row) -> Row:
     priority = [
         "changed_journey_source",
         "changed_rule_target",
+        "changed_trace",
         "scope_changed",
         "prior_project_failure",
         "changed_dependencies",

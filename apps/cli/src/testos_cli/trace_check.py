@@ -21,13 +21,15 @@ class Strict(BaseModel):
 
 class Limits(Strict):
     format: Literal["trace-check/1"]
-    kind: Literal["queue", "process", "latency", "sequence"]
+    kind: Literal["queue", "process", "latency", "sequence", "motion", "idempotency", "api_shape"]
     reference: str
     candidate: str
     limit: int = Field(ge=0, le=10**9)
 
     @model_validator(mode="after")
     def names(self) -> "Limits":
+        if self.kind in ("api_shape", "idempotency") and self.limit:
+            raise ValueError("A zero limit is required")
         if self.reference.casefold() == self.candidate.casefold() or any(
             not re.fullmatch("[A-Za-z0-9_-]{1,72}[.]json", s)
             for s in (self.reference, self.candidate)
@@ -109,6 +111,16 @@ class Latency(Strict):
 
 
 def observe(plan: Limits, reference: Row, candidate: Row) -> Row:
+    if plan.kind in ("motion", "idempotency", "api_shape"):
+        from .capability_catalog import registry
+
+        try:
+            facts: Row = registry().resolve(plan.kind + "_trace", "method")(
+                reference, candidate, plan.limit
+            )
+            return facts
+        except (ValueError, KeyError, TypeError, IndexError, AttributeError):
+            return {"complete": False}
     if plan.kind in ("queue", "sequence"):
         order: Row = {}
         if plan.kind == "sequence":
@@ -174,6 +186,10 @@ def observe(plan: Limits, reference: Row, candidate: Row) -> Row:
 def verdict(plan: Limits, facts: Row) -> str:
     if facts["complete"] is not True:
         return "INCONCLUSIVE"
+    if plan.kind in ("motion", "idempotency", "api_shape"):
+        from .offline_methods import judge
+
+        return judge(plan.kind, facts, plan.limit)
     if plan.kind in ("queue", "sequence"):
         if plan.kind == "sequence" and facts["reordered_streams"] != 0:
             return "BLOCK"
@@ -227,6 +243,14 @@ def perform(
     criteria = dict(
         root=fingerprint(str(root)), plan=scope.model_dump(), reference=fingerprint(reference)
     )
+    if scope.kind in ("motion", "idempotency", "api_shape"):
+        import hashlib
+
+        from . import offline_methods
+
+        criteria["method"] = fingerprint(
+            [scope.kind, hashlib.sha256(Path(offline_methods.__file__).read_bytes()).hexdigest()]
+        )
     if previous and previous_sha and verified(previous, previous_sha)["criteria"] != criteria:
         raise ValueError("Changed trace criteria")
     binding = dict(
@@ -257,7 +281,7 @@ def trace_plan(
     reference: str = "reference.json",
     candidate: str = "trace.json",
 ) -> None:
-    """Draft queue/sequence (ms), process (RSS bytes) or latency (max increase %) checks."""
+    """Draft trace checks. Motion uses mm. Set 0 for idempotency and api_shape."""
     from .connection import operator
 
     try:

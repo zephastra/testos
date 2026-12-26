@@ -261,12 +261,20 @@ def bind(root: Path, basis: Basis, flow: managed_sequence.Sequence) -> Row:
     return result
 
 
-def proposed(link: Connection) -> tuple[Row, Basis | None]:
+def proposed(
+    link: Connection, recipe: str | None = None, asset: str | None = None
+) -> tuple[Row, Basis | None]:
     root = link.bound_project()
     reply: Row = dict(objective="journey", execution="NOT_RUN", release="UNDECIDED", missing=[])
     missing = "public_journey_draft"
     try:
-        raw = read(root / FILE)
+        if recipe is None:
+            raw = read(root / FILE)
+        else:
+            from .inline_journey import expand
+
+            missing = "inline_recipe_or_catalog"
+            raw = expand(root, recipe, asset)
         content = json.dumps(raw, ensure_ascii=False)
         if len(content) > 24000 or PRIVATE.search(content):
             raise ValueError("Public drafts only")
@@ -318,8 +326,10 @@ def proposed(link: Connection) -> tuple[Row, Basis | None]:
     ), basis
 
 
-def complete(link: Connection, reply: Row) -> Row:
-    result, basis = proposed(link)
+def complete(
+    link: Connection, reply: Row, recipe: str | None = None, asset: str | None = None
+) -> Row:
+    result, basis = proposed(link, recipe, asset)
     if result != reply or not basis:
         raise ValueError("Refresh the journey proposal")
     root = link.project

@@ -31,6 +31,9 @@ def remember(link: connection.Connection, tool: str, args: Row, result: Row, aud
         return
     if tool == "propose_retest" and "original" not in result:
         return
+    if "recipe" in args and result.get("status") != "DRAFT":
+        # Invalidate an earlier pending suggestion without persisting rejected input.
+        args = {}
     temp = link.root / (uuid4().hex + ".tmp")
     write(
         temp,
@@ -102,7 +105,9 @@ def complete(link: connection.Connection, request: Row, reply: Row) -> Row:
     if objective == "journey":
         from .journey import complete as complete_journey
 
-        return complete_journey(link, reply)
+        return complete_journey(
+            link, reply, request["args"].get("recipe"), request["args"].get("asset")
+        )
     if objective == "contract":
         raise ValueError("Complete the local rule proposal first")
     if objective == "examples":
@@ -147,7 +152,10 @@ def show_scope(review: Row, details: bool) -> None:
     spec = review.get("spec", {})
     flow = spec.get("flow") or spec.get("sequence")
     typer.echo("\n本次执行范围")
-    if contract := spec.get("contract"):
+    if review.get("format") == "trace-check/1":
+        typer.echo("仅比较本机文件。请核对独立基准、候选记录与阈值。不会连接设备或调用外部接口。")
+        typer.echo(json.dumps(review["criteria"], ensure_ascii=False, indent=2))
+    elif contract := spec.get("contract"):
         typer.echo("请独立确认原始需求和预期。仅核对下列范围，不能证明整个项目正确。")
         typer.echo(json.dumps(contract, ensure_ascii=False, indent=2))
         if contract["check"]["kind"] == "count":
@@ -199,6 +207,11 @@ def show_scope(review: Row, details: bool) -> None:
     elif flow:
         basis = spec.get("journey")
         if basis:
+            writes = sum(step["method"] != "GET" for step in flow["steps"])
+            checks = sum(len(step["effects"]) for step in flow["steps"])
+            typer.echo(
+                f"审核摘要 · {len(flow['steps'])} 步 · {writes} 个写步骤 · {checks} 项数据变化"
+            )
             typer.echo(f"独立需求  {basis['document']} · 第 {basis['line']} 行")
             typer.echo(basis["quote"])
             if basis["sources"]:
@@ -306,6 +319,7 @@ def review_next(
             retry = True
         else:
             if not plan and reply["objective"] in {
+                "trace",
                 "changes",
                 "requirement",
                 "rabbitmq",
@@ -340,6 +354,8 @@ def review_next(
         if not retry and reply["objective"] in ("changes", "requirement"):
             if verification["subject"]["suite"] != reply["scope"]:
                 raise ValueError("Changed test selection")
+        if not retry and reply["objective"] == "trace" and verification["digest"] != reply["scope"]:
+            raise ValueError("Trace changed")
         if not retry and reply["objective"] == "contract":
             if (
                 fingerprint(

@@ -84,6 +84,8 @@ jobs:
         run: uv run mypy packages apps drivers testing
       - name: Test
         run: uv run pytest
+      - name: Exercise installed CLI with a disposable offline trajectory and one-shot retest
+        run: uv run --no-sync python scripts/check-offline-handoff.py
       - name: Verify optional offline OpenAPI examples and local CI handoff
         run: |
           uv run --no-sync --with "schemathesis==4.36.5" python -m pytest -q \

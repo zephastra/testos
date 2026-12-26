@@ -269,7 +269,13 @@ class Session:
         return self.result()
 
 
-async def serve(session: "Session | Connection") -> None:
+async def serve(session: "Session | Connection", *, role: str = "", scope: str = "") -> None:
+    from . import agent_handoff
+
+    if role or scope:
+        if isinstance(session, Session):
+            raise ValueError("Connection required")
+        agent_handoff.validate(session, role, scope)
     from mcp import types
     from mcp.server import Server
     from mcp.server.stdio import stdio_server
@@ -299,7 +305,8 @@ async def serve(session: "Session | Connection") -> None:
         )
         descriptions["propose_test_plan"] = (
             "Choose an objective and optionally an observed GET number from the user's goal. "
-            "For multi-step API writes follow inspect_project.guide.journey and propose journey. "
+            "For multi-step API writes follow inspect_project.guide.journey. Prefer its inline "
+            "recipe with a catalog asset for numeric examples without a draft file. "
             "For a documented behavior use inspect_project.guide.contract to draft public "
             "testos-rule.json in the workspace, then propose objective contract. "
             "Use inspect_project.guide choices. Use examples with a target index to propose "
@@ -308,6 +315,8 @@ async def serve(session: "Session | Connection") -> None:
             "Use flow to inspect an API catalog, then choose ordered operation numbers. "
             "Use websocket, mongodb or docker for one approved local observation. "
             "Use rabbitmq for queue counters or kafka for one partition and optional lag. "
+            "Use trace for an operator's local trace-check plan, including offline motion, "
+            "API shapes and idempotency. "
             "Use queue for a configured Redis completion log or eventual for a state change. "
             "For live PostgreSQL/MySQL or concurrent writes use sequence. Read its catalog "
             "and candidates, choose operations and optionally a 1-based parallel_step "
@@ -325,6 +334,10 @@ async def serve(session: "Session | Connection") -> None:
         descriptions[TOOL] = (
             "Inspect the active test first. Run that one approval or return its receipt."
         )
+    if role:
+        allowed = agent_handoff.TOOLS[role]
+        descriptions = {k: v for k, v in descriptions.items() if k in allowed}
+        handlers = {k: v for k, v in handlers.items() if k in allowed}
     reads = (
         Reads(session.root, handlers, limit=8)
         if isinstance(session, Session)
@@ -349,12 +362,16 @@ async def serve(session: "Session | Connection") -> None:
     def invoke(name: str, arguments: Row) -> Row:
         # A cancelled stdio request must not unlock a still-running worker.
         with lock:
+            if role and not isinstance(session, Session):
+                agent_handoff.validate(session, role, scope)
             if name == TOOL:
                 return session.run()
             result = reads.read(name, arguments)
             if not isinstance(session, Session) and name in {"propose_test_plan", "propose_retest"}:
                 from .agent_review import remember
 
+                if role:
+                    agent_handoff.validate(session, role, scope)
                 remember(session, name, arguments, result, reads.last_audit)
             return result
 
