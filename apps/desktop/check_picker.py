@@ -200,16 +200,20 @@ def run() -> None:
     if sys.platform != "win32":
         raise SystemExit("Only supported in Windows Sandbox")
     out.mkdir()
-    source = here / "project-example"
+    import runpy
+    runpy.run_path(str(Path(__file__).with_name("desk_samples.py")))["create"](out / "samples")
+    source = out / "samples" / "project-example"
     project = shutil.copytree(source, out / "订单 回归")
     with ZipFile(r"C:\TrialIn\alpha.zip") as package:
-        if package.read("TestOS/TestOS.exe") != (here / "TestOS.exe").read_bytes():
+        prefix = "TestOS/" if "TestOS/TestOS.exe" in package.namelist() else ""
+        if package.read(prefix + "TestOS.exe") != (here / "TestOS.exe").read_bytes():
             raise RuntimeError("Extracted EXE does not match the supplied archive")
-        for item in project.iterdir():
-            if not item.is_file() or item.read_bytes() != package.read(
-                "TestOS/project-example/" + item.name
-            ):
-                raise RuntimeError("Expected only the original test fixture")
+        if any(
+            name.removeprefix(prefix).split("/")[0]
+            in {"example", "mutation-example", "project-example"}
+            for name in package.namelist()
+        ):
+            raise RuntimeError("Unexpected developer fixture")
     env = dict(
         os.environ,
         WEBVIEW2_USER_DATA_FOLDER=str(out / "profile"),
@@ -253,7 +257,7 @@ def run() -> None:
     # A new process must be able to open the exact, originally approved plan again.
     def read(op: str, **kw: str) -> dict[str, Any]:
         response = subprocess.run(
-            [here / "runtime/python.exe", "-I", "-B", "-X", "utf8", "-S", "bridge.py"],
+            [here / "runtime/python.exe", "-I", "-B", "-X", "utf8", "-S", "resources/bridge.py"],
             env=env,
             cwd=here,
             input=json.dumps(dict(op=op, **kw)).encode(),

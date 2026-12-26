@@ -12,27 +12,27 @@
 .project-methods .wf-logic textarea { min-height: 88px; resize: vertical; }
 .project-methods .wf-logic label { display: grid; gap: 6px; margin-block: 10px; }
 .project-methods .wf-logic :is(select,textarea) { width: 100%; min-width: 0; }
-.os-shell:has(.flow-space) {
+.os-shell:has(.flow-space):not(:has(.model-page)) {
   --os-rail-width: 60px;
 }
-.os-shell:has(.flow-space) .os-rail {
+.os-shell:has(.flow-space):not(:has(.model-page)) .os-rail {
   padding: 8px 6px;
   gap: 2px;
 }
-.os-shell:has(.flow-space) .os-rail > :is(a, button) {
+.os-shell:has(.flow-space):not(:has(.model-page)) .os-rail > :is(a, button) {
   justify-content: center;
   padding: 0;
   max-height: 44px;
   gap: 0;
 }
-.os-shell:has(.flow-space) .os-rail > :is(a, button) span {
+.os-shell:has(.flow-space):not(:has(.model-page)) .os-rail > :is(a, button) span {
   position: absolute;
   width: 1px;
   height: 1px;
   clip-path: inset(50%);
   overflow: hidden;
 }
-.os-shell .os-main:not(.os-main-workspace):has(.flow-space) {
+.os-shell .os-main:not(.os-main-workspace):has(.flow-space):not(:has(.model-page)) {
   padding: 0;
   overflow: hidden;
 }

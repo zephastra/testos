@@ -132,10 +132,18 @@ def create(root: Path, source: Path, approved: str) -> Record:
     )
 
 
+@contextmanager
+def lease(path: Path) -> Iterator[None]:
+    with closing(sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=0)) as lock:
+        lock.execute("BEGIN EXCLUSIVE")
+        yield
+
+
 class Fixture:
     def __init__(self, root: Path, key: str):
         if not re.fullmatch("[a-f0-9]{32}", key):
             raise ValueError("Unknown fixture")
+        self.root = root
         self.folder = home(root) / "fixtures" / key
         self.seed = self.folder / "seed.sqlite"
         self.work = self.folder / WORKING
@@ -172,8 +180,7 @@ class Fixture:
     @contextmanager
     def exclusive(self) -> Iterator[None]:
         self.check()
-        with closing(sqlite3.connect(self.lock.as_uri() + "?mode=rw", uri=True, timeout=0)) as lock:
-            lock.execute("BEGIN EXCLUSIVE")
+        with lease(self.lock):
             yield
 
     def begin(self, rid: str) -> None:
@@ -184,7 +191,7 @@ class Fixture:
             stream.flush()
             os.fsync(stream.fileno())
 
-    def restore(self) -> str:
+    def restore(self, *, keep_pending: bool = False) -> str:
         self.check()
         regular(self.pending)
         changed = not self.matches()
@@ -192,7 +199,8 @@ class Fixture:
             backup(self.seed, self.work)
         if not self.matches():
             raise ValueError("Restore verification failed")
-        self.pending.unlink()
+        if not keep_pending:
+            self.pending.unlink()
         return "RESTORED" if changed else "UNCHANGED"
 
     def recover(self, approved: str) -> Record:
@@ -201,24 +209,60 @@ class Fixture:
             pending = None
             if self.pending.exists():
                 regular(self.pending)
-                if self.pending.stat().st_size > 64:
+                if self.pending.stat().st_size > 104:
                     raise ValueError("Invalid recovery marker")
                 pending = self.pending.read_text(encoding="ascii")
             current = hashlib.sha256(contents(self.work)).hexdigest()
             scope = dict(fixture=self.binding, current=current, interrupted_run=pending)
+            guard = None
+            if pending and pending.startswith("linked:"):
+                from .local_retest import read, write
+
+                rid, _, checksum = pending[7:].partition(":")
+                if not re.fullmatch("[a-f0-9]{32}", rid):
+                    raise ValueError("Invalid linked run")
+                guard = read(self.folder / (rid + ".guard.json"))
+                if fingerprint(guard) != checksum:
+                    raise ValueError("Recovery binding changed")
+                scope["guard"] = guard
             digest = fingerprint(scope)
             if not approved:
                 return dict(
                     status="PREVIEW",
                     digest=digest,
                     scope=scope,
-                    effect="Reset this TestOS copy to its original snapshot.",
+                    effect=(
+                        "Stop writers and restore the private batch, cache and files. "
+                        "Recheck them and reset the SQLite copy."
+                        if guard is not None
+                        else "Reset this TestOS copy to its original snapshot."
+                    ),
                 )
             if digest != approved:
                 raise ValueError("Recovery scope changed")
             if pending is None:
                 self.pending.touch(exist_ok=False)
-            result = self.restore()
+            if guard is not None:
+                from . import correlation, state_check
+
+                watch = guard["watch"]
+                if watch is not None and not re.fullmatch("[A-Za-z0-9_-]{1,64}", watch):
+                    raise ValueError("Invalid watched directory")
+                if (
+                    not guard["profiles"].get("queue")
+                    or not correlation.baseline(self.root, guard["profiles"])
+                    or fingerprint(state_check.snapshot(self.root / watch) if watch else {})
+                    != guard["files"]
+                ):
+                    raise ValueError("Restore external state first")
+            result = self.restore(keep_pending=guard is not None)
+            if guard is not None:
+                proof = self.folder / (rid + ".confirmed.json")
+                if not proof.exists():
+                    write(proof, scope)
+                if read(proof) != scope:
+                    raise ValueError("Changed confirmation")
+                self.pending.unlink()
             return dict(status=result, approved=digest, scope=scope)
 
 
@@ -249,6 +293,14 @@ def fixture_reset(
                 "x", encoding="utf8"
             ) as stream:
                 json.dump(result, stream)
-    except (OSError, ValueError, KeyError, TypeError, sqlite3.Error) as exc:
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        sqlite3.Error,
+        ImportError,
+        RuntimeError,
+    ) as exc:
         raise typer.BadParameter("Check the fixture, active lease and recovery digest") from exc
     typer.echo(json.dumps(result, indent=2))

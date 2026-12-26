@@ -1,5 +1,192 @@
 # TestOS 实现状态
 
+<a id="w4-assisted-preview"></a>
+
+### 2026-12-27 · Phase 4 · W4.P3 / P5 / P7 / P9、W4.EXT · alpha.4 开发验证
+
+- [操作说明](agent-kit.md#project-focus) · [入口与兼容](adr/0091-assisted-preview.md)。Windows x64、Python 3.12。新增 assist 共用本机审核、单次执行、原计划复测和 MCP。ci-check --base 读取完整提交与工作目录差异，PR 仅显示建议。相同判据下比较两个历史窗口，未核验和未运行分列。
+- 在 examples/payment 的一次性 Git 副本上复现已知通知去重缺陷。收到 200 时库存 8、发货 2，独立预期为 9、1。由编程助手按证据修改副本，以同一计划重跑四个 SQLite 场景，BLOCK → PASS。原样例不变。没有在客户系统操作或宣称新发现的真实缺陷。
+- 本机 work/w123/recheck.xml 75 项通过，另跑 extra.log 40 项通过（含前一次跳过的 Chromium）。首次短间隔采样过早中断，错误计划摘要导致 CLI 混入非 JSON 输出，均已修正。MuJoCo 3.3.7 实测延迟、扰动与连续停留，未接设备。生成 5010 个模块，扫描到 5000 时标记截断。首次误选启动器被中止，改用独立工作进程采得 121 个读数；一天为显式预算上限，未做一整天耐久验收。
+- 共享界面检查、Web 构建、桌面构建及官方 SDK 1 目录在线验签通过。node scripts/check-market-cache.mjs 检查增量取包、缓存破坏、降级拒绝；附加 --online 在隔离缓存中核对线上序列 2。Windows 包内运行离线失败与复测、assist 转账检查、旧回执跨版本读取通过，见 work/w123/handoff.log、packaged/result.json 和 compat.log。正式试用包以 GitHub 预发布附件和校验值为准。保持真实用户、陌生副本及第三方客户端的独立验收条件。
+
+<a id="w4-project-focus"></a>
+
+### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT · 项目选测、交易一致性与恢复
+
+- [操作说明](agent-kit.md#project-focus) 和 [ADR 0090](adr/0090-project-checks.md)。本机 CLI、MCP 的 focus 按项目提供下一动作、受影响编号和重采缺口。已核对回执按相同清单与编号重建历史。通过 Python、TypeScript 二级导入变化、无关文件不扩大范围、动态导入保守处理和复发回归测试。没有承诺完整依赖分析。
+- 新增转账双边记录检查，能发现总额及所有期末余额正确、操作归属错误的合成故障。独立 SQLite 副本在扣减后、提交前、提交后丢失确认三处实际关闭连接再重连，检查事务边界、重试和清理。受测对象为声明式写入策略，未向真实数据库或任意外部服务注入故障。
+- 两次真实 Codex CLI 隔离会话，使用虚构输入和脱敏结果。规划者选择必测转账和可选中断恢复，排除消息投递。首次两种提交前故障各多出一笔单边扣减，第三种多出两条分录。修复者基于证据选择原子写、去重、重试，本机夹具确认、应用策略并复测，同规则摘要 c1b773f4 从 BLOCK 到 PASS。work/w122/one/live/summary.json 保留证据。四次工具调用与四条成功审计按名称核对相符。两会话各有一条未归因 error，保留严格验收。未验证第三方助手原生应用，未把演示当成自动修复实际业务代码。
+- 本机能力目录支持按模板创建初始检查，SDK 支持清单包导出、预览、校验后导入。拒绝摘要变化、额外命令和覆盖既有目录。MuJoCo 3.3.7 在开发环境核验载荷、移动障碍、途经点时限与未完成轨迹。未验证真机、外部插件分发或设备安全。
+- Windows x64、Python 3.12。work/w122/final.xml 有 259 项相关回归通过，project.xml 再跑项目模块 12 项，其中新增 4 项，去重 263 项。Ruff 和 mypy 通过。首批提交 043ab19 已同步，[分支 CI](https://github.com/zephastra/testos/actions/runs/51964393634) 七项成功。
+- 本机 alpha.4 个人版，便携程序运行离线轨迹、故障策略拦截及复测通过。用官方 alpha.3 ZIP（SHA-256 c06b7569e91f5c6da1efbf633d90a79f1cb334d9401139881f791fc5ba6777b0）创建合成项目，再以 alpha.4、alpha.3、alpha.4 依次读原失败。13 个项目、连接和回执文件摘要不变。可用 scripts/check-portable-upgrade.py --previous <旧版目录> --candidate <新版目录> --output <新目录> 复核。安装器、回退与包内容验证记录见 work/w122。未更新真实用户安装，未发布、未合并 main，未对外推送更新清单。外部验收保留 W4.P7 / P9。
+
+<a id="w4-check-pack"></a>
+
+### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT · 组合核验与跨客户端交接
+
+- [使用说明](agent-kit.md#local-pack) · [ADR 0089](adr/0089-check-packs.md)。本机 Python CLI 和 MCP 接入。setup --quick 可按客户端给出配置。插件作者通过 scaffold、validate 和 SDK 清单组合已注册的方法。规划角色按需求选择编号，必测项不可跳过，省略项明示。代码关联和上次结果用于推荐重采与复测，绑定源码修订后拒绝旧观测。限显式声明的依赖，不能推断任意工程的全部影响。使用独立基准和离线快照，尚未验证采集源可信性或联网分发第三方代码。
+- 两轮真实 Codex CLI，各 3 个独立会话，仅使用合成任务。每轮由规划者选择 1、3 两项，对账必测、P95 可选，略过消息投递。余额正确但有重复扣减后补偿，对账检查 BLOCK。修复者读失败后在两个已给方案中选 B 去重，本地夹具模拟操作者确认、应用选择并执行复测。原规则未变，复测 PASS。此实验不代表助手独立编写补丁、真实账户交易或真实用户审核。
+- 首轮复核者把新回执误报为原始回执。常规连接 test_result 现在一起返回 receipt 和经核对的 parent，两者用途写入工具说明。第二轮失败 52da4903、复测 5a141911，复核者准确返回原回执和两项通过编号。两轮中每轮六次 MCP 调用和六条成功审计按名称与数量一致。保留各会话一条未归因 error，严格客户端验收仍待复核。见本机 work/w121/{one,two}/live/summary.json、reviewer-reply.txt 和 link/agent-audit。
+- Windows，Python 3.12。两个隔离 Python 进程各采集 610 个样本，预热后各 600 个点、319.828 秒。事后设置 22 MiB 持续 30 秒的演示门槛，峰值上限 64 MiB，增长上限 32 MiB。保留分配的进程持续超标 136.406 秒，单看峰值与增长量均未超限，判 BLOCK。释放分配的对照为 0 秒，判 PASS。性能窗口用合成 P95 检验连续退化、恢复和缺测。不能据此确认实际应用泄漏或多小时稳定性。
+- MuJoCo 3.3.7，三组不同障碍位置和种子，每组 400 步、两次重建。上次单场景合格的施力序列在第 2 组出现 19 个接触时间步。换用已知对照序列后 3 组均无接触，最大终点误差 1 毫米，阈值仍为 2 毫米。仅本机双轴小车仿真。见 work/w121/confirmed/{endurance,sweep}/summary.json。保留早期脚本用相对路径被拒的记录，重试时改用受检绝对路径。
+- 本机 251 项相关检查通过，含 tests/unit/test_check_pack.py，见 work/w121/verified.xml。覆盖配置片段启动独立 MCP 进程、角色越权限制、过期交接、授权指针更新中断、领取后进程异常退出不重放。首次超时误归为参数错误，已修正退出码为 3。首次执行角色跳过 inspect_test 被拦截，后续按协议先查看授权。Ruff 通过，mypy 检查 357 个文件通过。未运行真实 WorkBuddy、OpenClaw 客户端或外部陌生应用，保留 W4.P7 / P9 条件。未上传或发布。
+
+<a id="w4-local-relay"></a>
+
+### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT · 受控交接、并发与物理仿真
+
+Windows x64，CPython 3.12，dev/next 本地。见 [ADR 0088](adr/0088-local-relay.md)、[命令和示例](agent-kit.md)、[本机回归](../tests/unit/test_agent_progress.py) 和 [关联核验](../tests/unit/test_correlation.py)。
+
+- setup --quick 输出可复用的本机连接、候选、缺口和下一工具，不写客户端配置。共享 SDK 及目录列出 49 条能力声明、9 类轨迹模板。按角色交接、筛选、锁定和检查变化仅在本机。未发布插件或启动远程市场。设备和模型的选择仍由操作者或外部助手负责。
+- 在本机 HTTP、SQLite 与 Redis 上验证重叠更新、一次预期冲突、冲突数不符、关闭后重复投递以及离线证据复核。预期 1 次 HTTP 409 实际全成功仍 BLOCK。复查可恢复数据库样本和外部恢复边界。额外测试覆盖本机 PostgreSQL 18、MySQL 8.4 和 Redis 7 隔离容器。未证明分布式事务或所有外部副作用。
+- 真实 Codex CLI 使用两个独立副本共 6 次隔离会话。每轮分规划、修复、复核。第一次规划客户端 90 秒超时，服务端却有成功审计，保留 work/w120/one。调整为预览只读运行时文件和元数据，未确定超时根因。第二轮 5 次 MCP 调用完成，与 5 条成功工具审计按名称、次数核对一致。3 个客户端各有 1 条未归因 error 事件，严格客户端验收待复核。未启用真实 WorkBuddy、OpenClaw。角色配置和等待机制不会自己启动外部客户端。
+- MuJoCo 3.3.7 双轴小车合成任务，每次 400 个时间步、两次独立重建。故障候选在第 84 步首次碰撞，6 个碰撞时间步，误差 3,237,130 微米。Codex 读回执后提出 4 段新施力值。第二轮复测零碰撞、终速 0、终点误差 1 毫米，2 毫米阈值未变。原回执 6ac051cb 与复测 8f259c89 对应。任务、模型和独立预期来自夹具，本地程序负责审核输入、应用数字序列和运行。仅证明合成控制序列修正，不证明自动修复任意控制器、机械臂、ROS 或真机。见 work/w120/two/live/summary.json。
+- psutil 7.2.2 实际进程试验首次误测 Windows 启动器，误判 PASS，保留 work/w120/performance.log。已改为遇到子进程即中止，缺少单进程依据不放行。核对工作进程 PID 后，同负载三次各 172 点，预热后分别约 21 秒。RSS 增长 36,990,976、0、36,728,832 字节，4 MiB 预算下 BLOCK → PASS → BLOCK。回执重建后识别复发。证据见 work/w120/worker/summary.json。只验证短时受控增长，不推断长期泄漏或进程树总量。
+- 本机分批回归去重 316 项通过。work/w120 下 combined.xml、dbfinal.xml、rest.xml、final.xml 和 results.json 对应 170、20、125、10 项，末组含修正采样后的 9 项重跑和 1 项新增。Ruff、mypy、uv lock 检查通过。未运行远程 CI、重新打包或发布。独立用户及陌生项目首接仍待项目方提供可恢复服务、授权范围和独立预期，条件具备后恢复 W4.P7 / P9。以上仅为本机范围。
+
+<a id="w4-local-handoff"></a>
+
+### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT · 助手交接与离线扩展
+
+Windows x64、本机 dev/next、0.2.0-alpha.4 候选。见 [ADR 0087](adr/0087-local-handoff.md)、[接入说明](agent-kit.md)、[角色与计划](../tests/unit/test_agent_handoff.py) 和 [离线方法](../tests/unit/test_offline_methods.py)。
+
+- 编程助手可按本机发现的接口编号和目录指纹提交草案。项目方提供可信需求文件、目标、副本和独立预期，助手无需另存接口路径清单。角色配置沿用 Codex、WorkBuddy 和 OpenClaw 的接入格式。独立 MCP 进程验证四个工具集合、未检查先运行被拒、复核角色不能执行、旧授权失效、原失败保留和复测差异。
+- 本轮使用获准的三次真实 Codex CLI 隔离会话。规划助手依据给定的虚构需求、匿名接口编号和字段约束调用 propose_test_plan，一次生成与独立预期一致的四步草案。第二步接口成功，受控故障却将更新数量固定为 1，数据库差异使执行 BLOCK 并恢复。修复助手调用 test_result 和 propose_retest，提出保存实际数量。本地程序只接受预先允许的合成函数语法，未执行任意模型代码。重新批准并复测，新增、修改、查询、删除共四步 PASS，再次恢复。第三位助手调用 inspect_test 和 test_result，正确复核两次判定、四步和恢复状态，发布仍未决。五次 MCP 调用完成。三个客户端退出码均为 0，各有一条未归因 error 事件，保留严格客户端验收待复核。故障由夹具注入，批准、启动、应用修复和重跑由本地程序完成。见 work/w119/live 下 summary.json、failed.json、fixed.json 和各角色的事件摘要。
+- 本机在隔离目录复制当时的 JUnit 生成模块，用独立 CSV 核对五种结果。缺失和格式错误的回执原来均显示成功，原输出 BLOCK，修复后按原预期 PASS。原执行命令有独立回执验证，未证明已有真实执行误报成功。保留 work/w119/self 下的原始实现、回执和复测结果，持续验证放在 test_independent_junit_oracle。
+- 扩展中心新增测试能力筛选和 Quality Toolkit，全部六个内置包共 17 个模板，个人版隐藏团队专用内容。命令行可按能力、依赖安装状态或中英文标签查询已注册条目。增加离线记录幂等、OpenAPI 必填结构变化和二维运动检查。历史排序区分候选变化和基准变化。Windows 便携包内 146 个 CLI 模块逐一与本机来源一致。包内及开发环境运行 [离线交接脚本](../scripts/check-offline-handoff.py)，同一终点直线路径穿越障碍 BLOCK，绕行 PASS，重复消费授权返回未决。见 work/w119/sim、sim.log 和 ci.log。无物理引擎、设备动作、真实消息生产或整份 API 兼容承诺。
+- 回归共 302 个不同用例通过。work/w119 下 checks.xml、rest.xml、db.xml、offline.xml、roles.xml 按用例去重。包含一次性 PostgreSQL 18、MySQL 8.4、Redis 7、浏览器、k6 相关检查及 Schemathesis 离线样本。Ruff、mypy、双端构建、共享组件、目录签名和扩展生命周期检查通过。首次配对巡检等待超时，指定缓存浏览器路径后通过，见 checkui.log 和 ui2.log。桌面首次按全部六包断言失败，改为精确检查个人模式下的五个编号，深浅主题和三种窗口宽度通过，见 market.log 和 market2.log。未以这些检查代替干净 Windows 安装升级。
+- 本机保留候选目录和证据，未提交产物到版本库。未上传、触发远端 CI、发布版本或变更官网。P7 / P9 的陌生应用冷启动计时、独立试用仍需项目方提供可恢复副本、角色和独立业务预期。真实 WorkBuddy 和 OpenClaw 客户端尚未执行。
+
+<a id="w4-server-receipts"></a>
+
+### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT · 助手复测与服务端数据核对
+
+Windows 本机 dev/next。见 [ADR 0086](adr/0086-server-receipts.md)、[助手接入](agent-kit.md)、[隔离回归](../tests/unit/test_linked_server.py)。基线 5a504e6 的 [GitHub CI](https://github.com/zephastra/testos/actions/runs/51864931775) 七项通过。本轮沿用已有插件和审批链，助手可查看数据库表示方式及本地观察配置是否存在。需求、接口契约、观察范围和源文件变化分别参与复测建议，不能替代授权。
+
+- 一条四步合成业务流，使用真实 HTTP、PostgreSQL 18 或 MySQL 8.4 两张表、Redis 7 独立批次和缓存键。接口返回 200、数据库变化正确时，重复、漏投、缓存错误各为 BLOCK。清理残留为 INCONCLUSIVE。分别确认仅恢复数据库、更换待恢复的配置或删除恢复标记中的关联字段无法放行。环境由夹具或获准接口恢复，观察插件只读。两个后端共八组，恢复、重审后按各自原计划 PASS。只有重复投递这一类使用了助手修复，其余为撤销注入的对照。
+- 真实 Codex CLI 两次隔离会话。首次根据给定合成需求及详细公开字段、接口顺序与效果约束生成草案，草案额外声明了 HTTP 成功码。新增与 OpenAPI 严格比对后原稿与独立预期一致。第二次通过 MCP 调用一次 `test_result` 读取 PostgreSQL 失败结果，指出重试导致多发并返回修复。隔离程序核对语法树后应用同一修复并复测两个数据库。提案转交、审核应答、环境复原、应用改动及重跑均由本机试验程序完成。两个客户端进程均正常退出，各有一条未归因 error 事件。保留客户端严格验收待复核。未让助手访问真实项目、地址、输入记录或凭据。
+- 本机记录 `work/w118/plan.json`、`client-events.json`、`repair.json`、`live.log`。最终代码复用这两份助手输出，未追加模型调用。按 `work/w118/recheck/replay.log` 独立留存的回执摘要在新进程复核八份证据包，见同目录 `offline.json`。GitHub 数据库作业增加两种服务端联测，可用 `TESTOS_LINKED_POSTGRESQL`、`TESTOS_LINKED_MYSQL` 和 `TESTOS_CORRELATION_IMAGE` 指向已缓存镜像，运行 `pytest tests/unit/test_linked_server.py`。默认 Podman，Docker 设置 `TESTOS_CHECK_DOCKER=1`。
+- 首轮 159 项中一次本机回执首见 750 ms 超过 650 ms，按原判据拦截。将证书环境初始化移至每个计划一次，逐请求隔离客户端，原阈值复测首见 188 ms。扩展至 163 项后，162 项通过，一次临时目录 git init 返回 128，原始测试未记录错误详情，单独复跑通过。保留两次原始日志 `work/w118/verified.log`、`work/w118/recheck/verified.log` 和复跑 `selection.log`。整组独立目录复测（`work/w118/final/verified.log`）复现。单独对照发现还原整个环境会在 Windows 子进程丢失 Git 依赖的空值，导致 git init 报缺少配置值。已改为仅还原夹具设置的 TESTOS_PROJECT_HOME，修复后整组日志见 `work/w118/isolated/verified.log`。Ruff、mypy 344 个源文件通过。
+- 未验证生产消息系统、独立第三方观察者、完整自主接入或跨库原子性。演示服务与记录器同属合成夹具，不将注入故障计作真实缺陷。项目方尚无获准的陌生应用副本，首次接入时间、人工准备量及独立用户结论待 W4.P7 / P9，未发包。
+
+<a id="w4-linked-receipts"></a>
+
+### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT · 关联写入与闭合回执
+
+Windows 本机 dev/next。见 [ADR 0085](adr/0085-linked-receipts.md)、[接入说明](agent-kit.md)、[隔离回归](../tests/unit/test_correlation.py)。沿用有独立出处的 journey、受管 SQLite、Redis 只读插件及一次性审核。项目助手可建议关联字段，但不决定预期、权限和最终结果。
+
+- 一条流程选一次写入，按单列主键核对响应、数据库、合成完成回执及可选缓存。通过条件包括本机时限、完整批次、预期记录和恢复。拦截了 HTTP 200 漏写、已结束批次漏回执、额外编号、重复回执、缓存偏差和可确认的迟到。初始批次过期时无请求发出。无消息、无结束标记和恢复残留保留 INCONCLUSIVE。关联操作尚未确认结束时保留现场，停写并清理后才能人工复核恢复。Redis 不自动清理。
+- 项目历史按原规则保留首次合格基线、直接父记录和复发次数。MCP 返回脱敏差异，区分变化、首次观察、未复查及耗时。单独验证了已声明源码变化，不能据此推断部署变化。离线导出仅含当前及直接父回执和步骤观察，需另取可信摘要。旧格式样本读取、修改原失败记录和错误摘要等兼容及拒绝路径有回归覆盖。
+- 真实本机 HTTP、受管 SQLite、Podman 临时 Redis 7、独立 MCP stdio 子进程。合成生产者重复写入回执，第一步 BLOCK，其余三步 NOT_RUN。独立恢复确认后切换生产者故障开关、重新审批，原计划四步 PASS，RESTORED。该次源码摘要不变。未调用付费模型，未验证真实助手自主修改代码，未发现或声称真实客户缺陷。
+- 本机 `work/w117/verified.log`、`checks.xml` 记录最终 159 项通过，含可选浏览器、k6、离线样本和 Redis。Ruff、344 个 Python 文件的 mypy 通过。初次组合运行有一项条件跳过，首次全配置命令日志选项错误，修正后全量执行本轮选定集合。可用缓存镜像设置 `TESTOS_CORRELATION_IMAGE` 后运行 `pytest tests/unit/test_correlation.py` 复查。最终合成证据包 `work/w117/verified.json` 已在独立进程用测试日志中的回执 `3de0009e3e52ca1b72a215f9cd00d67439dd68d9c02bea72b8849937c111f1e2` 复核。运行记录只保留本机。
+- 该检查依赖项目方提供独占可恢复副本、可信独立记录器和明确收尾信号，不覆盖共享业务流、复合主键、多次异步写入、服务端数据库联动或跨系统原子性。下一项为 P7 / P9，待项目方提供获准的陌生副本、角色和独立需求后，记录接入耗时、人工准备、定制代码及恢复。未发布新包。
+
+<a id="w4-journeys"></a>
+
+### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT · 多步业务提案
+
+Windows 本机开发分支。见 [ADR 0084](adr/0084-cited-journeys.md)、[接入示例](agent-kit.md) 和 [可复查用例](../tests/unit/test_journey.py)。证据在本机 work/w116，不提交原始会话和运行目录。
+
+- 使用授权的两次 Codex CLI 独立只读会话。第一份 JSON 未经手改，依照合成需求提出新增、修改、查询、删除。隔离 HTTP 返回 200，SQLite 在第二步记录了错误数值，后两步未执行，已恢复。第二次会话根据虚构函数与脱敏差异给出修复，人工核对后本地应用。原判据复测四步通过，副本恢复。见 plan.json、redacted.json、repair.json、before.json、after.json、clienttest.log。两个会话各有一个未归因的 error 事件，均返回可用答案。运行由测试脚本衔接，未证明客户端独立找出真实缺陷或自行完成审核。
+- 另用本机 MCP 子进程测试提案、一次审核、运行、结果、复测。首次未向进程传递隔离历史目录，导致无法核验，修正测试环境后通过（mcp-initial.log、mcp.log）。实际 HTTP、SQLite、WebSocket 串联检查分别验证额外观察不符、通过和缺证。仅使用合成第一条消息，无业务因果保证。新流程未重验远程数据库、MongoDB 与 Docker 组合。
+- Chromium 根据匿名编号选择发现的页面和控件，拒绝旧摘要和重复编号。更换需求需重新提案，已声明源码变更可提升历史回归优先级。Schemathesis 4.36.5 仅离线生成有限正向输入。JUnit 覆盖通过、失败和未授权。两种 CI 模板已解析，未实际部署到用户执行器。
+- 本机最终组合检查 110 项通过，包含可选 Schemathesis、Chromium 和 k6 环境，见 work/w116/final.log。Ruff 和 341 个 Python 源文件的类型检查通过。
+- 首次接入耗时、审核负担和零项目定制目标仍待独立项目实测。未发布新包。
+
+<a id="w4-cited-rules"></a>
+
+### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT、W4.UI · 可追溯的提案与首次使用
+
+开发分支，Windows 本地。见[接入与复测](agent-kit.md)和 [ADR 0083](adr/0083-cited-rules.md)。助手自行理解获准阅读的需求、选择样本并提案，TestOS 固定出处和审核范围。受限 Python 表达式能核对结构化输入，JS/TS 限整数输入。修改实现后沿用原判据，改需求需重新审核。核对两字符边界的失败、修复、复发与历史优先级。repair-context 提供原始引用和实际观察到的最小失败输入。ci-check 验证一次性执行，修复 BLOCK 退出被误记为证据不足的问题。内置观察器可预览安装变化和检查版本。
+
+- [本机协议检查](../scripts/check-project-agent.py)用三类客户端配置驱动独立 stdio 进程，核对调用、失败和复测。本机日志 `work/w115/stdio2.log`。未调用外部模型或实际客户端。
+- [隔离计数检查](../scripts/check-monitors.py)用本机 HTTP 和 Podman 中的 MongoDB 7.0，接口为 2、数据库为 1 得 BLOCK，数据库补齐后 PASS，集合缺失时 INCONCLUSIVE。仅在静止副本上顺序观察。见 `work/w115/live2.log`。另用[回归用例](../tests/unit/test_rule_check.py)核对两端同错、没有采集值、旧授权不可重用。最后一轮开启本机浏览器和 k6 的专项检查 144 项通过，见 `work/w115/focus3.log`。较早默认套件 1142 通过、232 跳过、1 警告，见 `work/w115/full.log`，未覆盖最终全部改动。
+- [桌面首次操作](../apps/desktop/check_settings.py)使用构建产物、Edge 和模拟本机通信。首页、新建测试与助手在没有可选模型时给出提示。保留手动路径，配置后返回原需求，无自动发送。桌面设置拆分模型连接、关于与更新，顶栏更新提示直接打开后者。深色 1152 和浅色 900 像素，已修复侧栏标签换行。截图 `work/settings-dark.png`、`work/settings-light.png` 中的更新为模拟数据。Web 保留团队设置，未增加 Windows 更新入口。两端构建、共享样式检查和 Web 模型检查通过。
+
+未发布。尚需在获准的真实客户端验证从原文自主提出草稿、修复和复测。实际新装与独立试用由用户另行安排。未接入托管 CI，未验证外部插件。
+
+<a id="w4-guide"></a>
+
+### 2026-12-26 · W4.P3 / P5 / P7 / P9、W4.EXT · 从项目到独立核对
+
+Windows x64，Python 3.12.11，本地 dev/next。见[操作步骤](agent-kit.md)、[决策与回退](adr/0082-agent-project-guide.md)。本轮证据在工作区 work/w114，不纳入 Git。未推送、发布、部署，未改真实客户端配置。
+
+- 接入和规划。link-client 在三份隔离的客户端配置中走通预览、握手、安装和项目切换，保留其他配置，阻止未知或手改条目。最初在捕获标准流的测试进程里握手失败（link.log、link2.log），改成独立进程调用后成功（link3.log）。project-profile 由当前能力、清单、缺口和已核验历史重建。助手决定采用哪项已观察方案，所有执行仍需本地单次授权。
+- 无测试文件。test_agent_examples.py 以 Python、JavaScript、TypeScript 的受限单函数样本核对严格边界。生成 6 个输入，按独立预期定位第 2 项不符，修正后同计划 PASS，重新引入错误后模板复用 BLOCK。多目标歧义停下，目标改变拒绝旧提案。仅解释整数样本，无任意代码生成或导入。repair-context 在本机核对预期、实际、目标和关联历史。
+- 接口与文件。test_extended_contracts.py 检查内联对象嵌套类型、数值与长度上下界、字段位置脱敏、旧序列化及三类文件差异。只核对声明范围，临时写入未捕获。
+- 插件。test_agent_monitors.py 通过本机真实 WebSocket 分片、字段越界、满足契约和断连。scripts/check-monitors.py 使用新建一次性容器。MongoDB 7.0 预期两条，实测一条 BLOCK，两条 PASS，缺失集合 INCONCLUSIVE。Podman 的 Docker 兼容接口对停止的 Redis 临时容器返回 BLOCK，启动同一容器后 PASS。证据见 mongo-final.log 和 docker-final.log。容器已移除，虚拟机已停止。未实测原生 Docker 守护进程、外部认证和客户数据。
+- 单独组装 Windows CLI 运行目录，首次复用旧目录缺少 anyio，按交付脚本的基础依赖清单重新构建后通过。scripts/check-project-agent.py 在该目录与三个 stdio 配置间切换，列出 8 个工具，核对已有测试失败、原计划复测、增量测试，另以无测试文件项目核对失败、复测和复用（stdio.log）。没有生成新版安装包。未调用真实模型、Codex、WorkBuddy 或 OpenClaw 客户端。
+- 默认回归 final.log 为 1136 通过、232 跳过、1 条 Starlette 弃用警告。补充启用隔离 Chromium、k6 的 focus-final.log 为 136 通过，与默认回归部分重合。Ruff、mypy 336 个源文件、离线依赖锁检查通过。初次类型检查的标注冲突已修正。当前阶段不变，W4.P7 / P9 等待获准的真实客户端和独立试用者完成接入耗时、干预及复测记录。
+
+<a id="w4-scoped-checks"></a>
+
+### 2026-12-26 · W4.UI / P3 / P5 / P7 / P9、W4.EXT · 项目回归和观察插件
+
+本机 Windows x64，Python 3.12，WebView2，Podman。见 [决策和回退](adr/0081-project-scope.md)、[操作说明](agent-kit.md)。仅为 dev/next 本地开发候选，未发布或部署。下列 work/w113 证据保存在本机，不随 Git 分发。
+
+- 清理前后便携 ZIP 从 221558521 到 217676624 字节，安装器从 221640704 到 217759232 字节。ZIP 从 4921 到 4797 项。离线 Chromium 约 133.44 MB，Python 运行环境约 79.76 MB，保留。移除了 PythonWin IDE 与帮助文件，保留许可。三组开发样例改由维护脚本在临时目录生成。启动入口和说明保留在根目录，内部文件移至 resources。
+- 安装器内嵌归档与便携 ZIP 的清单和文件内容由 `scripts/check-distribution.py` 核对。参考 `work/w113/final/payload.log`、`candidate/SHA256SUMS.txt`、`installer.log` 和 `upgrade.log`。隔离新装、与既有 alpha.3 ZIP 升级回退、拒绝已修改旧版、卸载保留额外文件均通过。解压后运行 check_native、check_agent_link、check_personal 与 check_alpha 的 code/missing 分支，启动、项目报告、重启和缺依赖提示通过。早期临时样例缩进错误、个人模式自检引用已移除的路径已修复。实际用户目录、线上更新、干净机器和原生选择器未验。
+- `scripts/check-project-agent.py` 用打包解释器、本机生成数据和三个 stdio 配置验证。两模块按一条需求选中一个，错误结果 BLOCK，定位到定义行，修正实现后原计划 PASS。另批准全量通过后修改另一个模块，只选中第 2 项并得到 BLOCK。初次独立进程没有继承自定义历史目录，读取不到失败凭据。明确传递同一个临时目录后通过。记录在 `work/w113/final/project.log`、`project3.log`。单测还覆盖未命中、跨计划再现和改动已失败测试后拒绝复测。匹配局限于标识符，未验证任意自然语言生成新测试或 AI 自动改代码。
+- 现有助手八项工具可发现能力与本地状态。可管理五种随包观察器。Redis、PostgreSQL 18、MySQL 8.4 的隔离检查与旧 CSV 回归由打包环境再次跑通。两库均发现并发后的库存偏差，恢复后按原计划通过。见 `work/w113/final/` 的 package、pg、mysql 和 redis 日志。
+- `scripts/check-brokers.py` 在一次性 RabbitMQ 4 管理版与 Kafka 3.9.1 上验证。RabbitMQ 待取 1 条，分别在上限 0 和 1 的两次独立计划得到 BLOCK 和 PASS，队列未消耗。缺失队列为 INCONCLUSIVE。初次一次性队列创建被拒，改用持久队列。测试中缺失队列名称与错误类别子串重叠，改用独立合成标识后复测。Kafka 连续两次观察末端 2、提交 1、积压 1，均 BLOCK。独立推进至 2 后 PASS。未知分区为 INCONCLUSIVE。仅限队列计数或单机单分区偏移量，见 `work/w113/final/rabbitmq.log` 和 `kafka.log`。
+- 默认 pytest 1113 通过，232 按条件跳过，1 项既有 FastAPI/Starlette 弃用提示。另开 Chromium 与 k6 的相关选择集 84 通过，与默认集有重叠。Ruff、mypy 和离线锁文件核对通过。见 `work/w113/default.log`、`focused.log`、`types.log`。没有调用付费模型、外部开发助手客户端或客户环境。W4.P7 / P9 仍等用户提供独立试用记录和已授权的复现实例，Phase 4 未结项。
+
+<a id="w4-observer-plugins"></a>
+
+### 2026-12-25 · W4.P3 / P5 / P7 / P9、W4.EXT · 内置能力与异步回执
+
+[接入与边界](agent-kit.md) · [决策与回退](adr/0080-observer-plugins.md) · [关系库演练](../scripts/check-flow-db.py) · [Redis 演练](../scripts/check-redis.py) · [回归](../tests/unit/test_capability_plugins.py)
+
+- 在 Windows x64 固定改造前的 dd20776 和改造后的 8c9c59d 两份本机 alpha.4 候选。供本轮试用的是后者，文件在 `work/w112/plugins/candidate`。两份均已做安装器隔离验证及用原 alpha.3 压缩包的升级回退检查。安装器检查快捷入口、回切、拒绝被改写的版本、卸载和保留额外用户文件。未验证真实用户配置迁移或在线更新。安装包及便携 ZIP 已逐一复核 SHA-256。
+- 内置能力目录列出 31 条记录，包括旧方法说明和 3 个既有文件驱动，不能解读为 31 个可独立安装的插件。观察器和方法由受信工厂提供。助手读取已注册能力、本地依赖和项目绑定，保留原 8 项工具。语言、模块和工具提示来自已有静态扫描，结合契约、绑定和历史提出检查建议。位置证据保留表序号、列序号和变化类别，历史仅从可复核的记录派生。
+- Podman 的本机一次性 PostgreSQL 18 和 MySQL 8.4 均拒绝写账号作为观察者，检出高精度变化。两条并发请求均成功但库存预期 8、实得 9，两库均 BLOCK，差异定位到排序后第 3 列。恢复、确认及原计划复测 PASS。原有 CSV 失败、修正、历史重跑也在打包环境通过。
+- 本机 Redis 7 独立写入合成完成记录。测试观察器只读指定键。第 1 个编号重复，第 2 个遗漏，第 2 条回执失败且超时。首次 BLOCK，确认记忆中的关联复测 PASS，恢复后状态变化另测 PASS。读取历史不重读 Redis。未闭合、过期起点、畸形和缺失证据等负例见单测。此处无 Kafka、RabbitMQ、交易提交、实际业务消费或通用队列清理的验收结论。
+- 用改造前的包分别生成 agent-plan/1、/2、/3 失败凭据，由最终候选按原指纹复核并关联复测 PASS。三套配置均使用本机 stdio 协议客户端，未启动真实 Codex、WorkBuddy、OpenClaw 模型决策。未更改桌面画布或网站，未发布、未签发公开更新。
+- 本机证据在 `work/w112/plugins` 的 package、pg、mysql、redis、compat、installer、upgrade、default 日志。默认回归 1107 通过、232 跳过、1 条 Starlette 弃用警告。另启用 Chromium 和 k6，专项 84 通过，和默认集合有重叠。类型检查 327 个文件，代码规则及离线依赖锁检查通过。初次 Podman 启动尚未就绪，Docker Hub 拉取超时，服务就绪后使用镜像源重试。复现时准备好本机镜像，运行 `python scripts/check-flow-db.py postgresql <镜像>`、`python scripts/check-flow-db.py mysql <镜像>` 和 `python scripts/check-redis.py <镜像>`。
+
+<a id="w4-live-sequence"></a>
+
+### 2026-12-25 · W4.P3 / P5 / P7、W4.EXT · 接口并发与关系库只读核验
+
+[本地配置](agent-kit.md) · [决策及回退](adr/0079-live-sequence.md) · [实库脚本](../scripts/check-flow-db.py)
+
+- 新增 agent-plan/3。项目方在测试连接之外绑定独立只读角色、指定列与本机副本。服务地址来自原连接。保留 agent-plan/1 和 /2 范围及原有 8 个助手工具。支持早期步骤编号、同表多行和多表净变化、更新时意外更改其他字段、已声明的 409 冲突数，以及并发调用的共同重叠区间。2–8 步，每个并发写入步骤 2–4 次相同请求，全计划上限 12 次。未发生重叠、响应歧义或缺少证据均不能通过。
+- Windows x64、Podman、PostgreSQL 18 与 MySQL 8.4 两个一次性容器。均识别第 19 位小数变化，拒绝应用写账号充当观察者。使用合成 HTTP 服务注入丢失更新，两次 PATCH 都返回 200，两笔明细都存在，库存 10 应变成 8，实际为 9。两库均 BLOCK，剩余两步 NOT_RUN。数据未恢复时拒绝确认，演练脚本按隔离库所有者身份复原数据，TestOS 独立核对通过。修正示例服务后重新授权原计划并关联复测 PASS，批准的最后一步把数据恢复到初始状态。未使用客户代码、线上数据库或真实账号。这是受控缺陷。
+- 开发分支的独立助手运行时在两个数据库上各完成一次跨配置 stdio 流程。Codex 配置读取接口目录并选择顺序，本机审核后通过 WorkBuddy 配置执行，OpenClaw 配置重连读取同一凭据。脚本模拟客户端选择，未调用外部模型。未替代三款产品登录、真人试用或首次接入计时。未重新生成或发布 alpha.4 安装包。
+- 本机日志在 `work/w111`。最终实库记录 pg4.log 和 mysql4.log，运行时 bundle.log。默认回归 default-final.log 1079 通过、232 跳过、1 条 Starlette 弃用警告。另启用本机 Chromium 与 k6 的 focused.log 56 通过，和默认集有重叠。lint.log、types-all.log 分别记录 Ruff 全仓通过和 mypy 317 个源文件通过。早期仅指定 CLI 的类型检查缺少工作区模块上下文，首轮专项命令还引用了不存在的文件。已改用完整工作区和实际测试文件复核。
+- 复现需本机已缓存可信的两个镜像及开发环境。运行 `python scripts/check-flow-db.py postgresql <本机 PostgreSQL 镜像>` 与 `python scripts/check-flow-db.py mysql <本机 MySQL 镜像>`。脚本默认用 Podman，容器仅映射回环端口。等待项目方提供已授权副本和外部试用记录后恢复独立验收。服务器数据库不自动回写恢复，列范围以外的状态、真实事务并行度及异步提交未验。
+
+<a id="w4-alpha4"></a>
+
+### 2026-12-25 · W4.P3 / P4 / P5 / P7 / P9 / EXT · alpha.4 本机候选
+
+[使用步骤](agent-kit.md) · [兼容和恢复](adr/0078-agent-handoff.md)
+
+- 复用原有 8 个助手工具。建议与执行分开，操作员通过 review-next 或 TestOS Review 核对最新审计建议，无需手抄选择摘要。版本计划、一次审批、复测与历史凭据仍分别绑定。变更分析按已验证规则去重并推荐历史回归项，未知依赖不据此排除检查。
+- agent-plan/2 支持 2–8 步受管回环接口序列。按 OpenAPI 3 的有限内联声明提议操作，提供基本合成值并约束上一步数字编号。发请求之前须由项目方核对独立预期、受管 SQLite 工作副本和无其他写入。逐步核对 HTTP、表数据、主键及可选目录变动。演练中第 3 步返回成功但写错数值，记录 BLOCK、未运行删除并自动恢复。修正隔离服务后按原判据复测 PASS，从历史回归重跑 PASS。拒绝额外编号、变更的文件基线和伪造的审计摘要。文件仅观测，无自动恢复。未扩展至任意数据库、异步服务或外部写入。
+- Chromium 在合成站点完成发现、基于已见链接扩页和受审可逆操作。每轮独立审批，最多 8 页或 10 项操作。早期实现放开 v1 发现导致既有拒绝用例失败，改为新版本显式选择，保留 v1 限制。早期合成预期将数字写为文本，已改按声明的 SQLite 整数列解析。不会由浏览成功推断业务通过。
+- Windows x64。开发机默认回归 1070 通过、232 跳过、1 条第三方弃用警告。另启用本地 Chromium 和 k6 后专项 43 通过，和默认集有重叠。Ruff 全仓检查及 mypy 315 个源文件通过。打包运行时用 Codex、WorkBuddy、OpenClaw 三份配置建立本机 stdio 连接并三次单独授权，复现合成 CSV 错误、修正复测和历史回归。上述过程没有使用外部助手账号或收费模型，未代替试用者验收。
+
+本机记录在 `work/w110`，包括 focus.log、focus2.log、default.log、types-final.log、lint.log、package.log、installer.log、upgrade.log、candidate/SHA256SUMS.txt。复查方式见 tests/unit/test_agent_review.py，浏览器检查须启用 TESTOS_RUN_GUI_INTEGRATION 并提供本机 Chromium。安装器演练使用 --verify 与 --verify-upgrade 及本机 alpha.3 归档。两项本机安装演练均通过，覆盖升级、回退、再次切换、审核入口、改动保护与卸载保留。安装包与便携包的 SHA-256 均已逐项核对。仅本地候选，未签名发布，未改官网或推送。在线升级须等正式发布，实际客户端接入与外部试用由用户另行组织。
+
+<a id="w4-alpha3"></a>
+
+### 2026-12-25 · W4.UI / P7 / P9 / EXT · alpha.3 与连接自检
+
+Windows x64 个人版 [alpha.3](https://github.com/zephastra/testos/releases/tag/v0.2.0-alpha.3) 在 [PR #6 检查](https://github.com/zephastra/testos/actions/runs/51768103732)和[主分支检查](https://github.com/zephastra/testos/actions/runs/51768684966)各 7 项通过后发布。候选 79813e5 与发布提交 5e5b3bd 的文件树一致。四项公开附件的大小和摘要与本地一致。开发机用 alpha.2 原更新模块从公开地址下载 217660416 字节并验签。旧包隔离演练完成升级、回退、再次升级、改动文件保护和卸载保留。官网未改，签名范围仍见 [ADR 0076](adr/0076-desktop-updates.md)。
+
+Windows Sandbox 内从已发布的 alpha.2 安装程序首次安装，使用默认 WebView2，建立本机项目和固定助手入口，核对 CSV 出现两处差异后保留原始 BLOCK。更新页从公网识别了 alpha.3。一次传输在接近 15 分钟时已记录 186646528 字节，随后显示校验失败。采集脚本随后也因缺少状态函数退出。修正采集后，重试未完成下载。备用 API 在该环境的传输过慢，已主动停止。开发机用 alpha.2 原模块从 GitHub 完整下载后，通过专用只读目录将同一文件交给隔离机缓存。隔离机原版独立验签并核对摘要，从「设置」确认安装，重启至 alpha.3。**同一台机器从网络下载到自动重启仍待复验**，缓存接续与在线下载分别计证。需维护者在可持续访问 GitHub 的干净 Windows 上以空缓存重跑。
+
+同一固定入口重连后读回原始失败。只修正合成候选文件，经单独批准复测 PASS。在更新设置展开「已安装的版本」后实际回退至 alpha.2，读回新凭据，再切至 alpha.3。核对两份凭据父子关系、相同判据、一个回归项、快捷方式、项目计划、预期文件、三种连接配置及两项更新偏好。范围是该合成项目和 MCP 记录，未覆盖所有桌面工作流历史及真实客户端登录。日志见本机 `work/w109/guest/out` 下的 install、run2、run4 至 run16，保留中间失败。
+
+开发版区分下载总时限与文件大小错误，慢连接超时归为暂时不可用。开发期间默认回归统计 1059 通过、231 条按环境跳过、1 条警告，随后对最终改动重跑 40 项专项通过，类型检查和静态检查通过。两组结果有重叠。
+
+**发布后仅在 dev/next** 的[连接自检及分组事件](agent-kit.md)。连接向导和 `check-connection` 核对三种配置的结构和本机命令，只请求 MCP 工具清单，未消费执行授权。空项目先提示请求草案。配置信息有改动时自检不会执行其中的命令。三种标准输入输出配置分别连到 8 个工具，使用两组交错的合成记录，在三次单独批准下复现组内乱序 BLOCK、修复后 PASS 和证据不足 INCONCLUSIVE。未连接外部队列或第三方助手账号。
+
+隔离机对 github.com 出现连接和读取超时。开发版在原下载地址发生传输异常时可另试一次相同发布的 GitHub 附件 API。清单已实际回读验签。备用安装包路径使用受控响应测试。签名异常与摘要不符仍拒绝。未获得独立试用反馈，实际客户端、首次接入计时和外部项目仍待试用者提供脱敏记录。
+
+本机记录在 `work/w109`，包括 `upgrade-result.txt`、`public.log`、`package.log`、`real-link.log`、`fallback.log`、`final-target.log` 和 `guest/out`。复测命令见 [Windows 试用](alpha.md) 和 [Agent 接入](agent-kit.md)。
+
 <a id="w4-project-history"></a>
 
 ### 2026-12-25 · W4.P3 / P5 / P7 / P9 与 W4.EXT · 受审选择和历史复用

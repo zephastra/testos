@@ -116,10 +116,13 @@ export function AgentButton({
     </button>
   );
 }
-export function ModelPicker({id,onChange,disabled}:{id:string;onChange:(id:string)=>void;disabled?:boolean}){
+export function modelMissing(models:AssistantHost["models"], id:string) {
+  return !!models && !models.items.some(item=>item.id===(id||models.active));
+}
+export function ModelPicker({id,onChange,disabled,close}:{id:string;onChange:(id:string)=>void;disabled?:boolean;close?:()=>void}){
   const ctx=useContext(PlanContext), models=ctx?.models;
   if(!models)return null;
-  if(!models.items.length)return <button type="button" className="model-choice" disabled={disabled} onClick={ctx?.settings}>{tr("配置模型")}</button>;
+  if(!models.items.length)return <button type="button" className="model-choice" disabled={disabled} onClick={()=>{close?.();ctx?.settings?.()}}>{tr("配置模型")}</button>;
   const current=models.items.find(m=>m.id===models.active);
   return <select className="model-choice" aria-label={tr("会话模型")} value={id} disabled={disabled} onChange={e=>onChange(e.target.value)}>
     <option value="">{tr("默认模型")} {current?.name||current?.model}</option>
@@ -194,6 +197,9 @@ export function AgentPanel({
   }
   async function submit() {
     if (busy || !query.trim()) return;
+    if(intent!=="draft" && modelMissing(host.models,profile)){
+      warn(tr("请先配置或选择可用模型。内容尚未发送。"));return;
+    }
     if(!pending&&intent!=="ask"&&planning){
       if(session?.ready===false)return;
       planning.start(query.trim(),intent==="model"?"model":"draft",{profile});
@@ -494,7 +500,7 @@ export function AgentPanel({
             <option value="model">{tr("起草工作流")}</option>
             <option value="draft">{tr("补充需求")}</option>
           </select>}
-          {intent!=="draft"&&<ModelPicker id={profile} disabled={busy} onChange={id=>session?planning?.selectModel?.(id):switchModel(id)}/>}
+          {intent!=="draft"&&<ModelPicker id={profile} close={close} disabled={busy} onChange={id=>session?planning?.selectModel?.(id):switchModel(id)}/>}
         </div>}
         <footer>
           {pending ? (

@@ -13,6 +13,8 @@ from pathlib import Path
 from threading import Thread
 from typing import Any
 
+import desk_samples
+
 folder = Path(sys.argv[1]).resolve()
 rule = "A reading must exceed threshold 10 to trigger."
 secret = uuid.uuid4().hex
@@ -65,7 +67,7 @@ with (
 
     def send(fail: bool = False, **req: Any) -> Any:
         out = subprocess.run(
-            [folder / "runtime/python.exe", "-I", "-B", "-X", "utf8", "-S", "bridge.py"],
+            [folder / "runtime/python.exe", "-I", "-B", "-X", "utf8", "-S", "resources/bridge.py"],
             cwd=folder,
             env=env,
             input=json.dumps(req).encode(),
@@ -81,14 +83,18 @@ with (
         assert "data" in data, data
         return data["data"]
 
+    samples = Path(temp) / "samples"
+    desk_samples.create(samples)
+    trial = str(samples / "project-example")
     begin = time.monotonic()
     start = send(op="startup", smoke=False)
-    project = send(op="inspect", root=start["projects"])
+    assert "projects" not in start and "probe" not in start
+    project = send(op="inspect", root=trial)
     ready = time.monotonic() - begin
     ticket = str(uuid.uuid4())
     with ThreadPoolExecutor(1) as pool:
         future = pool.submit(
-            send, op="suite", root=start["projects"], key=project["suite"]["id"], ticket=ticket
+            send, op="suite", root=trial, key=project["suite"]["id"], ticket=ticket
         )
         events = []
         while not future.done():
@@ -122,7 +128,7 @@ with (
     assert send(**req, digest=send(**req)["digest"])["evidence"] == "#1"
     req.update(payload=dict(observations={}))
     send(**req, digest=send(**req)["digest"], fail=True)
-    root = start["probe"]
+    root = str(samples / "mutation-example")
     p = send(op="inspect", root=root)
     ai = dict(op="ai", id=key, root=root, target=p["targets"][0], snapshot=p["snapshot"], text=rule)
     draft = send(**ai, digest=send(**ai)["digest"])

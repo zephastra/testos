@@ -14,7 +14,7 @@ from uuid import uuid4
 
 NAME = "k6.exe" if os.name == "nt" else "k6"
 PACKAGE = Path(__file__).resolve().parents[2]
-BUNDLED = PACKAGE / "node-catalog.json"
+BUNDLED = PACKAGE / "resources" / "node-catalog.json"
 
 
 def bundled() -> bool:

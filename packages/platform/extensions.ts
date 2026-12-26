@@ -71,11 +71,24 @@ export const official = [
     ["probe", "本机 GET 响应检查", { op: "get", input: "target" }],
     ["pair", "GET 与页面检查", { op: "get" }, browser],
   ]),
+  kit("quality", "Quality Toolkit", [
+    ["journey", "代码检查与页面交互核验", source, browser, { op: "assert" }],
+    ["mobile", "多页面窄屏交互核验", { op: "browser", mobile: true, input: "dataset" }, { op: "assert" }],
+    ["dark", "暗色页面缺口统计", { op: "browser", dark: true, input: "target" }, { op: "measure", field: "gaps" }],
+  ]),
   kit("performance", "Performance Toolkit", [
     ["load", "团队性能回归", { op: "load", input: "requirement" }],
     ["combined", "业务回放与性能回归", { op: "replay" }, { op: "load" }],
   ]),
 ];
+// A local-only kit remains available with the current signed catalog.
+// Never bring back a withdrawn network package from an older built-in list.
+export function marketEntries(bundles?: Bundle[]) {
+  if (!bundles?.length) return official;
+  const remote = bundles.map(b => b.manifest);
+  return [...remote, ...official.filter(m => m.id === "testos.quality" &&
+    !remote.some(r => r.id === m.id))];
+}
 // Keep previous shipped releases here when a catalog entry changes. Local files
 // can never publish a reserved ID, including an exact copy of a shipped package.
 const priorReleases: Extension[] = [];

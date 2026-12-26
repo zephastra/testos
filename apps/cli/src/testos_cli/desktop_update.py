@@ -17,7 +17,7 @@ from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from packaging.version import Version
 
-VERSION = "0.2.0-alpha.3"
+VERSION = "0.2.0-alpha.4"
 PUBLIC = "a2d732f935f82ff2a35931f06e9ba61bb2984c13bb0e0913aad175bb1128e477"
 ALPHA = re.compile(r"0\.[0-9]{1,5}\.[0-9]{1,5}-alpha\.[1-9][0-9]{0,5}")
 REPO = "zephastra/testos"
@@ -67,8 +67,12 @@ def verify(envelope: Row) -> Row:
 
 def fetch(url: str, limit: int, dest: Path | None = None) -> bytes:
     result = bytearray()
-    deadline = time.monotonic() + (900 if dest else 20)
-    with httpx.Client(timeout=15, headers={"Accept-Encoding": "identity"}) as client:
+    # A desktop installer can exceed 200 MB. Still bound stalled connections separately.
+    deadline = time.monotonic() + (3600 if dest else 30)
+    headers = {"Accept-Encoding": "identity"}
+    if url.startswith(f"https://api.github.com/repos/{REPO}/releases/assets/"):
+        headers["Accept"] = "application/octet-stream"
+    with httpx.Client(timeout=15, headers=headers) as client:
         target = httpx.URL(url)
         for _ in range(5):
             if (
@@ -87,14 +91,32 @@ def fetch(url: str, limit: int, dest: Path | None = None) -> bytes:
                 with dest.open("xb") if dest else open(os.devnull, "wb") as output:
                     for block in response.iter_raw(131072):
                         size += len(block)
-                        if size > limit or time.monotonic() > deadline:
-                            raise ValueError("Update download exceeded limit")
+                        if size > limit:
+                            raise ValueError("Update download exceeded size limit")
+                        if time.monotonic() > deadline:
+                            raise TimeoutError("Update transfer timed out")
                         if dest:
                             output.write(block)
                         else:
                             result.extend(block)
                 return bytes(result)
     raise ValueError("Too many update redirects")
+
+
+def asset_fallback(version: str, name: str, limit: int, dest: Path | None = None) -> bytes:
+    """One alternate GitHub route after a transport error, with identical verification."""
+    if not ALPHA.fullmatch(version) or name not in {"alpha.json", filename(version)}:
+        raise ValueError("Unexpected asset")
+    tag = "v" + version
+    api = f"https://api.github.com/repos/{REPO}/releases"
+    entry = json.loads(fetch(f"{api}/tags/{tag}", 2097152))
+    if entry["tag_name"] != tag or entry["draft"] is not False or entry["prerelease"] is not True:
+        raise ValueError("Unexpected release")
+    [item] = [a for a in entry["assets"] if a["name"] == name]
+    asset_id = item["id"]
+    if type(asset_id) is not int or asset_id <= 0 or item["state"] != "uploaded":
+        raise ValueError("Unexpected release asset")
+    return fetch(f"{api}/assets/{asset_id}", limit, dest)
 
 
 def latest() -> Row:
@@ -111,7 +133,11 @@ def latest() -> Row:
         and any(a["name"] == "alpha.json" for a in r["assets"])
     ]
     version = max(versions, key=Version)
-    envelope: Row = json.loads(fetch(asset(version, "alpha.json"), 65536))
+    try:
+        body = fetch(asset(version, "alpha.json"), 65536)
+    except httpx.TransportError:
+        body = asset_fallback(version, "alpha.json", 65536)
+    envelope: Row = json.loads(body)
     if verify(envelope)["version"] != version:
         raise ValueError("Unexpected release version")
     return envelope
@@ -135,7 +161,12 @@ def download(cache: Path, p: Row) -> Path:
     target = cache / filename(p["version"])
     with tempfile.TemporaryDirectory(dir=cache) as stage:
         temp = Path(stage) / target.name
-        fetch(asset(p["version"], target.name), p["size"], temp)
+        try:
+            fetch(asset(p["version"], target.name), p["size"], temp)
+        except httpx.TransportError:
+            # Discard the partial download. No unverified bytes are carried across requests.
+            temp.unlink(missing_ok=True)
+            asset_fallback(p["version"], target.name, p["size"], temp)
         check_file(temp, p)
         os.replace(temp, target)
     return target

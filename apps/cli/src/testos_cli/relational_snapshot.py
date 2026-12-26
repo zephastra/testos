@@ -23,7 +23,7 @@ def identifier(value: str) -> str:
     return value
 
 
-def statement(engine: str, fields: list[str]) -> str:
+def statement(engine: str, fields: list[str], *, public_schema: bool = False) -> str:
     if engine not in ENGINES or not 1 <= len(fields) <= 128:
         raise ValueError("Select a database and one to 128 explicit fields")
     selected: dict[str, list[str]] = {}
@@ -46,7 +46,10 @@ def statement(engine: str, fields: list[str]) -> str:
             text = f"CAST({ref} AS text)" if pg else f"CAST({ref} AS CHAR CHARACTER SET utf8mb4)"
             expressions.append(f"'{field}', {text}")
         row = f"{obj}({', '.join(expressions)})"
-        source = f"SELECT {row} AS item FROM {quote}{table}{quote} LIMIT {LIMIT + 1}"
+        ref = f"{quote}{table}{quote}"
+        if pg and public_schema:
+            ref = "ONLY public." + ref
+        source = f"SELECT {row} AS item FROM {ref} LIMIT {LIMIT + 1}"
         aggregate = (
             "COALESCE(json_agg(item), '[]'::json)"
             if pg
@@ -82,12 +85,22 @@ def projection(
     raw = path.read_bytes()
     if digest(raw) != sha:
         raise ValueError("Projection changed")
+    return parse(raw, keys)
+
+
+def parse(
+    raw: bytes,
+    keys: dict[str, list[str]],
+    values: dict[str, dict[tuple[object, ...], Row]] | None = None,
+    engine: str | None = None,
+) -> tuple[str, None, dict[str, dict[tuple[object, ...], str]]]:
     doc = json.loads(raw, object_pairs_hook=unique)
     if (
         not isinstance(doc, dict)
         or set(doc) != {"format", "engine", "tables"}
         or doc["format"] != FORMAT
         or doc["engine"] not in ENGINES
+        or (engine is not None and doc["engine"] != engine)
         or not isinstance(doc["tables"], dict)
         or set(doc["tables"]) != set(keys)
     ):
@@ -110,6 +123,8 @@ def projection(
             raise ValueError("Incomplete column scope")
         schema[table] = sorted(identifier(c) for c in columns)
         result[table] = {}
+        if values is not None:
+            values[table] = {}
         for row in data["rows"]:
             total += 1
             if (
@@ -123,4 +138,6 @@ def projection(
             if None in key or key in result[table]:
                 raise ValueError("Ambiguous record identifier")
             result[table][key] = fingerprint(row)
+            if values is not None:
+                values[table][key] = row
     return fingerprint([doc["engine"], schema]), None, result

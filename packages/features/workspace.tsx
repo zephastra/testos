@@ -1,6 +1,6 @@
 "use client";
 import {useContext,useState,useRef} from "react";
-import {PlanContext,ModelPicker} from "./workspace-agent";
+import {PlanContext,ModelPicker,modelMissing} from "./workspace-agent";
 import {localURL} from "@testos/platform/projects";
 import {
   FolderOpen, Globe, Paperclip, Layers, Workflow, ArrowUp,
@@ -37,7 +37,8 @@ export function IntentComposer({
   const [manual,edit]=useState(false);
   const [reading,wait]=useState(false);
   const input=useRef<HTMLInputElement>(null);
-  const planning=!!(profile||ctx?.models?.active)&&!manual;
+  const needsModel=modelMissing(ctx?.models,profile);
+  const planning=!!ctx?.models&&!needsModel&&!manual;
   async function read(f:File){
     warn("");wait(true);
     try{
@@ -96,7 +97,7 @@ export function IntentComposer({
           </button>
         </div>
       </div>
-      <div className="intent-foot"><span title={hint}>{hint}</span>{planning&&<small>{tr("仅发送需求文字和能力摘要")}</small>}</div>
+      <div className="intent-foot"><span title={hint}>{hint}</span>{needsModel&&!manual&&<small role="status">{tr("当前仅在本机编辑。连接模型后可用 AI 起草。")}</small>}{planning&&<small>{tr("仅发送需求文字和能力摘要")}</small>}</div>
     </form>
     {ctx&&<div className="intent-links">
       <button onClick={()=>ctx.start("","draft",{entry:"templates"})}><Layers size={15}/>{tr("从模板开始")}</button>

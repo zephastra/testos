@@ -10,11 +10,18 @@ import yaml
 
 from .accept import register_accept
 from .agent_commands import register_agent
+from .agent_guide import project_profile
+from .agent_handoff import handoff
 from .agent_kit import agent_kit, agent_retest, agent_serve
 from .agent_memory import history as agent_history
 from .agent_memory import regression as agent_regression
 from .agent_proposal import draft_plan, review_plan
+from .agent_relay import relay
+from .agent_review import review_next
+from .assist import assist
+from .async_observation import setup_redis
 from .autonomous import register_flow
+from .brokers import setup_broker
 from .browser_case import (
     browser_history,
     browser_plan,
@@ -24,12 +31,17 @@ from .browser_case import (
     browser_survey,
 )
 from .browser_setup import browser_bind, browser_setup
+from .ci_check import ci_check
+from .client_link import link_client
 from .connection import approve, draft_export, link_serve, recheck, setup
 from .data_agent import data_agent
 from .data_check import data_check, data_result
 from .file_checks import file_check, file_plugins
+from .flow_observer import confirm_recovery, setup_observer
 from .form_check import form_check, form_result
 from .form_planner import form_discover, form_plan
+from .journey_bundle import export_journey, verify_journey
+from .link_check import check_connection
 from .load_history import performance_result
 from .local_api import api_check
 from .local_check import register
@@ -39,10 +51,16 @@ from .local_plan import plan_local
 from .local_retest import approve_retest, retest_local, retest_status
 from .local_series import series_result
 from .local_verification import verification_result, verify_local
+from .monitors import setup_monitor
+from .observer_plugins import plugins
 from .project_commands import register_center
+from .project_scope import plan_project
 from .relational_snapshot import snapshot_sql
+from .repair_context import repair_context
+from .resource_trace import sample_process
 from .review import register_review
 from .runtime_commands import register_runtime
+from .schema_samples import schema_samples
 from .spa import spa_result
 from .spa_attach import spa_attach
 from .spa_flow import spa_config
@@ -98,18 +116,33 @@ app.command("spa-scope")(spa_scope)
 app.command("spa-start")(spa_start)
 app.command("spa-agent")(spa_agent)
 app.command("file-plugins")(file_plugins)
+app.command("plugins")(plugins)
 app.command("data-check")(data_check)
 app.command("data-agent")(data_agent)
 app.command("data-result")(data_result)
 app.command("state-check")(state_check)
 app.command("snapshot-sql")(snapshot_sql)
+app.command("sample-process")(sample_process)
 app.command("trace-plan")(trace_plan)
 app.command("state-result")(state_result)
 app.command("agent-kit")(agent_kit)
 app.command("setup")(setup)
+app.command("assist")(assist)
+app.command("link-client")(link_client)
+app.command("check-connection")(check_connection)
 app.command("draft-export")(draft_export)
 app.command("draft-plan")(draft_plan)
+app.command("plan-project")(plan_project)
+app.command("repair-context")(repair_context)
+app.command("export-journey")(export_journey)
+app.command("verify-journey")(verify_journey)
 app.command("review-plan")(review_plan)
+app.command("review-next")(review_next)
+app.command("project-profile")(project_profile)
+app.command("relay")(relay)
+app.command("handoff")(handoff)
+app.command("ci-check")(ci_check)
+app.command("schema-samples")(schema_samples)
 app.command("project-history")(agent_history)
 app.command("run-regression")(agent_regression)
 app.command("approve")(approve)
@@ -124,6 +157,11 @@ app.command("browser-repair")(browser_repair)
 app.command("browser-history")(browser_history)
 app.command("form-check")(form_check)
 app.command("form-result")(form_result)
+app.command("confirm-recovery")(confirm_recovery)
+app.command("setup-redis")(setup_redis)
+app.command("setup-monitor")(setup_monitor)
+app.command("setup-broker")(setup_broker)
+app.command("setup-observer")(setup_observer)
 app.command("fixture-copy")(fixture_copy)
 app.command("fixture-reset")(fixture_reset)
 app.command("verify-local")(verify_local)

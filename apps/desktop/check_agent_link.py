@@ -15,7 +15,7 @@ def verify(agent: str, root: Path) -> None:
     def request(action: str, **extra: Any) -> dict[str, Any]:
         req = dict(op="agent_link", action=action, root=str(root), agent=agent, feedback=True)
         response = subprocess.run(
-            [python, "-I", "-S", "-B", "-X", "utf8", "bridge.py"],
+            [python, "-I", "-S", "-B", "-X", "utf8", "resources/bridge.py"],
             input=json.dumps({**req, **extra}), text=True, encoding="utf8", capture_output=True,
             cwd=package, check=True, timeout=30,
         )

@@ -1,6 +1,6 @@
 # <img src="packages/ui/testos.svg" width="30" height="30" alt=""> TestOS
 
-**Windows x64 个人实验版** · [下载 v0.2.0-alpha.3](https://github.com/zephastra/testos/releases/tag/v0.2.0-alpha.3) · [首次试用](docs/alpha.md)。完整解压后双击 `TestOS-Connect.cmd`，让开发助手核对一组 CSV 数据并复测。预发布文件未做 Windows 代码签名，桌面团队入口暂时隐藏。
+**Windows x64 个人实验版** · [下载 v0.2.0-alpha.4](https://github.com/zephastra/testos/releases/tag/v0.2.0-alpha.4) · [首次试用](docs/alpha.md)。完整解压后双击 `TestOS-Connect.cmd`，让开发助手核对一组 CSV 数据并复测。预发布文件未做 Windows 代码签名，桌面团队入口暂时隐藏。
 
 **AI 写代码，TestOS 验证。** 在本机运行浏览器测试和压力测试，按你确认的业务规则核对结果，再把能复现的失败证据交给开发 Agent。
 

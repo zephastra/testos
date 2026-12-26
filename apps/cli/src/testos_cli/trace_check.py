@@ -21,13 +21,37 @@ class Strict(BaseModel):
 
 class Limits(Strict):
     format: Literal["trace-check/1"]
-    kind: Literal["queue", "process", "latency"]
+    kind: Literal[
+        "endurance",
+        "sustained",
+        "sweep",
+        "route",
+        "transfer",
+        "recovery",
+        "reconcile",
+        "queue",
+        "process",
+        "latency",
+        "sequence",
+        "resources",
+        "mujoco",
+        "motion",
+        "idempotency",
+        "api_shape",
+    ]
     reference: str
     candidate: str
     limit: int = Field(ge=0, le=10**9)
 
     @model_validator(mode="after")
     def names(self) -> "Limits":
+        if self.kind in ("sweep", "mujoco", "route") and self.limit > 100:
+            raise ValueError("Use 0 to 100 mm")
+        if (
+            self.kind in ("api_shape", "idempotency", "reconcile", "transfer", "recovery")
+            and self.limit
+        ):
+            raise ValueError("A zero limit is required")
         if self.reference.casefold() == self.candidate.casefold() or any(
             not re.fullmatch("[A-Za-z0-9_-]{1,72}[.]json", s)
             for s in (self.reference, self.candidate)
@@ -49,6 +73,37 @@ class Delivery(Strict):
 class QueueTrace(Strict):
     closed: bool
     deliveries: list[Delivery] = Field(max_length=4000)
+
+
+class SequenceReference(Strict):
+    streams: list[list[str]] = Field(min_length=1, max_length=2000)
+
+    @model_validator(mode="after")
+    def validate_streams(self) -> "SequenceReference":
+        if any(not stream for stream in self.streams) or not any(
+            len(stream) > 1 for stream in self.streams
+        ):
+            raise ValueError("Declare nonempty streams and at least one ordered pair")
+        if sum(map(len, self.streams)) > 2000:
+            raise ValueError("Too many events")
+        return self
+
+
+class SequenceTrace(QueueTrace):
+    ordered: bool
+
+
+def reordered(streams: list[list[str]], deliveries: list[Delivery]) -> int:
+    # The recorder provides the order. Durations are not timestamps.
+    position: dict[str, int] = {}
+    for index, event in enumerate(deliveries):
+        position.setdefault(event.id, index)
+    count = 0
+    for stream in streams:
+        observed = [position[key] for key in stream if key in position]
+        if observed != sorted(observed):
+            count += 1
+    return count
 
 
 class Sample(Strict):
@@ -77,16 +132,177 @@ class Latency(Strict):
     valid: bool
 
 
+def validate_reference(plan: Limits, ref: Row) -> None:
+    from . import (
+        business_check,
+        offline_methods,
+        physics_trace,
+        recovery_check,
+        resource_trace,
+        stress_checks,
+        transfer_check,
+    )
+
+    if plan.kind == "api_shape":
+        offline_methods.shapes(ref)
+        return
+    models: dict[str, type[BaseModel]] = {
+        "route": physics_trace.Course,
+        "sweep": stress_checks.Sweep,
+        "endurance": stress_checks.SoakBudget,
+        "sustained": stress_checks.Performance,
+        "queue": QueueReference,
+        "sequence": SequenceReference,
+        "latency": Latency,
+        "process": ProcessReference,
+        "resources": resource_trace.Budget,
+        "motion": offline_methods.World,
+        "idempotency": offline_methods.Attempts,
+        "reconcile": business_check.Ledger,
+        "transfer": transfer_check.Contract,
+        "recovery": recovery_check.Scenario,
+        "mujoco": physics_trace.Arena,
+    }
+    models[plan.kind].model_validate(ref)
+
+
+def validate_sample(plan: Limits, sample: Row) -> None:
+    """Validate structure only. Never execute a method during pack development."""
+    from . import (
+        business_check,
+        offline_methods,
+        physics_trace,
+        recovery_check,
+        resource_trace,
+        stress_checks,
+        transfer_check,
+    )
+
+    if plan.kind == "api_shape":
+        offline_methods.shapes(sample)
+        return
+    models: dict[str, type[BaseModel]] = {
+        "route": physics_trace.Program,
+        "sweep": physics_trace.Program,
+        "mujoco": physics_trace.Program,
+        "endurance": resource_trace.Series,
+        "resources": resource_trace.Series,
+        "sustained": stress_checks.Windows,
+        "queue": QueueTrace,
+        "sequence": SequenceTrace,
+        "latency": Latency,
+        "process": ProcessTrace,
+        "motion": offline_methods.Motion,
+        "idempotency": offline_methods.Recorded,
+        "reconcile": business_check.Observation,
+        "transfer": transfer_check.Observed,
+        "recovery": recovery_check.Strategy,
+    }
+    models[plan.kind].model_validate(sample)
+
+
+def method_pin(plan: Limits) -> str:
+    import hashlib
+
+    from . import (
+        business_check,
+        offline_methods,
+        physics_trace,
+        recovery_check,
+        resource_trace,
+        stress_checks,
+        transfer_check,
+    )
+
+    module = {
+        "route": physics_trace,
+        "sweep": stress_checks,
+        "endurance": stress_checks,
+        "sustained": stress_checks,
+        "reconcile": business_check,
+        "transfer": transfer_check,
+        "recovery": recovery_check,
+        "motion": offline_methods,
+        "idempotency": offline_methods,
+        "api_shape": offline_methods,
+        "resources": resource_trace,
+        "mujoco": physics_trace,
+    }.get(plan.kind)
+    paths = [__file__]
+    if plan.kind in ("transfer", "recovery"):
+        paths.append(business_check.__file__)
+    if plan.kind == "recovery":
+        paths.append(transfer_check.__file__)
+    if plan.kind == "sweep":
+        paths.append(physics_trace.__file__)
+    if plan.kind == "endurance":
+        paths.append(resource_trace.__file__)
+    if module and module.__file__:
+        paths.append(module.__file__)
+    return fingerprint(
+        [
+            plan.kind,
+            [hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in paths],
+            physics_trace.pin() if plan.kind in ("mujoco", "sweep", "route") else None,
+        ]
+    )
+
+
 def observe(plan: Limits, reference: Row, candidate: Row) -> Row:
-    if plan.kind == "queue":
-        source = QueueReference.model_validate(reference).submitted
+    if plan.kind in (
+        "sweep",
+        "route",
+        "sustained",
+        "endurance",
+        "recovery",
+        "transfer",
+        "reconcile",
+        "resources",
+        "mujoco",
+        "motion",
+        "idempotency",
+        "api_shape",
+    ):
+        from .capability_catalog import registry
+
+        try:
+            facts: Row = registry().resolve(plan.kind + "_trace", "method")(
+                reference, candidate, plan.limit
+            )
+            return facts
+        except (
+            RuntimeError,
+            ImportError,
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            IndexError,
+            AttributeError,
+        ):
+            return {"complete": False}
+    if plan.kind in ("queue", "sequence"):
+        order: Row = {}
+        if plan.kind == "sequence":
+            streams = SequenceReference.model_validate(reference).streams
+            source = [key for stream in streams for key in stream]
+            ordered = SequenceTrace.model_validate(candidate)
+            if not ordered.ordered:
+                return {"complete": False}
+            order = dict(
+                streams=len(streams), reordered_streams=reordered(streams, ordered.deliveries)
+            )
+            trace: QueueTrace = ordered
+        else:
+            source = QueueReference.model_validate(reference).submitted
+            trace = QueueTrace.model_validate(candidate)
         if len(set(source)) != len(source) or any(not i or len(i) > 128 for i in source):
             raise ValueError("Require distinct independent request IDs")
-        trace = QueueTrace.model_validate(candidate)
         expected = set(source)
         actual = Counter(item.id for item in trace.deliveries)
         return dict(
             complete=trace.closed,
+            **order,
             expected=len(source),
             missing=len(expected - actual.keys()),
             unexpected=len(actual.keys() - expected),
@@ -130,7 +346,78 @@ def observe(plan: Limits, reference: Row, candidate: Row) -> Row:
 def verdict(plan: Limits, facts: Row) -> str:
     if facts["complete"] is not True:
         return "INCONCLUSIVE"
-    if plan.kind == "queue":
+    if plan.kind == "transfer":
+        from .transfer_check import consistent
+
+        return "PASS" if consistent(facts) else "BLOCK"
+    if plan.kind == "recovery":
+        from .recovery_check import verdict as recovery_verdict
+
+        return recovery_verdict(facts)
+    if plan.kind == "reconcile":
+        return (
+            "PASS"
+            if all(facts[k] == 0 for k in ("duplicates", "unexpected", "mismatches"))
+            else "BLOCK"
+        )
+    if plan.kind == "sweep":
+        trials = facts["trials"]
+        if not 2 <= len(trials) <= 8 or facts["cases"] != len(trials):
+            return "INCONCLUSIVE"
+        single = plan.model_copy(update={"kind": "mujoco"})
+        gates = [verdict(single, trial) for trial in trials]
+        if "INCONCLUSIVE" in gates:
+            return "INCONCLUSIVE"
+        failed = [i for i, gate in enumerate(gates, 1) if gate == "BLOCK"]
+        if failed != facts["failed_cases"]:
+            return "INCONCLUSIVE"
+        return "BLOCK" if failed else "PASS"
+    if plan.kind == "sustained":
+        return (
+            "PASS"
+            if facts["failed"] == 0 and facts["slow_streak"] <= facts["permitted"]
+            else "BLOCK"
+        )
+    if plan.kind in ("resources", "endurance"):
+        if plan.kind == "endurance" and facts["longest_high_ms"] > facts["allowed_high_ms"]:
+            return "BLOCK"
+        ok = (
+            facts["peak_rss_bytes"] <= facts["max_peak"]
+            and facts["rss_growth_bytes"] <= plan.limit
+            and facts["thread_growth"] <= facts["max_threads"]
+            and facts["handle_growth"] <= facts["max_handles"]
+        )
+        return "PASS" if ok else "BLOCK"
+    if plan.kind == "route":
+        times = facts["checkpoint_ticks"]
+        deadlines = facts["deadlines"]
+        if (
+            not deadlines
+            or len(deadlines) != facts["required_checkpoints"]
+            or times != sorted(set(times))
+        ):
+            return "INCONCLUSIVE"
+        if len(times) != len(deadlines) or any(
+            t <= 0 or t > d for t, d in zip(times, deadlines, strict=True)
+        ):
+            return "BLOCK"
+        return verdict(plan.model_copy(update={"kind": "mujoco"}), facts)
+    if plan.kind == "mujoco":
+        ok = (
+            facts["contacts"] == 0
+            and facts["peak_mm_s"] <= facts["speed_limit"]
+            and facts["final_mm_s"] <= facts["stop_limit"]
+            and facts["final_error_um"] <= plan.limit * 1000
+            and not facts["missed_deadline"]
+        )
+        return "PASS" if ok else "BLOCK"
+    if plan.kind in ("motion", "idempotency", "api_shape"):
+        from .offline_methods import judge
+
+        return judge(plan.kind, facts, plan.limit)
+    if plan.kind in ("queue", "sequence"):
+        if plan.kind == "sequence" and facts["reordered_streams"] != 0:
+            return "BLOCK"
         ok = all(
             facts[name] == 0 for name in ("missing", "unexpected", "duplicates", "failed", "late")
         )
@@ -181,6 +468,39 @@ def perform(
     criteria = dict(
         root=fingerprint(str(root)), plan=scope.model_dump(), reference=fingerprint(reference)
     )
+    if scope.kind in (
+        "route",
+        "sustained",
+        "endurance",
+        "sweep",
+        "reconcile",
+        "transfer",
+        "recovery",
+    ):
+        criteria["method"] = method_pin(scope)
+    if scope.kind in ("motion", "idempotency", "api_shape"):
+        import hashlib
+
+        from . import offline_methods
+
+        criteria["method"] = fingerprint(
+            [scope.kind, hashlib.sha256(Path(offline_methods.__file__).read_bytes()).hexdigest()]
+        )
+    if scope.kind in ("resources", "mujoco"):
+        import hashlib
+
+        from . import physics_trace, resource_trace
+
+        module = physics_trace if scope.kind == "mujoco" else resource_trace
+        if not module.__file__:
+            raise ValueError("Missing method path")
+        criteria["method"] = fingerprint(
+            [
+                scope.kind,
+                hashlib.sha256(Path(module.__file__).read_bytes()).hexdigest(),
+                physics_trace.pin() if scope.kind == "mujoco" else None,
+            ]
+        )
     if previous and previous_sha and verified(previous, previous_sha)["criteria"] != criteria:
         raise ValueError("Changed trace criteria")
     binding = dict(
@@ -210,12 +530,13 @@ def trace_plan(
     connection: Path | None = None,
     reference: str = "reference.json",
     candidate: str = "trace.json",
+    project: Path | None = None,
 ) -> None:
-    """Draft queue (deadline ms), process (RSS bytes) or latency (max increase %) checks."""
-    from .connection import operator
+    """Draft checks. Motion and MuJoCo use mm. Resources use bytes of RSS growth."""
+    from .connection import selected
 
     try:
-        root = operator(connection).bound_project()
+        root = selected(connection, project).bound_project()
         config = Limits.model_validate(
             dict(
                 format="trace-check/1",

@@ -8,7 +8,8 @@ from contextlib import closing
 from pathlib import Path
 from typing import Any
 
-BASE = Path(__file__).resolve().parent
+RESOURCES = Path(__file__).resolve().parent
+BASE = RESOURCES.parent if RESOURCES.name=="resources" else RESOURCES
 sys.path.insert(0, str(BASE / "modules"))
 from testos_cli import desk_ai, project_engine, project_suite, runtime_review  # noqa:E402
 from testos_cli.model_lab import fixture, implementation  # noqa:E402
@@ -91,7 +92,7 @@ def dispatch(req: Record) -> Any:
     op = req["op"]
     if op=="professional" and req.get("action")=="form_suggest":
         from testos_cli.form_suggest import AdviceError, AnonymousForm, suggest
-        sys.path.insert(0,str(BASE))
+        sys.path.insert(0,str(RESOURCES))
         import local_models
 
         folder=history_file().parent
@@ -114,7 +115,7 @@ def dispatch(req: Record) -> Any:
             req.get("action") in ("verify_preview", "verify_run")
             and str(req.get("ref", "")).startswith("text:")
         ):
-            sys.path.insert(0, str(BASE))
+            sys.path.insert(0, str(RESOURCES))
             import local_models
 
             active = local_models.profiles({"op": "models"}, folder)["active"]
@@ -132,7 +133,7 @@ def dispatch(req: Record) -> Any:
     if op == "workspace_ask":
         from testos_kernel.assistant import SYSTEM, parse_answer, prepare
 
-        sys.path.insert(0, str(BASE))
+        sys.path.insert(0, str(RESOURCES))
         import local_models
 
         folder = history_file().parent
@@ -177,7 +178,7 @@ def dispatch(req: Record) -> Any:
             return check_browser()
         if req.get("action") in ("provider", "vision", "flow_provider", "flow_plan"):
             from testos_cli.ui_vision import vision
-            sys.path.insert(0,str(BASE))
+            sys.path.insert(0,str(RESOURCES))
             import local_models
             folder=history_file().parent
             active=req.get("profile") or local_models.profiles({"op":"models"},folder)["active"]
@@ -185,7 +186,7 @@ def dispatch(req: Record) -> Any:
             return vision(folder/"ui-runs",req,provider)
         return ui_dispatch(history_file().parent/"ui-runs",req)
     if op in ("models", "probe", "assistant", "ai") and (op != "ai" or req.get("id")):
-        sys.path.insert(0, str(BASE))
+        sys.path.insert(0, str(RESOURCES))
         import local_models
 
         provider = local_models.profiles(req, history_file().parent)
@@ -204,19 +205,22 @@ def dispatch(req: Record) -> Any:
             return json.loads(log.read_text(encoding="utf8")) if log.exists() else {}
         log.parent.mkdir(parents=True, exist_ok=True)
     if op == "cloud":
-        sys.path.insert(0, str(BASE))
+        sys.path.insert(0, str(RESOURCES))
         from cloud import cloud
 
         return cloud(req)
     if op == "startup":
+        samples = {}
+        if req["smoke"]:
+            fixtures=Path(os.environ["TESTOS_SMOKE_FIXTURES"]).resolve(strict=True)
+            samples=dict(projects=str(fixtures/"project-example"),probe=str(fixtures/"mutation-example"))
         return dict(
             recent=recent(),
             smoke=req["smoke"],
             testPort=os.getenv("TESTOS_SMOKE_PORT") if req["smoke"] else None,
             history=history()[:5],
             url=os.environ.get("TESTOS_API_URL", "http://localhost:8000"),
-            projects=str(BASE / "project-example"),
-            probe=str(BASE / "mutation-example"),
+            **samples,
         )
     if op == "history":
         return history()
@@ -247,7 +251,7 @@ def dispatch(req: Record) -> Any:
         from testos_cli import project_checks
         check_plan, check_files = project_checks.prepare(root, req)
         if req.get("action") == "draft" and check_plan["method"] == "examples":
-            sys.path.insert(0, str(BASE))
+            sys.path.insert(0, str(RESOURCES))
             import local_models
             folder = history_file().parent
             active = local_models.profiles({"op":"models"}, folder)["active"]

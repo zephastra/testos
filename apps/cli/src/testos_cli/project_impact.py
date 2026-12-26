@@ -74,7 +74,7 @@ def dependencies(files: dict[str, bytes]) -> tuple[dict[str, list[str]], set[str
                 }
                 if stem.endswith(".js"):
                     candidates.update({stem[:-3] + ".ts", stem[:-3] + ".tsx"})
-                matches = candidates.intersection(files)
+                matches = {candidate for candidate in candidates if candidate in files}
                 if len(matches) != 1:
                     uncertain.add(path)
                 refs.update(matches)
@@ -86,7 +86,9 @@ def dependencies(files: dict[str, bytes]) -> tuple[dict[str, list[str]], set[str
 
 def changes(root: Path, files: dict[str, bytes], base: str) -> tuple[str, list[str], bool]:
     exe = shutil.which("git")
-    if not exe or not (root / ".git").exists():
+    if not exe or (
+        not (root / ".git").exists() and not re.fullmatch("[0-9a-f]{40}(?:[0-9a-f]{24})?", base)
+    ):
         return "", [], True
 
     def git(*args: str) -> str:
@@ -101,7 +103,7 @@ def changes(root: Path, files: dict[str, bytes], base: str) -> tuple[str, list[s
 
     try:
         commit = git("rev-parse", "--verify", "--end-of-options", base + "^{commit}").strip()
-        entries = git("ls-tree", "-r", "-z", commit).split("\0")
+        entries = git("ls-tree", "-r", "-z", commit, "--", ".").split("\0")
         paths = set(files)
         for entry in entries:
             if not entry:

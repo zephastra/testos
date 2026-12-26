@@ -12,6 +12,7 @@ from pathlib import Path
 from threading import Thread
 from typing import Any, cast
 
+import desk_samples
 from playwright.sync_api import Page, sync_playwright
 
 here = Path(sys.argv[1]).resolve()
@@ -44,7 +45,7 @@ def launch(scenario: str, stage: str, project: Path | None = None) -> Iterator[P
     # Windows picker on a host. check_picker.py covers it in a disposable VM.
     if project:
         seed = subprocess.run(
-            [here / "runtime/python.exe", "-I", "-B", "-X", "utf8", "-S", "bridge.py"],
+            [here / "runtime/python.exe", "-I", "-B", "-X", "utf8", "-S", "resources/bridge.py"],
             input=json.dumps({"op": "inspect", "root": str(project)}).encode(),
             capture_output=True,
             env=env,
@@ -116,7 +117,9 @@ def goal(page: Page, text: str, button: str) -> None:
 
 
 def code(missing: bool = False) -> None:
-    project = here / "project-example"
+    project = out / "samples" / "project-example"
+    if not missing:
+        desk_samples.create(project.parent)
     if missing:
         project = out / "source"
         project.mkdir()

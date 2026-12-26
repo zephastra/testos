@@ -1,0 +1,17 @@
+testos_approved:
+  tags: [testos-isolated]
+  timeout: 8 minutes
+  variables:
+    GIT_STRATEGY: empty
+  rules:
+    - if: '$CI_COMMIT_REF_PROTECTED == "true" && $CI_PIPELINE_SOURCE == "web"'
+      when: manual
+      allow_failure: false
+  script:
+    - '[[ "$TESTOS_PLAN_PIN" =~ ^[0-9a-f]{64}$ ]]'
+    - 'testos ci-check --connection "${TESTOS_CONNECTION:?}" --plan-pin "$TESTOS_PLAN_PIN" --junit > testos.xml'
+  artifacts:
+    when: always
+    expire_in: 7 days
+    reports:
+      junit: testos.xml

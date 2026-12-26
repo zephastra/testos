@@ -4,7 +4,7 @@ import asyncio
 import json
 import threading
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal, get_args
 
 import typer
 from testos_contracts import AgentActionRequest, HumanApproval
@@ -20,6 +20,20 @@ if TYPE_CHECKING:
     from .connection import Connection
 
 Row = dict[str, Any]
+PlanFormat = Literal[
+    "agent-plan/1",
+    "agent-plan/2",
+    "agent-plan/3",
+    "agent-plan/4",
+    "agent-plan/5",
+    "agent-plan/6",
+    "agent-plan/7",
+    "agent-plan/8",
+    "agent-plan/9",
+    "agent-plan/10",
+]
+PLAN_FORMATS = get_args(PlanFormat)
+
 TOOL = "run_test"
 ERRORS = (*state_check.ERRORS, typer.BadParameter, RuntimeError)
 
@@ -29,11 +43,15 @@ def request(ticket: Row) -> AgentActionRequest:
 
 
 def runner(kind: str) -> Any:
+    if kind == "check-pack/1":
+        from . import check_pack
+
+        return check_pack
     if kind == "trace-check/1":
         from . import trace_check
 
         return trace_check
-    if kind == "agent-plan/1":
+    if kind in PLAN_FORMATS:
         from . import agent_plan
 
         return agent_plan
@@ -80,7 +98,7 @@ def issue(
             previous=str(previous) if previous else None,
             previous_sha=previous_sha,
         )
-        if preview["format"] == "agent-plan/1":
+        if preview["format"] in (*PLAN_FORMATS, "check-pack/1"):
             ticket["methods"] = preview["order"]
         pin = agent_request_hash(request(ticket))
         if approve is None:
@@ -156,6 +174,9 @@ def public(report: Row) -> Row:
         }
     if "api" in facts:
         result["steps"] = [step["status"] for step in facts["api"].get("steps", [])]
+    if "pack" in facts:
+        result["pack"] = facts["pack"]
+        result["failed_checks"] = [c["index"] for c in facts["pack"] if c["gate"] == "BLOCK"]
     if "checks" in facts:
         result["failed_checks"] = [
             i for i, check in enumerate(facts["checks"], 1) if check["passed"] is not True
@@ -235,7 +256,7 @@ class Session:
             raise ValueError("Unmatched tool output")
         return dict(state="COMPLETED", **result)
 
-    def run(self) -> Row:
+    def run(self, *, require_fresh: bool = False) -> Row:
         def check() -> Row:
             t = self.ticket
             report = self.engine.perform(
@@ -247,12 +268,21 @@ class Session:
             )
             return self.verify(report["digest"])
 
+        executed = None
         if self.status()["state"] == "AVAILABLE":
-            local_retest.execute_once(self.root, self.req, self.auth, TOOL, check)
+            executed = local_retest.execute_once(self.root, self.req, self.auth, TOOL, check)
+        if require_fresh and (not executed or not executed.get("receipt")):
+            raise ValueError("No fresh execution receipt")
         return self.result()
 
 
-async def serve(session: "Session | Connection") -> None:
+async def serve(session: "Session | Connection", *, role: str = "", scope: str = "") -> None:
+    from . import agent_handoff
+
+    if role or scope:
+        if isinstance(session, Session):
+            raise ValueError("Connection required")
+        agent_handoff.validate(session, role, scope)
     from mcp import types
     from mcp.server import Server
     from mcp.server.stdio import stdio_server
@@ -261,13 +291,17 @@ async def serve(session: "Session | Connection") -> None:
     descriptions = {
         "inspect_test": "Check the authorized scope, expiry and previous test fingerprint.",
         TOOL: "Run the one approved check. Further calls only retrieve saved evidence.",
-        "test_result": "Read the verified result after running or reconnecting. Never executes.",
+        "test_result": (
+            "Read verified results. receipt identifies this run. On retest, parent identifies "
+            "the prior run. Never use a current receipt as the parent."
+        ),
     }
     schemas: dict[str, Row] = {}
     handlers = {"inspect_test": session.inspect, "test_result": session.result}
     if not isinstance(session, Session):
         descriptions["inspect_project"] = (
-            "Read project capabilities and gaps. No files or inputs returned."
+            "Start with focus for next action, history and affected checks. "
+            "Use guide.pack for evidence and reasons. No file contents returned."
         )
         handlers["inspect_project"] = session.inspect_project
         handlers["list_capabilities"] = session.list_capabilities
@@ -282,16 +316,45 @@ async def serve(session: "Session | Connection") -> None:
         )
         descriptions["propose_test_plan"] = (
             "Choose an objective and optionally an observed GET number from the user's goal. "
-            "For a selection ask the operator to preview testos review-plan. Otherwise ask for "
-            "missing inputs for testos draft-plan. Cannot execute or approve."
+            "For multi-step API writes follow inspect_project.guide.journey. Prefer its inline "
+            "recipe with a catalog asset for numeric examples without a draft file. "
+            "For a documented behavior use inspect_project.guide.contract to draft public "
+            "testos-rule.json in the workspace, then propose objective contract. "
+            "Use inspect_project.guide choices. Use examples with a target index to propose "
+            "boundary inputs without test files. Use reuse with a verified template asset. "
+            "Use changes for affected tests or requirement with a 1-based local rule index. "
+            "Use flow to inspect an API catalog, then choose ordered operation numbers. "
+            "Use websocket, mongodb or docker for one approved local observation. "
+            "Use rabbitmq for queue counters or kafka for one partition and optional lag. "
+            "For guide.pack choose observed checks by index with objective pack, asset and "
+            "operations. Required checks are always included. Refresh stale evidence first. "
+            "Use trace for an operator's local trace-check plan, including offline motion, "
+            "MuJoCo, resource growth, API shapes and idempotency. Use transfer for linked debits "
+            "and credits or recovery for isolated SQLite fault replay within a trace plan. "
+            "Use queue for a configured Redis completion log or eventual for a state change. "
+            "For live PostgreSQL/MySQL or concurrent writes use sequence. Read its catalog "
+            "and candidates, choose operations and optionally a 1-based parallel_step "
+            "for duplicate submissions. Never infer permission from a suggestion. "
+            "Use discover then expand or interact for observed pages and reversible actions. "
+            "For expand/interact inspect catalog first, then pass a subset of its indexes in "
+            "operations with asset=source to narrow the next proposal before review. "
+            "For regression choose a verified asset ID. Ask the operator to open TestOS-Review "
+            "to supply local inputs and review. Never executes or approves."
         )
-        descriptions["list_capabilities"] = "List local methods, detected dependencies and limits."
+        descriptions["list_capabilities"] = (
+            "List capabilities, inputs, permissions, possible effects, evidence "
+            "and recovery. Never authorize a run from this metadata."
+        )
         descriptions["analyze_changes"] = (
             "Read the regression selection, dependency coverage and fallback reasons since HEAD."
         )
         descriptions[TOOL] = (
             "Inspect the active test first. Run that one approval or return its receipt."
         )
+    if role:
+        allowed = agent_handoff.TOOLS[role]
+        descriptions = {k: v for k, v in descriptions.items() if k in allowed}
+        handlers = {k: v for k, v in handlers.items() if k in allowed}
     reads = (
         Reads(session.root, handlers, limit=8)
         if isinstance(session, Session)
@@ -316,7 +379,18 @@ async def serve(session: "Session | Connection") -> None:
     def invoke(name: str, arguments: Row) -> Row:
         # A cancelled stdio request must not unlock a still-running worker.
         with lock:
-            return session.run() if name == TOOL else reads.read(name, arguments)
+            if role and not isinstance(session, Session):
+                agent_handoff.validate(session, role, scope)
+            if name == TOOL:
+                return session.run()
+            result = reads.read(name, arguments)
+            if not isinstance(session, Session) and name in {"propose_test_plan", "propose_retest"}:
+                from .agent_review import remember
+
+                if role:
+                    agent_handoff.validate(session, role, scope)
+                remember(session, name, arguments, result, reads.last_audit)
+            return result
 
     @server.call_tool()  # type: ignore[untyped-decorator]
     async def call(name: str, arguments: Row) -> list[types.TextContent]:

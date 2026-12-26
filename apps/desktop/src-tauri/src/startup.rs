@@ -16,15 +16,15 @@ use windows_sys::Win32::{
 
 const OVERRIDE: &str = "WEBVIEW2_BROWSER_EXECUTABLE_FOLDER";
 const FILES: &[&str] = &[
-    "bridge.py",
-    "local_models.py",
-    "cloud.py",
+    "resources/bridge.py",
+    "resources/local_models.py",
+    "resources/cloud.py",
     "runtime/python.exe",
     "runtime/python312.dll",
     "runtime/Lib/encodings/__init__.py",
     "modules/testos_cli/project_suite.py",
-    "testos_cli.agent_hook.py",
-    "node-catalog.json",
+    "resources/testos_cli.agent_hook.py",
+    "resources/node-catalog.json",
 ];
 
 fn version(s: &str) -> Option<[u32; 4]> {

@@ -17,8 +17,7 @@ class DesktopSetup {
     const string Manifest = ".testos-package";
     const string Manager = "TestOS-Manage.exe";
     static readonly string[] Required = {
-        "TestOS.exe","bridge.py","local_models.py","cloud.py","testos_cli.agent_hook.py",
-        "node-catalog.json",@"runtime\python.exe",@"runtime\python312.dll",
+        "TestOS.exe",@"runtime\python.exe",@"runtime\python312.dll",
         @"modules\testos_cli\project_suite.py"
     };
     static readonly string Self = Assembly.GetExecutingAssembly().Location;
@@ -112,6 +111,14 @@ class DesktopSetup {
             if (File.Exists(path) && VersionOf(Target(path))=="")
                 throw new IOException("同名开始菜单项属于其他程序，未覆盖。");
         }
+        string review = Link("TestOS Review");
+        if (File.Exists(review)) {
+            string target = Target(review);
+            if (String.IsNullOrEmpty(target) || !Path.IsPathRooted(target) ||
+                !Same(Path.GetFileName(target),"TestOS-Review.cmd") ||
+                VersionOf(Path.Combine(Path.GetDirectoryName(target),"TestOS.exe"))=="")
+                throw new IOException("开始菜单中的审核入口属于其他程序，未覆盖。");
+        }
         string rollback = Link("TestOS Rollback");
         if (File.Exists(rollback) && !Same(Target(rollback),Child(root,Manager)))
             throw new IOException("回退快捷方式冲突，未覆盖。");
@@ -127,6 +134,10 @@ class DesktopSetup {
         }
         foreach (string name in Required)
             if (!files.ContainsKey(name)) throw new InvalidDataException(name);
+        // Old installations keep their original layout for rollback and removal.
+        string prefix = files.ContainsKey(@"resources\bridge.py") ? @"resources\" : "";
+        foreach (string item in new[]{"bridge.py","local_models.py","cloud.py","testos_cli.agent_hook.py","node-catalog.json"})
+            if (!files.ContainsKey(prefix+item)) throw new InvalidDataException(item);
         return files;
     }
     static void CheckVersion(string dir) {
@@ -158,6 +169,9 @@ class DesktopSetup {
             Shortcut(previous,prior,"");
             Shortcut(Link("TestOS Rollback"),Child(root,Manager),"--rollback");
         }
+        string review = Child(Path.GetDirectoryName(exe),"TestOS-Review.cmd");
+        if (File.Exists(review)) Shortcut(Link("TestOS Review"),review,"");
+        else if (File.Exists(Link("TestOS Review"))) File.Delete(Link("TestOS Review"));
         Shortcut(current,exe,"");
         Register(exe);
     }
@@ -210,7 +224,7 @@ class DesktopSetup {
             File.Delete(Child(item.Key,Manifest));
             if (!Directory.EnumerateFileSystemEntries(item.Key).Any()) Directory.Delete(item.Key);
         }
-        foreach (string name in new[]{"TestOS","TestOS Previous","TestOS Rollback"}) File.Delete(Link(name));
+        foreach (string name in new[]{"TestOS","TestOS Previous","TestOS Rollback","TestOS Review"}) File.Delete(Link(name));
         string connector = Child(root,Connector);
         if (OwnConnector(connector)) {
             string stamp = Child(root,Connector+".sha256");
@@ -243,6 +257,8 @@ class DesktopSetup {
                 foreach (var entry in zip.Entries) {
                     if (entry.Name.Length==0) continue;
                     string relative = entry.FullName.Replace('/','\\');
+                    if (priorZip==null && new[]{"example","mutation-example","project-example"}.Contains(relative.Split('\\')[0],StringComparer.OrdinalIgnoreCase))
+                        throw new InvalidDataException("Unexpected developer fixture");
                     string dest = Child(stage,relative);
                     Directory.CreateDirectory(Path.GetDirectoryName(dest));
                     entry.ExtractToFile(dest);
@@ -281,21 +297,25 @@ class DesktopSetup {
             string prior = Install("TestOS-Local-0",priorZip);
             string priorHash = HashFile(prior);
             string latest = Install(Build);
+            foreach (string sample in new[] {"example", "mutation-example", "project-example"}) {
+                if (Directory.Exists(Child(Path.GetDirectoryName(latest), sample))) return 11;
+            }
             Install(Build);
             if (!Same(Target(Link("TestOS Previous")),prior) || !Same(Target(Link("TestOS")),latest)) return 2;
             Rollback();
             if (!Same(Target(Link("TestOS")),prior) || !Same(Target(Link("TestOS Previous")),latest)) return 3;
             Rollback();
             if (!Same(Target(Link("TestOS")),latest)) return 4;
+            if (!Same(Target(Link("TestOS Review")),Child(Path.GetDirectoryName(latest),"TestOS-Review.cmd"))) return 10;
             if (!OwnConnector(Child(root,Connector)) || HashFile(prior)!=priorHash ||
                 !File.Exists(Child(Path.GetDirectoryName(latest),"version.txt"))) return 9;
-            string edited = Path.Combine(Path.GetDirectoryName(prior),"bridge.py");
+            string edited = Path.Combine(Path.GetDirectoryName(prior),"version.txt");
             File.AppendAllText(edited,"# test marker");
             try { Rollback(); return 5; } catch(IOException) { }
             if (!Same(Target(Link("TestOS")),latest)) return 6;
             string note = Child(root,"notes.txt");
             File.WriteAllText(note,"preserve");
-            if (!Uninstall() || File.Exists(prior) || File.Exists(latest) || !File.Exists(edited) ||
+            if (!Uninstall() || File.Exists(Link("TestOS Review")) || File.Exists(prior) || File.Exists(latest) || !File.Exists(edited) ||
                 File.ReadAllText(note)!="preserve" || Directory.EnumerateFiles(menu).Any()) return 7;
             return 0;
         } finally {

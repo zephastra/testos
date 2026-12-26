@@ -1,0 +1,286 @@
+"""Bounded, local-only observers. No client-supplied queries, messages or commands."""
+
+import hashlib
+import os
+import socket
+import time
+from importlib.metadata import version
+from pathlib import Path
+from typing import Annotated, Any, Literal, Self
+from uuid import uuid4
+
+import typer
+from pydantic import Field, TypeAdapter, model_validator
+
+from . import local_api, observer_plugins
+from .local_retest import read, write
+from .project_history import home
+from .project_scan import fingerprint
+from .state_check import ERRORS, Strict
+
+Mode = Literal["websocket", "mongodb", "docker"]
+DEPENDENCIES: dict[Mode, str] = {"websocket": "wsproto", "mongodb": "pymongo", "docker": "docker"}
+Row = dict[str, Any]
+Name = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")]
+
+
+class SocketProfile(Strict):
+    mode: Literal["websocket"]
+    port: int = Field(ge=1024, le=65535)
+    path: str
+    fields: dict[str, local_api.Kind]
+    bounds: dict[str, local_api.Bound] = Field(default_factory=dict)
+
+    def contract(self) -> local_api.Get:
+        return local_api.Get(path=self.path, fields=self.fields, bounds=self.bounds)
+
+    @model_validator(mode="after")
+    def validate_event(self) -> Self:
+        self.contract()
+        return self
+
+
+class MongoProfile(Strict):
+    mode: Literal["mongodb"]
+    port: int = Field(ge=1024, le=65535)
+    database: Name
+    collection: Name
+    expected_count: int = Field(ge=0, le=10000)
+
+    @model_validator(mode="after")
+    def public_only(self) -> Self:
+        if (
+            self.database.lower() in {"admin", "local", "config"}
+            or self.collection.lower() == "system"
+        ):
+            raise ValueError("Use an isolated application collection")
+        return self
+
+
+class ContainerProfile(Strict):
+    mode: Literal["docker"]
+    container: str = Field(pattern="^[0-9a-f]{64}$")
+    running: bool
+    max_restarts: int = Field(ge=0, le=10000)
+    health: Literal["healthy", "unhealthy", "starting"] | None = None
+
+
+Config = SocketProfile | MongoProfile | ContainerProfile
+PROFILE: TypeAdapter[Config] = TypeAdapter(Annotated[Config, Field(discriminator="mode")])
+
+
+def location(root: Path, mode: Mode) -> Path:
+    if mode not in DEPENDENCIES:
+        raise ValueError("Unsupported observer")
+    path = home(root) / "monitors" / (mode + ".json")
+    if path.resolve() != path or path.is_relative_to(root.resolve()):
+        raise ValueError("Keep monitor profiles private")
+    return path
+
+
+def configured(root: Path, mode: Mode) -> Config:
+    data = read(location(root, mode))
+    config = PROFILE.validate_python(data["config"])
+    if config.mode != mode or data["project"] != fingerprint(str(root.resolve())):
+        raise ValueError("Wrong monitor profile")
+    return config
+
+
+def present(root: Path, mode: Mode) -> bool:
+    try:
+        configured(root, mode)
+        return True
+    except ERRORS:
+        return False
+
+
+def setup_monitor(profile: Path, connection: Path | None = None) -> None:
+    """Bind a public loopback socket, disposable MongoDB or local container observation."""
+    from .connection import operator
+
+    try:
+        root = operator(connection).bound_project()
+        if profile.resolve().is_relative_to(root):
+            raise ValueError("Use an external profile")
+        config = PROFILE.validate_python(read(profile.absolute()))
+        path = location(root, config.mode)
+        typer.echo(config.model_dump_json(exclude_none=True))
+        typer.confirm(
+            "只绑定本机隔离环境，替换此观察器配置？不执行测试。", default=False, abort=True
+        )
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(uuid4().hex + ".tmp")
+        write(tmp, dict(config=config.model_dump(), project=fingerprint(str(root.resolve()))))
+        tmp.replace(path)
+    except ERRORS as exc:
+        raise typer.BadParameter("Review the external profile and connection.") from exc
+
+
+def bind(root: Path, mode: Mode) -> Row:
+    cfg = configured(root, mode)
+    name = mode + "_observer"
+    observer_plugins.require(root, name)
+    return dict(
+        profile=fingerprint(cfg.model_dump()),
+        plugins={name: "1"},
+        dependency=version(DEPENDENCIES[mode]),
+        engine=hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+    )
+
+
+def proposal(root: Path, mode: Mode) -> tuple[Row, Row]:
+    base: Row = dict(objective=mode, execution="NOT_RUN", release="UNDECIDED")
+    try:
+        scope = bind(root, mode)
+    except (*ERRORS, ImportError):
+        return dict(
+            base,
+            status="NEEDS_INPUT",
+            missing=["active_observer_and_private_profile"],
+            next_step="Run plugins doctor and setup-monitor with a reviewed external profile.",
+        ), {}
+    return dict(
+        base, status="DRAFT", scope=scope, next_step="Review the configured local read and limits."
+    ), dict(format="agent-plan/8", monitor=mode)
+
+
+def first_event(cfg: SocketProfile) -> bytes:
+    from wsproto import ConnectionType, WSConnection, events
+
+    host = f"127.0.0.1:{cfg.port}"
+    protocol = WSConnection(ConnectionType.CLIENT)
+    deadline = time.monotonic() + 4
+    payload = bytearray()
+    accepted = False
+    budget = 65536
+    with socket.create_connection(("127.0.0.1", cfg.port), timeout=3) as sock:
+        sock.sendall(protocol.send(events.Request(host=host, target=cfg.path)))
+        while budget and time.monotonic() < deadline:
+            sock.settimeout(max(0.001, deadline - time.monotonic()))
+            data = sock.recv(min(budget, 8192))
+            if not data:
+                break
+            budget -= len(data)
+            protocol.receive_data(data)
+            for event in protocol.events():
+                if isinstance(event, events.AcceptConnection):
+                    accepted = True
+                elif accepted and isinstance(event, events.TextMessage):
+                    payload.extend(event.data.encode("utf8"))
+                    if event.message_finished:
+                        return bytes(payload)
+                elif accepted and isinstance(event, events.Ping):
+                    sock.sendall(protocol.send(event.response()))
+                else:
+                    raise ValueError("Unsupported or incomplete event")
+    raise ValueError("No complete message within limits")
+
+
+def websocket(cfg: SocketProfile) -> tuple[Row, list[str]]:
+    payload = first_event(cfg)
+    try:
+        data = local_api.decode(payload)
+    except (ValueError, RecursionError):
+        return dict(messages=1), ["json_object"]
+    errors = local_api.mismatches(cfg.contract(), data, {})
+    fields = sorted(cfg.fields)
+    return dict(messages=1, fields=len(fields)), [
+        f"{rule}:{fields.index(key) + 1}" for rule, key in (error.split(":", 1) for error in errors)
+    ]
+
+
+def mongodb(cfg: MongoProfile) -> tuple[Row, list[str]]:
+    from pymongo import MongoClient, timeout
+
+    with (
+        timeout(4),
+        MongoClient[dict[str, Any]](
+            "127.0.0.1",
+            cfg.port,
+            directConnection=True,
+            serverSelectionTimeoutMS=2000,
+            connectTimeoutMS=1500,
+            socketTimeoutMS=2000,
+            retryReads=False,
+        ) as client,
+    ):
+        db = client[cfg.database]
+        names = db.list_collection_names(filter={"name": cfg.collection, "type": "collection"})
+        if names != [cfg.collection]:
+            raise ValueError("Collection missing")
+        count = db[cfg.collection].count_documents({}, limit=10001, maxTimeMS=1800)
+        if db.list_collection_names(filter={"name": cfg.collection, "type": "collection"}) != names:
+            raise ValueError("Collection changed")
+    if type(count) is not int or not 0 <= count <= 10001:
+        raise ValueError("Invalid count")
+    return dict(count=count, capped=count == 10001), (
+        [] if count == cfg.expected_count else ["count"]
+    )
+
+
+def docker(cfg: ContainerProfile) -> tuple[Row, list[str]]:
+    from docker import APIClient
+
+    endpoint = (
+        "npipe:////./pipe/docker_engine" if os.name == "nt" else "unix:///var/run/docker.sock"
+    )
+    client = APIClient(base_url=endpoint, version="1.41", timeout=4)
+    try:
+        client.trust_env = False
+        url = f"{client.base_url}/v1.41/containers/{cfg.container}/json"
+        with client.get(url, stream=True, allow_redirects=False, timeout=4) as response:
+            if response.status_code != 200:
+                raise ValueError("Inspection unavailable")
+            buf = bytearray()
+            for chunk in response.iter_content(16384):
+                buf.extend(chunk)
+                if len(buf) > 1048576:
+                    raise ValueError("Oversized container response")
+            data = local_api.decode(bytes(buf))
+    finally:
+        client.close()
+    if data["Id"] != cfg.container:
+        raise ValueError("Container changed")
+    state = data["State"]
+    running = state["Running"]
+    restarts = data["RestartCount"]
+    if type(running) is not bool or type(restarts) is not int or restarts < 0:
+        raise ValueError("Missing state")
+    observed = dict(running=running, restarts=restarts)
+    failures = []
+    if running != cfg.running:
+        failures.append("running")
+    if restarts > cfg.max_restarts:
+        failures.append("restarts")
+    if cfg.health:
+        health = state["Health"]["Status"]
+        if health not in {"healthy", "unhealthy", "starting"}:
+            raise ValueError("Unknown health")
+        observed.update(health=health)
+        if health != cfg.health:
+            failures.append("health")
+    return observed, failures
+
+
+def run(root: Path, mode: Mode, pin: Row) -> Row:
+    from .capability_catalog import registry
+
+    config = configured(root, mode)
+    if bind(root, mode) != pin or fingerprint(config.model_dump()) != pin["profile"]:
+        raise ValueError("Monitor changed")
+    observe = registry().resolve(mode + "_observer", "observer")
+    try:
+        observations, failed = observe(config)
+        if not observations or bind(root, mode) != pin:
+            raise ValueError("Evidence incomplete")
+    except Exception:
+        # Protocol and dependency exceptions can include raw events or private daemon data.
+        return dict(
+            gate="INCONCLUSIVE", observations={}, failed_limits=[], reason="observation_unavailable"
+        )
+    return dict(
+        gate="BLOCK" if failed else "PASS",
+        observations=observations,
+        failed_limits=failed,
+        reason="contract_mismatch" if failed else "observed",
+    )

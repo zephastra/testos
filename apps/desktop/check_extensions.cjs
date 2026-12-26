@@ -65,7 +65,10 @@ async function check() {
       });
     }
   }
-  assert.equal(count, 14);
+  assert.equal(count, 17);
+  const quality = sdk.official.find(m=>m.id==="testos.quality");
+  assert.equal(sdk.marketEntries([{manifest:quality}]).length,1);
+  assert.equal(sdk.marketEntries([{manifest:sdk.official[0]}]).length,2);
   for (const id of ["release-smoke", "interaction-audit"]) {
     const manifest = require(`../../examples/extensions/${id}.json`);
     const local = await sdk.pack(manifest);

@@ -6,10 +6,46 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [助手工程入口、Git 选测、质量窗口、插件增量更新和仿真](docs/implementation-status.md#w4-assisted-preview)。开发与本地限定核验完成。公开预发布须通过分支 CI、包核对、签名、安装升级及回退检查。真实外部验收保留下列条件。
+
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [按变更选测与交易恢复](docs/implementation-status.md#w4-project-focus)。本机项目上下文、历史复发、依赖选测、交易双边核验、SQLite 断连、规则包交换、移动障碍与限时途经点、便携版旧回执复读。仅同步开发分支。真实用户、独立环境、原生第三方客户端按既有条件验收。
+
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [组合核验与交接开发、限定验证](docs/implementation-status.md#w4-check-pack)。助手选项、独立流水对账、源码关联重采、异常退出保护、持续超限与多窗口退化、声明式检查包、多场景仿真和客户端接续。保留第一轮误报和未归因事件。真实客户端和独立试用仍按下方待办验收。
+
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [本机 P0、P1 开发与限定验证](docs/implementation-status.md#w4-local-relay)。快速接入、共享能力目录、复发选测、并发及关闭后复核、资源对比、插件筛选及锁文件、受控交接、MuJoCo 小车重放。保留首次超时及启动器误测。独立项目和真实客户端严格验收仍待复核。
+
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [本地交接、扩展与二维运动回放](docs/implementation-status.md#w4-local-handoff)。本机验证编号提案、工具分工、授权切换、错误输出复测、历史排序、市场筛选、离线方法和候选便携包。外部验收仍按下列待办执行，不上传或发布。
+
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [服务端数据、回执和缓存联测](docs/implementation-status.md#w4-server-receipts)。隔离环境中复用同一草案，PostgreSQL 和 MySQL 均拦截三类故障及恢复残留。真实 Codex 生成草案并通过 MCP 读证据、建议修复，应用与复测由夹具完成。保留 P7 / P9 的陌生项目计时和独立验收。
+
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [同一操作的多源核验与离线复核](docs/implementation-status.md#w4-linked-receipts)。本机限定范围完成操作关联、接口与数据一致性、异步回执、恢复保护、历史复发、版本差异、助手复测和脱敏证据导出。首次冷启动与真实客户端独立验收保留下一项。
+
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [有出处的业务流程、跨组件检查和原计划复测](docs/implementation-status.md#w4-journeys)。本机测试副本和独立 stdio 验证，另用两次真实 Codex 会话获得草案与修复建议。浏览器按观测缩小范围，离线生成样本，回归优先级、JUnit 和两种 CI 模板完成本地核对。
+- [ ] W4.P7 / P9 · 项目方提供已有可恢复副本、可用角色、授权和独立预期后，在陌生应用计时，分别记录人工必填、实际审核、定制代码、未覆盖项和恢复证据。真实客户端自主调用与 GitLab 执行器实跑另验。不得以合成用例计作独立验收。
+
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [助手引用原文提案与独立核对](docs/implementation-status.md#w4-cited-rules)。完成本机样本、GET 与 MongoDB 计数、失败上下文、增量排序、一次授权 CI 和观察插件预览。真实客户端自主提案与外部 CI 待验。
+- [x] W4.UI · [设置分区和无模型引导](docs/implementation-status.md#w4-cited-rules)。桌面构建产物隔离验证两种主题、回到草稿和更新入口。新装 EXE 原生流程仍待用户试用反馈。
+
+- [x] W4.P3 / P5 / P7 / P9 · [助手接入、规划、无测试样本、修复证据与项目复用](docs/implementation-status.md#w4-guide)。三类配置独立进程切换，匿名目标、独立预期、原计划复测及模板再次运行通过。本轮验收到本机协议，真实客户端和独立用户计时保留待验。
+- [x] W4.P5 / W4.EXT · [增强 GET 契约和快照差异，增加三种本机只读观察](docs/implementation-status.md#w4-guide)。已核对 WebSocket 首条事件、MongoDB 普通集合数量、Podman 提供的 Docker 兼容接口。原生 Docker 和真实业务服务未验。
+
+- [x] W4.UI / P7 · [Windows 交付包清理与依赖审核](docs/implementation-status.md#w4-scoped-checks)。本机核对 ZIP、安装器内嵌文件及隔离安装。三组开发样例移出，内部支持文件移至 resources，保留离线浏览器，核对原版升级回退。未发布。
+- [x] W4.P3 / P5 / P7 / P9 · [静态推荐、按需求选测、失败定位、变化回归与历史复用](docs/implementation-status.md#w4-scoped-checks)。限已识别的可信测试与同一连接的核验记录，三种本地协议配置验证。真实客户端另验。
+- [x] W4.EXT · [RabbitMQ 和 Kafka 观察与项目插件管理](docs/implementation-status.md#w4-scoped-checks)。仅限随包受信观察器及本机隔离副本，已核对版本不兼容、停用、移除、回退与保留历史。多节点和第三方代码不在此范围。
+
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT [受信插件、助手发现、异步回执与 alpha.4 候选](docs/implementation-status.md#w4-observer-plugins)。仅覆盖本机隔离验证。旧计划兼容、两种关系库、Redis、项目记忆及安装回退已核对。真实客户端和用户试用仍按下方待验项处理。
+
+- [x] W4.P3 / P5 / P7、W4.EXT [多步与并发接口的实库观察](docs/implementation-status.md#w4-live-sequence)。两种可恢复本机副本、观察者权限、受控失败、恢复重验、同计划复测和三套助手配置的本地协议均已核对。外部试用及首次接入计时仍独立待验。
+
+- [x] W4.P3 / P4 / P5 / P7 / P9、W4.EXT [alpha.4 本机候选](docs/implementation-status.md#w4-alpha4)。助手提案与独立审核、受管 API 序列与状态采集、历史回归选择、浏览器发现和可逆检查。已完成隔离开发验证及 Windows 候选整理，未公开发布。独立试用沿用下方 P7 / P9 条目。
+
+- [x] W4.UI / P7 [Windows alpha.3](docs/implementation-status.md#w4-alpha3) 已发布，核对公开文件、签名、安装器切换和回退。独立试用单列。
+- [x] W4.P7 / W4.EXT [连接自检、备用更新路径和分组事件顺序](docs/implementation-status.md#w4-alpha3) 已完成开发分支的限定验证。实际客户端和首批用户反馈仍按下方 P7 / P9 接收。
+
 - [x] W4.P3 / P5 / P7 / P9、W4.EXT [助手选择、项目历史与受审复测](docs/implementation-status.md#w4-project-history) 及离线数据库、资源、队列和性能核验。本机限定验证。独立试用与真实客户端复核继续保留。
 
 - [x] W4.UI / P7 [Windows 更新与连接迁移](docs/implementation-status.md#w4-desktop-updates) 的本机实现。验证签名、手动安装确认、旧配置保留、固定入口、回退和本机连接。
-- [ ] W4.UI / P7 待干净 Windows 验证真实用户安装、首次覆盖升级、快捷方式和三款客户端重连。需独立试用者提供版本与脱敏记录。
+- [ ] W4.UI / P7 隔离 Windows 的缓存安装、重启、回退、数据和本机协议重连已核对。待维护者复验同机空缓存全程在线升级，独立试用者复核真实用户安装与三款助手的实际登录重连，提供版本与脱敏记录。
 
 - [x] W4.P3 / P4 / P5 / P7 / P9、W4.EXT [开发助手连接与本机核验](docs/implementation-status.md#w4-agent-plans)。同一 MCP 连接按顺序完成方法接入、变更选测、受限草案、失败与复测建议、记录与重复状态核对。仅本机实现及限定验证。独立试用者的冷启动耗时、人工修正次数、真实客户端记录仍在原 W4.P7 / P9 验收范围。
 
@@ -293,7 +329,7 @@
 |---|---|---|
 | U0 | 0 协议试点已完成 | 持续保护原失败、固定计划及仅观察指标，见[协议](docs/architecture.md) |
 | L2 | 2 本地安装候选待验 | 按上方 L2 清单，干净 Windows 无开发环境或密钥，陌生人独立导入、测试、找到报告并复测，记录 30 秒启动和 3 分钟结果目标、升级恢复与缺驱动行为 |
-| D5 | 5 设备证据候选 | [机器人仿真长期备选](docs/robotics-verification-proposal.md)仅存档。有独立设备需求和授权才评估，先验只读标识关联、单位及时钟误差，无法关联不归因 |
+| D5 | 5 设备证据候选 | [机器人仿真长期备选](docs/robotics-verification-proposal.md)中的二维回放已在 W4.EXT 开始，物理引擎和真实设备仍保留候选。有独立设备需求和授权才评估，先验只读标识关联、单位及时钟误差，无法关联不归因 |
 | C6 | 6 同步和团队节点已有原型 | 有团队需求及成本上限才评估，核验隔离、冲突恢复、跨机执行与回滚。官网体验及下载中心最后，依赖本地独立试用 |
 
 各项技术债按[审计编号](docs/audit-20261213.md)归属上述任务。补证时记录日期、验证环境、结果、证据位置、跳过项及剩余阻塞，保留历史记录。

@@ -6,7 +6,7 @@ import os
 import re
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
 from .project_history import home
@@ -14,6 +14,9 @@ from .project_impact import changes, dependencies, select
 from .project_insights import agents, capabilities
 from .project_scan import fingerprint, scan
 from .project_suite import persist, prepare, prior
+
+if TYPE_CHECKING:
+    from .connection import Connection
 
 Record = dict[str, Any]
 
@@ -110,11 +113,16 @@ def assets(root: Path, data: Record, files: dict[str, bytes]) -> tuple[list[Reco
 
 
 def selection(
-    root: Path, files: dict[str, bytes], data: Record, base: str
+    root: Path,
+    files: dict[str, bytes],
+    data: Record,
+    base: str,
+    *,
+    revision: tuple[str, list[str], bool] | None = None,
 ) -> tuple[Record, list[Record], int]:
     """Shared by read-only agent analysis and the approved project suite."""
     edges, unknown = dependencies(files)
-    impact = select(data, edges, unknown, *changes(root, files, base))
+    impact = select(data, edges, unknown, *(revision or changes(root, files, base)))
     records, errors = assets(root, data, files)
     past, invalid = prior(root, files, data["snapshot"])
     records.extend(past)
@@ -146,10 +154,19 @@ def selection(
     return impact, records, errors
 
 
-def analyze(root: Path) -> Record:
+def analyze(root: Path, link: "Connection | None" = None, *, base: str = "") -> Record:
     files: dict[str, bytes] = {}
     data = scan(root, inventory=files)
-    impact, _, errors = selection(root, files, data, "HEAD")
+    from .project_scope import since_pass
+
+    revision, invalid = since_pass(link, files) if link and not base else (None, 0)
+    impact, _, errors = selection(root, files, data, base or "HEAD", revision=revision)
+    if base and impact["base"] != base:
+        raise ValueError("Fetch the requested Git baseline before review")
+    errors += invalid
+    if errors:
+        impact.update(mode="full", selected=sorted(data["tests"]))
+        impact["reasons"].append("历史证据不完整")
     # Keep source and test names local. The indexes match sorted inventory order.
     priority = set(impact["history_first"])
     observed = set(impact["observed_tests"])
@@ -168,6 +185,7 @@ def analyze(root: Path) -> Record:
             )
         )
     return dict(
+        baseline=base or ("verified_full_pass" if revision else "git_or_full"),
         mode=impact["mode"],
         reasons=impact["reasons"],
         changed=len(impact["changed"]),

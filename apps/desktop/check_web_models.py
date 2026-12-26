@@ -842,6 +842,17 @@ with sync_playwright() as pw:
         center.locator('[data-registry="unavailable"]').wait_for()
         assert "已验证缓存" in center.locator("[data-registry]").inner_text()
         print("Production registry and offline Web cache OK")
+    for theme in ("dark", "light"):
+        home.locator(".os-theme select").select_option(theme)
+        home.locator(f'html[data-theme="{theme}"]').wait_for()
+        scope = center.locator(".dc-tools select")
+        scope.select_option("measure")
+        center.locator('[data-package="testos.quality"]').wait_for()
+        assert not center.locator('[data-package="testos.http"]').count()
+        center.get_by_role("searchbox").fill("quality")
+        assert center.locator(".dc-row").count()==1
+        center.get_by_role("searchbox").fill("")
+        scope.select_option("")
     home.screenshot(path="work/extensions-web.png")
     center.get_by_text("Browser Toolkit", exact=True).click()
     center.get_by_text("安装", exact=True).click()

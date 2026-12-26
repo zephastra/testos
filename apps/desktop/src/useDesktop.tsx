@@ -16,7 +16,9 @@ export function useDesktop() {
   const [models, setModels] = useState<LocalModels>({ items: [], active: "" });
   const [ticket, setTicket] = useState("");
   const [inspectPanel,setInspectPanel]=useState(false);
-  const [tab, go] = useState(0),
+  const [settingsSection, setSettingsSection] = useState<"models"|"updates">("models");
+  const [setup, setSetup] = useState(false);
+  const [tab, setTab] = useState(0),
     [busy, setBusy] = useState("startup"),
     [error, fail] = useState(""),
     [confirm, ask] = useState(""),
@@ -107,7 +109,19 @@ export function useDesktop() {
     drivers: 7,
     settings: 8,
   };
+  function go(next: number) {
+    setSetup(false);
+    setTab(next);
+  }
+  function openSettings(section: "models"|"updates") {
+    setSettingsSection(section);
+    if (tab === 0 || tab === 10) setSetup(true);
+    else go(8);
+  }
   function visit(id: string) {
+    if(id === "settings") {
+      ask(""); fail(""); openSettings("models"); return;
+    }
     setInspectPanel(false);
     setTaskGoal("");
     ask("");
@@ -303,6 +317,7 @@ export function useDesktop() {
     result,
     models,
     setModels,
+    settingsSection, setSettingsSection, setup, setSetup, openSettings,
     ticket,
     tab,
     go,

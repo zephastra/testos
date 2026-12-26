@@ -34,6 +34,15 @@ jobs:
           uv run --no-sync python scripts/check-relational.py postgresql postgres:18-alpine
           docker pull mysql:8.4
           uv run --no-sync python scripts/check-relational.py mysql mysql:8.4
+      - name: Link API writes to server rows, Redis receipts and recovery
+        env:
+          TESTOS_CHECK_DOCKER: "1"
+          TESTOS_LINKED_POSTGRESQL: postgres:18-alpine
+          TESTOS_LINKED_MYSQL: mysql:8.4
+          TESTOS_CORRELATION_IMAGE: redis:7-alpine
+        run: |
+          docker pull redis:7-alpine
+          uv run --no-sync pytest -q tests/unit/test_linked_server.py
 
   gui-browser:
     name: Local GUI browser integration
@@ -51,7 +60,7 @@ jobs:
       - name: Test GUI evidence and real browser execution
         env:
           TESTOS_RUN_GUI_INTEGRATION: "1"
-        run: uv run --no-sync pytest drivers/gui/tests tests/unit/test_spa_attach.py -q
+        run: uv run --no-sync pytest drivers/gui/tests tests/unit/test_spa_attach.py tests/unit/test_agent_review.py -q
       - uses: grafana/setup-k6-action@v1
       - name: Replay ERP-017 with Chromium, k6 and SQL reconciliation
         env:
@@ -63,18 +72,32 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: "3.12"
           enable-cache: true
       - name: Install workspace
         run: uv sync --all-packages --dev --extra mcp
+      - name: Report pull request impact without executing or approving a selected plan
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_REVISION: ${{ github.event.pull_request.base.sha }}
+        run: uv run --no-sync testos ci-check --project . --base "$BASE_REVISION"
       - name: Lint
         run: uv run ruff check .
       - name: Type check
         run: uv run mypy packages apps drivers testing
       - name: Test
         run: uv run pytest
+      - name: Exercise installed CLI with a disposable offline trajectory and one-shot retest
+        run: uv run --no-sync python scripts/check-offline-handoff.py
+      - name: Verify optional offline OpenAPI examples and local CI handoff
+        run: |
+          uv run --no-sync --with "schemathesis==4.36.5" python -m pytest -q \
+            tests/unit/test_journey.py::test_schema_plugin tests/unit/test_rule_check.py::test_ci_junit
 
   database-integration:
     name: PostgreSQL migrations and storage

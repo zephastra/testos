@@ -61,10 +61,23 @@ export async function refreshMarket(): Promise<Market> {
   const timeout = setTimeout(() => abort.abort(), 15000);
   try {
     const index = await directory(await json("index.json", abort.signal));
+    // Reuse only packages whose publisher signature and catalog binding were verified.
+    const cache = await loadMarket();
+    if (cache) ensure(
+      index.sequence > cache.index.sequence || index.signature === cache.index.signature,
+      "Stale index",
+    );
     const bundles = await Promise.all(
-      index.packages.map(async (p) =>
-        published(await json(packagePath(p), abort.signal), p),
-      ),
+      index.packages.map(async (p) => {
+        const existing = cache?.bundles.find(
+          (b) => b.manifest.id === p.id && b.manifest.version === p.version,
+        );
+        if (existing) {
+          ensure(existing.sha256 === p.sha256, "Version changed");
+          return existing;
+        }
+        return published(await json(packagePath(p), abort.signal), p);
+      }),
     );
     const commit = async () => {
       const raw = localStorage.getItem(key);
@@ -87,7 +100,9 @@ export async function refreshMarket(): Promise<Market> {
           );
       }
       ensure(!abort.signal.aborted && raw === localStorage.getItem(key));
-      localStorage.setItem(key, JSON.stringify({ index, bundles }));
+      const encoded = JSON.stringify({ index, bundles });
+      ensure(encoded.length <= 1100000, "Catalog too large");
+      if (raw !== encoded) localStorage.setItem(key, encoded);
     };
     if (navigator.locks)
       await navigator.locks.request(key, { signal: abort.signal }, commit);

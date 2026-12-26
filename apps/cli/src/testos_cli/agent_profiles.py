@@ -5,6 +5,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from typing import Any
 
 from .local_retest import write
 
@@ -25,7 +26,7 @@ def installed_launcher() -> Path | None:
     return None
 
 
-def profiles(root: Path, args: list[str]) -> None:
+def server_spec(args: list[str]) -> dict[str, Any]:
     program = str(Path(sys.executable).absolute())
     if not Path(program).is_file() or Path(program).stem.lower() in {"pythonw", "pythonw3"}:
         raise ValueError("Use the TestOS Python interpreter with stdio")
@@ -33,7 +34,12 @@ def profiles(root: Path, args: list[str]) -> None:
     launcher = installed_launcher()
     if launcher and len(args) == 3 and args[0] == "agent-link-serve":
         program, argv = str(launcher), args[1:]
-    server = dict(command=program, args=argv)
+    return dict(command=program, args=argv)
+
+
+def profiles(root: Path, args: list[str]) -> None:
+    server = server_spec(args)
+    program, argv = server["command"], server["args"]
     write(root / "workbuddy.json", dict(mcpServers=dict(testos=server)))
     write(root / "openclaw.json", dict(mcp=dict(servers=dict(testos=server))))
     with (root / "codex.toml").open("x", encoding="utf8") as out:

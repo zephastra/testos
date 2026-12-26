@@ -5,7 +5,7 @@
 ## Windows 便携版 · 2026-12-20 · 负责人核对页
 
 1. 需求为 Windows x64 和可用的 WebView2。完整解压到本地短路径。先核对来源和摘要，若设备策略阻止执行就停止。禁止要求试用者关闭系统保护。
-2. 负责人自查可从首页「一键测试项目」选同包的 project-example，核对两个测试文件后确认执行。普通订单通过，换事件编号的重试触发重复扣库存，应出现 1 PASS、1 BLOCK。重新打开后核对记录。无需登录或配置模型。
+2. 负责人自查在仓库中运行 `uv run python -c "from pathlib import Path; from apps.desktop.desk_samples import create; create(Path('work/local-review'))"`（选一个新的目录），从首页「一键测试项目」选择生成的 project-example，核对两个测试文件后确认执行。普通订单通过，换事件编号的重试触发重复扣库存，应出现 1 PASS、1 BLOCK。重新打开后核对记录。无需登录或配置模型。
 3. 另一条路径为输入「代码审查」，进入「代码审查」节点，选择项目并审查，确认固定测试。另行记录两种路径，不把已经看过示范的人当作首次试用者。
 4. 便携包和安装包二选一。安装器在当前用户下安装，升级时运行新版安装包。开始菜单 TestOS 启动默认版本，TestOS Previous 单次打开上一版，TestOS Rollback 将上一版设为默认，再次使用可切回。仅带安装清单且内容完整的版本支持切换。退出应用后可在 Windows 设置的「已安装的应用」中卸载。保留用户文件和修改过的样例。
 
@@ -37,14 +37,15 @@ $LASTEXITCODE
 
 ### 原生文件夹选择器复测 · 仅限隔离系统
 
-由维护人员运行，不与独立试用者共享。使用新建的简体中文 Windows Sandbox，默认 WDAGUtilityAccount，关闭联网与剪贴板。只读映射一个专用目录到 C:\TrialIn，仅提供来源已核实的 alpha.zip 和仓库中的 apps/desktop/check_picker.py。不要映射工作区、真实项目或个人目录。仅使用可销毁的虚拟机。请勿给开发机伪造该账号或跳过检查。
+由维护人员运行，不与独立试用者共享。使用新建的简体中文 Windows Sandbox，默认 WDAGUtilityAccount，关闭联网与剪贴板。只读映射一个专用目录到 C:\TrialIn，仅提供来源已核实的 alpha.zip 和仓库中的 apps/desktop/check_picker.py、apps/desktop/desk_samples.py。确保两个脚本在同一只读目录。不要映射工作区、真实项目或个人目录。仅使用可销毁的虚拟机。请勿给开发机伪造该账号或跳过检查。
 
 在来宾系统的 PowerShell 核对压缩包 SHA-256 与发布记录。使用包内解释器，无需另装开发环境。以下命令要求 C:\Trial 和本轮输出目录均不存在。
 
 ~~~powershell
 Get-FileHash C:\TrialIn\alpha.zip
 Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::ExtractToDirectory('C:\TrialIn\alpha.zip','C:\Trial')
+[IO.Compression.ZipFile]::ExtractToDirectory('C:\TrialIn\alpha.zip','C:\Trial\TestOS')
+# 以上为根目录直接包含 TestOS.exe 的压缩包。旧包若已有 TestOS 目录，应解压到 C:\Trial。
 C:\Trial\TestOS\runtime\python.exe -I -B -X utf8 -S -u C:\TrialIn\check_picker.py C:\Trial\check01
 $LASTEXITCODE
 ~~~

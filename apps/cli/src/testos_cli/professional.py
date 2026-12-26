@@ -19,11 +19,19 @@ from .project_scan import fingerprint
 Record = dict[str, Any]
 
 
-def inspect(root: Path) -> Record:
-    """Return counts only. File paths, contract values and source text stay local."""
+def inspect(root: Path, *, include_signals: bool = False) -> Record:
+    """Return counts and optional stack hints. Paths, values and source text stay local."""
     proposal = local_plan.prepare(root)
     inventory = proposal["inventory"]
+    signals = dict(
+        languages=inventory["languages"],
+        module_types=inventory["module_types"],
+        tools=inventory["tools"],
+        browser_checks="playwright" in inventory["tools"],
+        partial="partial_inventory" in proposal["gaps"],
+    )
     return dict(
+        **({"signals": signals} if include_signals else {}),
         execution="NOT_RUN",
         release="UNDECIDED",
         sources=inventory["source_detected"],

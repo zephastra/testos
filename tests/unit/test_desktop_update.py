@@ -172,3 +172,74 @@ def test_migrate_profiles_without_overwriting(release, tmp_path, monkeypatch, ca
         assert Path(profile["command"]) == launcher
         assert profile["args"] == [str(root), connection.operator(root).pin]
     assert (root / "codex.toml").read_bytes() == original
+
+
+def test_github_asset_transport_fallback(release, monkeypatch, tmp_path):
+    _, sign, _ = release
+    signed = sign()
+    version = signed["payload"]["version"]
+    setup = app.filename(version)
+    api = f"https://api.github.com/repos/{app.REPO}/releases"
+    manifest = dict(name="alpha.json", state="uploaded", id=1)
+    package = dict(name=setup, state="uploaded", id=2)
+    row = dict(tag_name="v" + version, draft=False, prerelease=True, assets=[manifest, package])
+
+    def get(url, limit, dest=None):
+        if url == api + "?per_page=30":
+            return json.dumps([row]).encode()
+        if url == api + "/tags/v" + version:
+            return json.dumps(row).encode()
+        if url.startswith("https://github.com/"):
+            if dest:
+                dest.write_bytes(b"incomplete")
+            raise httpx.ReadTimeout("timeout")
+        if url == api + "/assets/1":
+            return json.dumps(signed).encode()
+        assert url == api + "/assets/2" and not dest.exists()
+        dest.write_bytes(b"demo")
+        return b""
+
+    monkeypatch.setattr(app, "fetch", get)
+    assert fetch_latest() == signed
+    assert app.download(tmp_path, app.verify(signed)).read_bytes() == b"demo"
+    signed["signature"] = "00" * 64
+    with pytest.raises(InvalidSignature):
+        fetch_latest()
+    manifest["id"] = True
+    with pytest.raises(ValueError, match="Unexpected release asset"):
+        fetch_latest()
+    row["assets"].append(manifest)
+    with pytest.raises(ValueError):
+        fetch_latest()
+
+
+def test_fallback_must_use_octet_stream_and_allowlisted_redirect(monkeypatch):
+    original = httpx.Client
+
+    def reply(request):
+        assert request.headers["accept"] == "application/octet-stream"
+        return httpx.Response(302, headers={"location": "https://example.invalid/file"})
+
+    monkeypatch.setattr(
+        httpx, "Client", lambda **kw: original(**kw, transport=httpx.MockTransport(reply))
+    )
+    with pytest.raises(ValueError, match="Unexpected update location"):
+        app.fetch(f"https://api.github.com/repos/{app.REPO}/releases/assets/1", 65536)
+
+
+@pytest.mark.parametrize("timeout,limit,error", [(True, 5, TimeoutError), (False, 2, ValueError)])
+def test_transfer_timeout_is_distinct_from_bad_size(monkeypatch, tmp_path, timeout, limit, error):
+    original = httpx.Client
+
+    def reply(request):
+        return httpx.Response(200, stream=httpx.ByteStream(b"demo"))
+
+    monkeypatch.setattr(
+        httpx, "Client", lambda **kw: original(**kw, transport=httpx.MockTransport(reply))
+    )
+    from types import SimpleNamespace
+
+    clock = iter([0, 3601 if timeout else 1])
+    monkeypatch.setattr(app, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    with pytest.raises(error):
+        app.fetch(app.asset(app.VERSION, "test.exe"), limit, tmp_path / "part")
