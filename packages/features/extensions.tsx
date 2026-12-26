@@ -30,6 +30,7 @@ import {
   type Choice,
   type Action,
   official,
+  marketEntries,
   checked,
   readSlots,
   update,
@@ -79,6 +80,7 @@ const icons: Record<string, typeof Layers> = {
   "testos.performance": Gauge,
 };
 const descriptions: Record<string, string> = {
+  "testos.quality": "组合代码检查、交互核验与页面缺口统计",
   "testos.data": "页面路径、公开样本与需求输入",
   "testos.assert": "使用本轮巡检证据核验交互或提取指标",
   "testos.http": "仅限桌面本机 GET · 2xx 与响应关键字",
@@ -257,6 +259,8 @@ function ExtensionCatalog({
   const initial = quick?.id ?? index.jump?.id;
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, search] = useState("");
+  const [operation, filterBy] = useState("");
+  const kinds = Object.keys(opKinds) as Array<keyof typeof opKinds>;
   const [tab, select] = useState(0);
   const [focus, inspect] = useState(initial ?? "");
   const [notice, say] = useState("");
@@ -296,7 +300,7 @@ function ExtensionCatalog({
   }
   const remote = market?.bundles ?? [];
   const visible = (m: Extension) => m.recipes.some(r => supports(r, index.port.localOnly));
-  const available = (remote.length ? remote.map((b) => b.manifest) : official).filter(visible);
+  const available = marketEntries(remote).filter(visible);
   const installedCount = slots.filter(s => visible(s.current.manifest)).length;
   const publisher = (m: Extension) =>
     !m.id.startsWith("testos.")
@@ -326,7 +330,9 @@ function ExtensionCatalog({
   const installed = (m: Extension) =>
     slots.find((s) => s.current.manifest.id === m.id);
   const items = catalog.filter((m) => {
-    if (!visible(m)) return false;
+    const recipes = m.recipes.filter(r => supports(r, index.port.localOnly) &&
+      (!operation || r.steps.some(s => s.op === operation)));
+    if (!recipes.length) return false;
     const cur = installed(m);
     if (tab === 1 && !cur) return false;
     if (tab === 2 && (!cur || !newer(m.version, cur.current.manifest.version)))
@@ -335,7 +341,7 @@ function ExtensionCatalog({
       m.name,
       m.id,
       tr(descriptions[m.id] || "本地扩展"),
-      ...m.recipes.map((r) => r.name + " " + tr(r.name) + " " + routeOf(r)),
+      ...recipes.map((r) => r.name + " " + tr(r.name) + " " + routeOf(r)),
     ]
       .join(" ")
       .toLowerCase()
@@ -641,6 +647,7 @@ function ExtensionCatalog({
             aria-pressed={i === tab}
             onClick={() => {
               select(i);
+              filterBy("");
               inspect("");
               preview(undefined);
               search("");
@@ -666,6 +673,17 @@ function ExtensionCatalog({
               onChange={(e) => search(e.target.value)}
             />
           </label>
+          <select aria-label={tr("按测试能力筛选")} value={operation} disabled={busy}
+            onChange={e => { filterBy(e.target.value); inspect(""); }}>
+            <option value="">{tr("全部测试能力")}</option>
+            {kinds.map(op => {
+              const count = catalog.filter(m => (tab !== 2 || updates.includes(m)) &&
+                m.recipes.some(r => supports(r, index.port.localOnly) && r.steps.some(s => s.op === op))).length;
+              return count > 0 && <option key={op} value={op}>
+                {op === "get" ? "GET · k6" : tr(capabilities[opKinds[op]].title)} ({count})
+              </option>;
+            })}
+          </select>
         </div>
       )}
       {tab !== 3 && (
@@ -831,7 +849,7 @@ export function TemplateLibrary({close,personal,append=false}:{
     try{const result=await refreshMarket();if(id===revision.current){update(result);state("online")}}
     catch{if(id===revision.current)state("offline")}
   }
-  const available=market?.bundles.map(b=>b.manifest)??official;
+  const available=marketEntries(market?.bundles);
   const entries=available.flatMap(manifest=>manifest.recipes.map(recipe=>({manifest,recipe})));
   const installed=choices.map(c=>({manifest:c.bundle.manifest,recipe:c.recipe}));
   const list=tab==="installed"?installed:tab==="stars"?[...entries,...installed.filter(e=>!available.some(m=>m.id===e.manifest.id))]:entries;
@@ -942,7 +960,7 @@ export function Recommendations({
   const localOnly = useProjects().port.localOnly;
   useEffect(()=>{
     let active=true;
-    void loadMarket().then(cache=>{if(active&&cache)setCatalog(cache.bundles.map(b=>b.manifest))});
+    void loadMarket().then(cache=>{if(active&&cache)setCatalog(marketEntries(cache.bundles))});
     return ()=>{active=false};
   },[]);
   function matches(recipe: Recipe) {

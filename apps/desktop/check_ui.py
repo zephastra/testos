@@ -2002,7 +2002,16 @@ with tempfile.TemporaryDirectory() as temp, sync_playwright() as pw:
             market_page.get_by_role("heading", name="扩展中心").wait_for()
             assert rail.locator(".active").inner_text().strip() == "扩展中心"
             assert not page.locator("dialog[open]").count()
-            assert market_page.locator(".dc-row").count() == 5
+            market_page.locator('[data-package="testos.quality"]').wait_for()
+            offered = set(market_page.locator("[data-package]").evaluate_all(
+                "items=>items.map(item=>item.dataset.package)"
+            ))
+            available = ("assert", "browser", "quality", "http", "data")
+            assert offered == {"testos." + k for k in available}, offered
+            selector = market_page.locator(".dc-tools select")
+            selector.select_option("measure")
+            assert market_page.locator(".dc-row").count() == 2
+            selector.select_option("")
             market_page.get_by_role("searchbox").fill("Assertion")
             assert market_page.locator(".dc-row").count() == 1
             market_page.get_by_role("searchbox").fill("")
