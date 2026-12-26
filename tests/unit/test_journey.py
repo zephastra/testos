@@ -276,3 +276,45 @@ def exercise_mcp(service, linked=False):
 
     asyncio.run(exchange())
     assert fx.matches() and len(state["log"]) == (5 if linked else 6)
+
+
+def test_declared_http_status_and_drift(service):
+    from testos_cli import journey
+
+    link, fx, state = service
+    path = draft(link)
+    config = journey.guide(link.project)["configuration"]
+    assert config["database"] == "sqlite" and not config["live_access_checked"]
+    data = read(path)
+    data["steps"][0]["status"] = 201
+    path.write_text(json.dumps(data))
+    assert suggest(link, objective="journey")["status"] == "NEEDS_INPUT"
+    data["steps"][0]["status"] = 200
+    path.write_text(json.dumps(data))
+    assert suggest(link, objective="journey")["status"] == "DRAFT"
+    assert not state["log"] and fx.matches()
+    review(link, ["-", "y", "y", "y"])
+    link.inspect()
+    assert link.run()["gate"] == "BLOCK"
+    state["bad"] = False
+    suggest(link, "propose_retest")
+    review(link, ["y"])
+    link.inspect()
+    assert link.run()["gate"] == "PASS"
+    contract = link.project / "openapi.json"
+    updated = read(contract)
+    updated["info"] = {"title": "new contract", "version": "2"}
+    contract.write_text(json.dumps(updated))
+    assert link.analyze_changes()["regression_review"]["candidates"][0]["reason"] == "scope_changed"
+
+
+def test_identity_uses_only_server_text():
+    import pytest
+    from testos_cli.correlation import matches
+
+    assert matches(1, "1", server=True)
+    assert not matches(1, "01", server=True)
+    assert not matches(1, "1", server=False)
+    assert not matches(1, 1, server=True)
+    with pytest.raises(ValueError):
+        matches(True, "True", server=True)

@@ -85,7 +85,7 @@ def point(entry: Row, digest: str) -> Row:
             passed(row, info)
     if gate == "PASS" and recovery == "REQUIRED":
         gate = "INCONCLUSIVE"
-    if info["managed"] and gate == "PASS":
+    if (info["managed"] or info["linked"]) and gate == "PASS":
         require(flow["snapshots"]["before"] == flow["snapshots"]["restored"])
     require(gate == flow["gate"] == report["gate"])
     require(

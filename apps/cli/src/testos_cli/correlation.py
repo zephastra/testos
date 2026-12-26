@@ -49,7 +49,13 @@ def configs(root: Path, pins: Row) -> dict[str, profiles.Profile]:
     return settings
 
 
-def bind(root: Path, steps: list[Suggestion]) -> Row:
+def matches(response: object, persisted: object, *, server: bool) -> bool:
+    # Only server projections have a text wire format. Never coerce the stored key.
+    value = scalar(response) if server else response
+    return state_check.typed(value) == state_check.typed(persisted)
+
+
+def bind(root: Path, steps: list[Suggestion], *, server: bool = False) -> Row:
     selected = [(i, s) for i, s in enumerate(steps, 1) if s.correlate]
     if not selected:
         return {}
@@ -61,9 +67,7 @@ def bind(root: Path, steps: list[Suggestion]) -> Row:
         raise ValueError("Unknown effect")
     effect = step.effects[rule.effect - 1]
     expected = step.expect[rule.response]
-    if effect.change == "delete" or state_check.typed(expected) != state_check.typed(
-        effect.row[rule.column]
-    ):
+    if effect.change == "delete" or not matches(expected, effect.row[rule.column], server=server):
         raise ValueError("Response and persisted identity must agree")
     pins = {"queue": profiles.bind(root, "queue")}
     if rule.cache_column:

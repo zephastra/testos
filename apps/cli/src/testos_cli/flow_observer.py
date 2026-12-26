@@ -242,13 +242,17 @@ def clear(root: Path, marker: Row, recovered: bool) -> None:
 
 
 def evidence(pin: Row, run: str) -> Row:
-    return dict(run=run, watch=pin["watch"], files=pin["files"], **pin["observer"])
+    marker = dict(run=run, watch=pin["watch"], files=pin["files"], **pin["observer"])
+    if "guard" in pin:
+        marker["profiles"] = pin["guard"]["profiles"]
+        marker["scope"] = fingerprint([marker["scope"], marker["profiles"]])
+    return marker
 
 
 def confirmed(root: Path, pin: Row, run: str) -> bool:
     if not re.fullmatch("[0-9a-f]{32}", run):
         return False
-    if "guard" in pin:
+    if "guard" in pin and "fixture" in pin:
         from .local_fixture import Fixture
 
         fx = Fixture(root, pin["fixture"]["id"])
@@ -285,11 +289,24 @@ def confirm_recovery(project: Path = typer.Option(Path("."), exists=True, file_o
             if watch is not None and not re.fullmatch("[A-Za-z0-9_-]{1,64}", watch):
                 raise ValueError("Invalid watched directory")
             files = fingerprint(snapshot(root / watch) if watch else {})
-            if marker != dict(
+            expected = dict(
                 run=marker["run"], watch=watch, files=files, **baseline(root, cfg, capture(cfg))
-            ):
+            )
+            if "profiles" in marker:
+                from . import correlation
+
+                profiles = marker["profiles"]
+                if (
+                    not isinstance(profiles, dict)
+                    or "queue" not in profiles
+                    or not correlation.baseline(root, profiles)
+                ):
+                    raise ValueError("Restore the receipt batch and cache first")
+                expected["profiles"] = profiles
+                expected["scope"] = fingerprint([expected["scope"], profiles])
+            if marker != expected:
                 raise ValueError("Baseline differs")
             clear(root, marker, True)
         typer.echo("已核对声明范围的初始状态。复测仍需单独授权。")
-    except ERRORS as exc:
+    except (*ERRORS, ImportError, RuntimeError) as exc:
         raise typer.BadParameter("请核对恢复记录、观察权限和已还原的数据。") from exc

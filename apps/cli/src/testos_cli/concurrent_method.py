@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from ssl import SSLContext
 from typing import TYPE_CHECKING, Any
 
 from . import api_flow, state_check
@@ -17,7 +18,9 @@ from .project_scan import fingerprint
 Row = dict[str, Any]
 
 
-def attempt(flow: Sequence, step: Action, path: str, prior: Row, row: Row) -> tuple[Row, bool]:
+def attempt(
+    flow: Sequence, step: Action, path: str, prior: Row, row: Row, *, context: SSLContext
+) -> tuple[Row, bool]:
     results: list[Row] = [{} for _ in range(step.workers)]
     calls: list[Row] = [{} for _ in results]
     row["calls"] = calls
@@ -25,6 +28,7 @@ def attempt(flow: Sequence, step: Action, path: str, prior: Row, row: Row) -> tu
         clients = [
             stack.enter_context(
                 httpx.Client(
+                    verify=context,
                     trust_env=False,
                     follow_redirects=False,
                     timeout=3,

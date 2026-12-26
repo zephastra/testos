@@ -105,6 +105,16 @@ def explain(report: Row) -> Row:
                     detail.update(step=step["step"], reason=step.get("reason", "incomplete"))
                     if "correlation" in step:
                         detail.update(action=step["action"], observations=step["correlation"])
+                        detail["checks"] = dict(
+                            http_statuses=[
+                                c["http_status"]
+                                for c in step.get("calls", [])
+                                if "http_status" in c
+                            ],
+                            database_matched=bool(step.get("tables"))
+                            and all(table["matched"] for table in step["tables"]),
+                            files_unchanged=not any(step["files"].values()),
+                        )
                     if "observer" in step:
                         detail.update(
                             observer=step["observer"]["mode"],
@@ -233,6 +243,11 @@ def guidance(report: Row) -> Row:
                 "Stop. Ask the operator to restore the approved environment and verify "
                 "its baseline before proposing a retest."
             )
+            if "observations" in diagnostic:
+                action += (
+                    " Trace the linked action using its database, delivery and cache evidence. "
+                    "Preserve the approved ID, thresholds and checks."
+                )
         elif diagnostic.get("observations") is not None:
             action = (
                 "Inspect the indicated action and the closed batch counts. Keep the reviewed "

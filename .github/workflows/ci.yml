@@ -34,6 +34,15 @@ jobs:
           uv run --no-sync python scripts/check-relational.py postgresql postgres:18-alpine
           docker pull mysql:8.4
           uv run --no-sync python scripts/check-relational.py mysql mysql:8.4
+      - name: Link API writes to server rows, Redis receipts and recovery
+        env:
+          TESTOS_CHECK_DOCKER: "1"
+          TESTOS_LINKED_POSTGRESQL: postgres:18-alpine
+          TESTOS_LINKED_MYSQL: mysql:8.4
+          TESTOS_CORRELATION_IMAGE: redis:7-alpine
+        run: |
+          docker pull redis:7-alpine
+          uv run --no-sync pytest -q tests/unit/test_linked_server.py
 
   gui-browser:
     name: Local GUI browser integration

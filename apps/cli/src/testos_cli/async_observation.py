@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from importlib.metadata import version
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -101,10 +102,15 @@ def setup_redis(
         typer.confirm(
             "仅绑定到本机隔离副本的只读账号，覆盖此项目同类配置？", default=False, abort=True
         )
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temp = path.with_name(uuid4().hex + ".tmp")
-        write(temp, dict(project=str(root.resolve()), config=cfg.model_dump()))
-        temp.replace(path)
+        from . import flow_observer
+
+        with flow_observer.exclusive(root):
+            if os.path.lexists(flow_observer.location(root) / "pending.json"):
+                raise ValueError("Confirm recovery before changing the observation profile")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temp = path.with_name(uuid4().hex + ".tmp")
+            write(temp, dict(project=str(root.resolve()), config=cfg.model_dump()))
+            temp.replace(path)
         typer.echo("已绑定，尚未授权读取。")
     except ERRORS as exc:
         raise typer.BadParameter(

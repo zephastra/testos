@@ -323,7 +323,8 @@ def recommend(link: Connection, changes: Row) -> Row:
         if src.ticket["format"] == "agent-plan/10":
             import hashlib
 
-            from .journey import Basis, implementation
+            from .flow_draft import contract
+            from .journey import Basis, implementation, scope
             from .project_scan import scan
 
             original = read(src.folder / "approval.json")
@@ -332,7 +333,11 @@ def recommend(link: Connection, changes: Row) -> Row:
                 if journey_inventory is None:
                     journey_inventory = {}
                     scan(link.bound_project(), inventory=journey_inventory)
-                if hashlib.sha256(journey_inventory[basis.document]).hexdigest() != basis.sha:
+                if (
+                    hashlib.sha256(journey_inventory[basis.document]).hexdigest() != basis.sha
+                    or contract(link.bound_project())[0] != original["spec"]["sequence"]["contract"]
+                    or scope(link.bound_project(), basis) != original["pins"]["journey"]
+                ):
                     reason = "scope_changed"
                 elif implementation(journey_inventory, basis) != original["subject"].get(
                     "journey", {}
@@ -340,7 +345,7 @@ def recommend(link: Connection, changes: Row) -> Row:
                     reason = "changed_journey_source"
                 else:
                     reason = "uncertain_impact" if not basis.sources else "no_proven_dependency"
-            except (*agent_kit.ERRORS, ImportError):
+            except (*agent_kit.ERRORS, ImportError, AttributeError, IndexError):
                 reason = "scope_changed"
         elif "contract" in methods:
             from .rule_check import Rule, bind

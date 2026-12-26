@@ -33,6 +33,7 @@ FILE = "testos-journey.json"
 
 class Suggestion(Strict):
     method: str
+    status: int | None = Field(default=None, ge=100, le=599)
     path: str
     body: dict[local_api.Key, api_flow.Scalar] = Field(default_factory=dict)
     expect: dict[local_api.Key, api_flow.Scalar] = Field(min_length=1)
@@ -46,6 +47,8 @@ class Suggestion(Strict):
     @model_serializer(mode="wrap")
     def serialize(self, handler: SerializerFunctionWrapHandler) -> Row:
         result: Row = handler(self)
+        if self.status is None:
+            result.pop("status", None)
         if self.correlate is None:
             result.pop("correlate", None)
         return result
@@ -64,7 +67,24 @@ class Basis(Draft):
 
 
 def guide(root: Path) -> Row:
+    from .async_observation import present
+
+    database = "sqlite"
+    if flow_observer.registered(root):
+        try:
+            cfg = flow_observer.configured(root)
+            flow_observer.reader(cfg)
+            database = cfg.engine
+        except (*ERRORS, ImportError, RuntimeError):
+            database = "unavailable"
     return dict(
+        configuration=dict(
+            database=database,
+            effect_values="typed" if database == "sqlite" else "exact_text_or_null",
+            queue_profile=present(root, "queue"),
+            cache_profile=present(root, "eventual"),
+            live_access_checked=False,
+        ),
         draft_present=(root / FILE).is_file(),
         proposal=dict(objective="journey"),
         instruction="Read only approved public requirements and the local OpenAPI 3 contract. "
@@ -73,7 +93,8 @@ def guide(root: Path) -> Row:
         "Draft testos-journey.json without overwriting user work. Use document, line (1-based), "
         "steps (2..8). Each needs method, path exactly as declared, body for required "
         "synthetic inputs, "
-        "expect for exact public response fields. For writes add effects "
+        "expect for exact public response fields. Optional status must match the contract. "
+        "For writes add effects "
         "[{table,change:insert/update/delete,row}] "
         "with complete key and expected columns. For {id} add source (earlier step "
         "number), id_field, allowed_id. "
@@ -84,7 +105,8 @@ def guide(root: Path) -> Row:
         "cache_column (optional)}. Match an approved response ID to a persisted field, "
         "a single-column primary key, a dedicated Redis receipt batch and optionally "
         "a cache at batch close. Requires "
-        "a managed SQLite copy and local operator profiles. Never guess a mapping. "
+        "local operator profiles. Use exact text or null in effect rows for PostgreSQL "
+        "and MySQL, typed values for SQLite. Keep API types unchanged. Never guess a mapping. "
         "No addresses, credentials or grants. Call propose_test_plan with objective "
         "journey. Await local review.",
     )
@@ -98,6 +120,8 @@ def compile_steps(root: Path, basis: Basis) -> tuple[str, list[managed_sequence.
         if len(choices) != 1:
             raise ValueError("Use one observed operation")
         op = choices[0]
+        if item.status is not None and item.status != op["status"]:
+            raise ValueError("Status must match the observed operation")
         if item.body.keys() != op["inputs"].keys() or not item.expect.keys() <= op["fields"].keys():
             raise ValueError("Require observed input and output fields")
         for name, value in item.body.items():
@@ -185,13 +209,22 @@ def scope(root: Path, basis: Basis) -> Row:
         trace_check,
     )
 
+    database: Row = {"engine": "sqlite"}
+    if flow_observer.registered(root):
+        cfg = flow_observer.configured(root)
+        flow_observer.reader(cfg)
+        database = dict(
+            engine=cfg.engine, profile=fingerprint(cfg.model_dump()), query=fingerprint(cfg.query())
+        )
     return dict(
+        database=database,
         engine=fingerprint(
             [
                 hashlib.sha256(Path(mod).read_bytes()).hexdigest()
                 for mod in (
                     __file__,
                     flow_draft.__file__,
+                    flow_observer.__file__,
                     managed_sequence.__file__,
                     api_flow.__file__,
                     local_api.__file__,
@@ -207,7 +240,7 @@ def scope(root: Path, basis: Basis) -> Row:
             ]
         ),
         proof="journey-evidence/1",
-        correlation=correlation.bind(root, basis.steps),
+        correlation=correlation.bind(root, basis.steps, server=database["engine"] != "sqlite"),
         observations={s.observe: monitors.bind(root, s.observe) for s in basis.steps if s.observe},
     )
 
@@ -223,8 +256,8 @@ def bind(root: Path, basis: Basis, flow: managed_sequence.Sequence) -> Row:
     ):
         raise ValueError("Plan must match the original source and observed interface")
     result = scope(root, basis)
-    if result["correlation"] and not flow.fixture:
-        raise ValueError("Correlated checks require managed SQLite")
+    if result["database"]["engine"] != (flow.observer or "sqlite"):
+        raise ValueError("Changed database binding")
     return result
 
 
@@ -242,21 +275,36 @@ def proposed(link: Connection) -> tuple[Row, Basis | None]:
         basis = reference(root, draft)
         missing = "observed_operations_inputs_expected_results_or_id"
         doc, steps = compile_steps(root, basis)
+        if flow_observer.registered(root) and any(
+            v is not None and type(v) is not str
+            for s in steps
+            for e in s.effects
+            for v in e.row.values()
+        ):
+            missing = "exact_database_text_or_null"
+            raise ValueError("Use exact database text or null")
         missing = "reviewed_observer_profile"
         pins = scope(root, basis)
-        if pins["correlation"] and flow_observer.registered(root):
-            raise ValueError("Use a managed SQLite connection")
         missing = "loopback_origin"
         entry = read(link.root / "target.json")
         if entry["connection"] != link.pin:
             raise ValueError("Different target")
         local_api.ApiPlan(origin=entry["origin"], steps=[s.check for s in steps])
+        if pins["database"]["engine"] != "sqlite":
+            missing = "observer_target_binding"
+            flow_observer.configured(root, entry["origin"])
     except (*ERRORS, ImportError, AttributeError, IndexError):
         return dict(
             reply,
             status="NEEDS_INPUT",
             missing=[missing],
-            next_step="Check guide.journey and the missing prerequisite.",
+            next_step={
+                "exact_database_text_or_null": "Use exact text or null for server database rows. "
+                "Preserve API types and independently reviewed values.",
+                "reviewed_observer_profile": "Check guide.journey.configuration and the "
+                "approved mappings. Ask the operator to bind missing read-only profiles.",
+                "observer_target_binding": "Ask the operator to check the database target.",
+            }.get(missing, "Check guide.journey and the missing prerequisite."),
         ), None
     return dict(
         reply,
