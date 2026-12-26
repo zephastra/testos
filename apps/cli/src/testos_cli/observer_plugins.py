@@ -168,6 +168,10 @@ def market(root: Path, query: str = "") -> list[Row]:
             "sample_process": "process sampling memory handles 进程 采样 内存",
             "resources_trace": "rss thread handles process resource stability 资源 增长",
             "mujoco_trace": "physics simulation contact collision 物理 仿真 碰撞",
+            "sweep_trace": "mujoco simulation multi seed 多场景 物理 重放",
+            "endurance_trace": "resource soak memory RSS 长时间 稳定性 内存",
+            "sustained_trace": "performance latency consecutive 持续退化 延迟",
+            "reconcile_trace": "business consistency records events reconciliation 业务 对账 事件",
             "motion_trace": "robotics simulation trajectory collision 机器人 仿真 碰撞 轨迹",
             "api_shape_trace": "openapi contract required fields 接口 契约 必填",
             "idempotency_trace": "duplicate request replay commits 幂等 重复提交",
@@ -202,6 +206,10 @@ def market(root: Path, query: str = "") -> list[Row]:
                 kind=name.removesuffix("_trace"),
                 format="trace-check/1",
                 unit={
+                    "sweep_trace": "mm",
+                    "endurance_trace": "bytes",
+                    "sustained_trace": "percent",
+                    "reconcile_trace": "zero",
                     "motion_trace": "mm",
                     "resources_trace": "bytes",
                     "mujoco_trace": "mm",
@@ -272,12 +280,20 @@ def plugins(
     """Search capabilities with search [terms].
 
     Search by --kind observer, driver, method or template. Lock or verify with --lockfile.
+    Use scaffold NEW_FOLDER or validate FOLDER for data-only check packs.
     List, doctor, install, disable, enable, remove or rollback bundled observers.
     """
     from .capability_catalog import describe
     from .connection import selected
 
     try:
+        if action in ("scaffold", "validate"):
+            from .pack_author import command
+
+            if any((connection, project, kind, version, preview, lockfile)):
+                raise ValueError("Only a package directory is supported")
+            command(action, name)
+            return
         root = selected(connection, project).bound_project()
         if action in ("lock", "verify"):
             if not lockfile or version is not None or preview:
@@ -333,4 +349,8 @@ def plugins(
             return
         typer.echo(json.dumps(manage(root, action, name, version, preview=preview)))
     except ERRORS as exc:
+        if action in ("scaffold", "validate"):
+            raise typer.BadParameter(
+                "Scaffold needs a new folder. Check testos-checks.json, versions and baselines."
+            ) from exc
         raise typer.BadParameter("Check the bundled ID, state, dependency and version.") from exc

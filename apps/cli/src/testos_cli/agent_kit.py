@@ -43,6 +43,10 @@ def request(ticket: Row) -> AgentActionRequest:
 
 
 def runner(kind: str) -> Any:
+    if kind == "check-pack/1":
+        from . import check_pack
+
+        return check_pack
     if kind == "trace-check/1":
         from . import trace_check
 
@@ -94,7 +98,7 @@ def issue(
             previous=str(previous) if previous else None,
             previous_sha=previous_sha,
         )
-        if preview["format"] in PLAN_FORMATS:
+        if preview["format"] in (*PLAN_FORMATS, "check-pack/1"):
             ticket["methods"] = preview["order"]
         pin = agent_request_hash(request(ticket))
         if approve is None:
@@ -170,6 +174,9 @@ def public(report: Row) -> Row:
         }
     if "api" in facts:
         result["steps"] = [step["status"] for step in facts["api"].get("steps", [])]
+    if "pack" in facts:
+        result["pack"] = facts["pack"]
+        result["failed_checks"] = [c["index"] for c in facts["pack"] if c["gate"] == "BLOCK"]
     if "checks" in facts:
         result["failed_checks"] = [
             i for i, check in enumerate(facts["checks"], 1) if check["passed"] is not True
@@ -284,7 +291,10 @@ async def serve(session: "Session | Connection", *, role: str = "", scope: str =
     descriptions = {
         "inspect_test": "Check the authorized scope, expiry and previous test fingerprint.",
         TOOL: "Run the one approved check. Further calls only retrieve saved evidence.",
-        "test_result": "Read verified results and same-rule retest differences.",
+        "test_result": (
+            "Read verified results. receipt identifies this run. On retest, parent identifies "
+            "the prior run. Never use a current receipt as the parent."
+        ),
     }
     schemas: dict[str, Row] = {}
     handlers = {"inspect_test": session.inspect, "test_result": session.result}
@@ -315,6 +325,8 @@ async def serve(session: "Session | Connection", *, role: str = "", scope: str =
             "Use flow to inspect an API catalog, then choose ordered operation numbers. "
             "Use websocket, mongodb or docker for one approved local observation. "
             "Use rabbitmq for queue counters or kafka for one partition and optional lag. "
+            "For guide.pack choose observed checks by index with objective pack, asset and "
+            "operations. Required checks are always included. Refresh stale evidence first. "
             "Use trace for an operator's local trace-check plan, including offline motion, "
             "MuJoCo, resource growth, API shapes and idempotency. "
             "Use queue for a configured Redis completion log or eventual for a state change. "

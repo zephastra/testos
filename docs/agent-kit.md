@@ -2,6 +2,39 @@
 
 操作员在客户端之外批准一次测试。使用可信的本地环境，保护配置和凭据目录，助手不应获得审批终端、测试基准或记录目录的写权限。另见[JSON、CSV、受限 GET 与隔离脚本](extensions.md#data-agent)。
 
+<a id="local-pack"></a>
+
+## 从现有能力组合项目检查
+
+想把多个检查交给同一个助手时，先在本地新目录试用。下面的 `my-checks` 必须尚不存在。示例故意模拟一次重复扣款和补偿，最终余额仍正确。
+
+```text
+testos plugins scaffold my-checks
+testos plugins validate my-checks
+testos setup --quick --project my-checks --client codex
+```
+
+- 将返回的 profiles 中的配置加载到对应客户端。也可指定 workbuddy 或 openclaw。命令不会修改已有客户端设置。只使用可信的本机项目和独立审批终端。
+- 让助手“只核验本次资金流水，忽略消息投递。先提出计划”。助手从 inspect_project 的 guide.pack 读取可用编号，使用 propose_test_plan 提交 objective 为 pack、asset 为清单摘要、operations 为编号数组的草案。
+- 执行 `testos review-next --project my-checks`，查看基准、必测项和未选项，再决定是否批准。让助手调用 inspect_test、run_test、test_result。示例第 1 项应报告 BLOCK 和 event_sequence。只在示例中将 observation-1.json 的 events 改成 `[{"key":1,"change":2}]` 来模拟修复后的采集。让助手请求 propose_retest，重新审核并运行。核实新结果的 parent 等于原失败的 receipt。真实项目应修复程序并重新采集，保留原始失败材料。
+
+### 编写检查包
+
+脚手架生成清单、JSON Schema 和两份观测文件。把独立基准放在 testos-checks.json 的 checks 数组内，按 1 起始编号提供 observation-N.json。每个包 1 至 8 项。每项声明 method、version（默认 "1"）、required（默认 true）、limit、reference，允许额外声明 sources。仅支持已注册的本地记录核验方法，不执行包内代码。validate 检查格式、方法、版本、依赖文件与输入结构，返回 NOT_RUN。必测项缺失时退出码为 2，可选项单列 ready 和 next_step。结构有效不保证运行结果。
+
+| 方法 | 独立基准和候选观测 | 规则 |
+| --- | --- | --- |
+| reconcile_trace | records 按数字 key 提供 before、after、movements；候选提供 closed、records（不含 movements）及有序 events（key、change） | limit 为 0，按键对账并核对每次变化，金额用最小单位的整数 |
+| sustained_trace | baseline 含 profile、requests、failed、p95_us、valid，另给 windows 和 max_consecutive；候选含 closed 与 samples | limit 为允许的 P95 增长百分比，连续超限窗口过多或请求失败即拦截。同负载、等请求数，窗口不齐不通过 |
+| endurance_trace | 使用下文资源基准，另给 high_rss_bytes 和 max_high_ms；候选来自 sample-process | limit 为 RSS 允许增长字节数，另核验持续高位、峰值、线程和句柄变化 |
+| sweep_trace | cases 给出 2 至 8 组不同且等时长的 MuJoCo 场景；同一份 forces 输入用于每个场景 | limit 为终点允许误差（毫米），逐场景核对接触、速度、停止和时限，保留分项结果 |
+
+声明 sources 时，仅可选项目扫描范围内的相对路径。例如 `["src/ledger.py"]`。先运行 validate 获取对应项的 revision，采集器在该修订下生成 `{"revision":"该摘要","data":{}}`，将 data 换成实际观测。代码变更后按提示重新采集，不要给旧记录换摘要。独立预期应来自已确认的业务规则，不能从被测结果反推。
+
+### 跨客户端接续
+
+`testos relay --project my-checks --client workbuddy` 返回下一角色的本机 profile 与 handoff。只给这个角色加载该配置。交接时使用 `--expect <上次的handoff>` 校验当前状态，已变更时重新读取。等待超时返回 timed_out 和退出码 3。该等待期限不强制终止已经运行的测试。若出现 verify_effects_no_replay，先核对真实副作用和恢复状态，勿重复提交。
+
 ## 项目快速连接与自动交接
 
 在工程目录运行 `testos setup --quick`，从返回的 profiles 中选一份配置交给自己的客户端。重复调用复用当前项目连接，不覆盖客户端设置。助手调用 inspect_project，从 choices 选择合适的方案，先解决 gaps 和所选方案的 needs。连接只负责发现。服务地址、可恢复副本和独立预期仍由项目方提供。已有自定义连接时使用 `--connection <连接目录>` 代替以下命令中的 `--project .`。

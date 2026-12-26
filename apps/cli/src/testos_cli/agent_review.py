@@ -152,8 +152,19 @@ def show_scope(review: Row, details: bool) -> None:
     spec = review.get("spec", {})
     flow = spec.get("flow") or spec.get("sequence")
     typer.echo("\n本次执行范围")
-    if review.get("format") == "trace-check/1":
-        if review["criteria"]["plan"]["kind"] == "mujoco":
+    if review.get("format") == "check-pack/1":
+        typer.echo("本机核验选中记录。请确认独立基准、观测来源和未选项，不推断其他范围。")
+        for rule in review["criteria"]["rules"]:
+            i = rule["index"]
+            typer.echo(
+                f"#{i} · observation-{i}.json · "
+                + json.dumps(review["review"]["checks"][i - 1], ensure_ascii=False)
+            )
+        selected = review["criteria"]["plan"]["operations"]
+        omitted = [i for i in range(1, len(review["review"]["checks"]) + 1) if i not in selected]
+        typer.echo(f"本次不核验 {omitted}")
+    elif review.get("format") == "trace-check/1":
+        if review["criteria"]["plan"]["kind"] in ("mujoco", "sweep"):
             typer.echo("仅在本机 MuJoCo 物理仿真中重复两次，不会连接设备。")
         else:
             typer.echo(
@@ -332,6 +343,7 @@ def review_next(
         else:
             if not plan and reply["objective"] in {
                 "trace",
+                "pack",
                 "changes",
                 "requirement",
                 "rabbitmq",
@@ -366,7 +378,11 @@ def review_next(
         if not retry and reply["objective"] in ("changes", "requirement"):
             if verification["subject"]["suite"] != reply["scope"]:
                 raise ValueError("Changed test selection")
-        if not retry and reply["objective"] == "trace" and verification["digest"] != reply["scope"]:
+        if (
+            not retry
+            and reply["objective"] in {"trace", "pack"}
+            and verification["digest"] != reply["scope"]
+        ):
             raise ValueError("Trace changed")
         if not retry and reply["objective"] == "contract":
             if (

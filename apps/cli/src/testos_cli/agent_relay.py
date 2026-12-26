@@ -25,9 +25,9 @@ Row = dict[str, Any]
 
 
 @contextmanager
-def exclusive(root: Path) -> Iterator[None]:
+def exclusive(root: Path, name: str = "relay.lock") -> Iterator[None]:
     # OS file locks are released when a process dies. Execution has its own durable claim.
-    path = root / "relay.lock"
+    path = root / name
     if path.resolve() != path:
         raise ValueError("Invalid lock")
     with path.open("a+b") as fd:
@@ -74,7 +74,13 @@ def profile(link: Connection, role: str, context: Row) -> Path:
             shutil.rmtree(stage)
 
 
-def advance(link: Connection, execute: bool = False, max_retries: int = 2) -> Row:
+def advance(
+    link: Connection,
+    execute: bool = False,
+    max_retries: int = 2,
+    expected: str = "",
+    deadline: float | None = None,
+) -> Row:
     if not 0 <= max_retries <= 8:
         raise ValueError("Invalid retry limit")
     link.bound_project()
@@ -82,13 +88,17 @@ def advance(link: Connection, execute: bool = False, max_retries: int = 2) -> Ro
         current = link.active()
         before = [link.pin, current.grant if current else None]
         info = agent_handoff.brief(link)
+        token = fingerprint([before, info["state"], info.get("receipt"), info["next_role"]])
+        if expected and expected != token:
+            raise ValueError("Stale cross-client context")
+        info["handoff"] = token
         depth = 0
         cursor = current
         while cursor and cursor.ticket["previous_sha"]:
-            expected = cursor.ticket["previous_sha"]
+            parent_digest = cursor.ticket["previous_sha"]
             path = Path(cursor.ticket["previous"])
             cursor, result, _ = agent_memory.load_entry(link, path.parent)
-            if cursor.folder != path or result["receipt"] != expected:
+            if cursor.folder != path or result["receipt"] != parent_digest:
                 raise ValueError("Invalid prior receipt")
             depth += 1
             if depth > max_retries:
@@ -103,15 +113,29 @@ def advance(link: Connection, execute: bool = False, max_retries: int = 2) -> Ro
         if current and execute and info["state"] == "AVAILABLE":
             if current.inspect()["state"] != "AVAILABLE" or agent_review.context(link) != before:
                 raise ValueError("Stale grant")
+            if deadline is not None and time.monotonic() >= deadline:
+                return dict(info, next_role="operator", next_tool=None, stop="wait_timeout")
             performed = current.run(require_fresh=True)
             info = agent_handoff.brief(link)
             if performed["receipt"] != info.get("receipt") or agent_review.context(link) != before:
                 raise ValueError("Grant changed during execution")
             info["execution"] = "EXECUTED"
+            info["handoff"] = fingerprint(
+                [before, info["state"], info.get("receipt"), info["next_role"]]
+            )
         info["retries_at_least" if info.get("truncated_history") else "retries"] = depth
         info["max_retries"] = max_retries
         if info.get("recovery_required") or info["next_role"] == "operator":
-            return dict(info, next_role="operator", next_tool=None, stop="manual_review")
+            reason = {
+                "CLAIMED_UNKNOWN": "verify_effects_no_replay",
+                "EXPIRED": "renew_approval",
+            }.get(
+                info["state"],
+                "confirm_recovery" if info.get("recovery_required") else "manual_review",
+            )
+            return dict(
+                info, next_role="operator", next_tool=None, stop="manual_review", recovery=reason
+            )
         if info.get("gate") == "BLOCK":
             info["diagnostic"] = link.propose_retest()["diagnostic"]
             if depth >= max_retries:
@@ -145,16 +169,36 @@ def relay(
     run_approved: bool = False,
     max_retries: int = 2,
     wait_seconds: int = 0,
+    client: str = "",
+    expect: str = "",
 ) -> None:
     """Prepare the next scoped profiles. Optionally run one already approved check."""
     try:
+        from .connection import CLIENTS
+
+        if client and client.lower() not in CLIENTS:
+            raise ValueError("Unknown client")
         if not 0 <= wait_seconds <= 300:
             raise ValueError("Invalid wait")
         link = selected(connection, project)
         until = time.monotonic() + wait_seconds
         last = None
         while True:
-            result = advance(link, run_approved, max_retries)
+            result = advance(
+                link, run_approved, max_retries, expect, until if wait_seconds else None
+            )
+            if client and "profiles" in result:
+                result["client"] = client.lower()
+                result["profile"] = str(Path(result["profiles"]) / CLIENTS[client.lower()])
+            if (
+                wait_seconds
+                and time.monotonic() >= until
+                and result["execution"] == "NOT_RUN"
+                and result["next_role"] in {"planner", "operator", "repair"}
+                and result.get("stop") in {None, "review_next", "wait_timeout"}
+            ):
+                typer.echo(json.dumps(dict(result, timed_out=True)))
+                raise typer.Exit(3)
             if result != last:
                 typer.echo(json.dumps(result))
                 last = result
@@ -166,5 +210,7 @@ def relay(
             ):
                 return
             time.sleep(min(1.0, max(0.0, until - time.monotonic())))
+    except typer.Exit:
+        raise
     except (*ERRORS, RuntimeError, ImportError) as exc:
         raise typer.BadParameter("Check relay lock, budget, active approval and evidence") from exc

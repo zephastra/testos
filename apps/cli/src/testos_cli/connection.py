@@ -182,10 +182,22 @@ def explain(report: Row) -> Row:
         return detail
     category = "incomplete_evidence"
     if report["gate"] == "BLOCK":
+        if "pack" in report:
+            return dict(category="pack_mismatch", checks=report["failed_checks"], unrun=unrun)
         if "difference" in report:
             category = "record_difference"
         elif "trace" in report:
             trace = report["trace"]
+            if "failed_cases" in trace:
+                return dict(
+                    category="simulation_mismatch", unrun=unrun, failed_cases=trace["failed_cases"]
+                )
+            if "mismatches" in trace:
+                return dict(category="reconciliation_mismatch", unrun=unrun, first=trace["first"])
+            if "slow_streak" in trace:
+                return dict(
+                    category="sustained_latency", unrun=unrun, slow_streak=trace["slow_streak"]
+                )
             if "first_contact_tick" in trace:
                 return dict(
                     category="simulation_mismatch",
@@ -351,6 +363,7 @@ class Connection:
                 "state-check/2",
                 "state-check/3",
                 "trace-check/1",
+                "check-pack/1",
             ],
             methods=[item["id"] for item in catalog],
             capabilities=catalog,
@@ -470,6 +483,9 @@ class Connection:
 
     def feedback(self, current: agent_kit.Session, report: Row) -> Row:
         result = guidance(report)
+        # Only disclose the lineage after Session.result has verified both receipts.
+        if report.get("receipt") and current.ticket["previous_sha"]:
+            result["parent"] = current.ticket["previous_sha"]
         if current.ticket["format"] == "agent-plan/10" and report.get("receipt"):
             from .agent_memory import review
 
@@ -565,13 +581,15 @@ def setup(
 ) -> None:
     """Use --quick in a project for a reusable local link. With no options, create a demo."""
     if quick:
-        if wizard or client:
+        if wizard:
             raise typer.BadParameter("Use --quick or --wizard separately")
         project = (project or Path.cwd()).resolve()
         if not connection:
             connection = project_link(project)
-    if client and (not wizard or client.lower() not in CLIENTS):
-        raise typer.BadParameter("Use --wizard --client codex, workbuddy or openclaw")
+    if client and (not (wizard or quick) or client.lower() not in CLIENTS):
+        raise typer.BadParameter(
+            "Use --quick or --wizard with --client codex, workbuddy or openclaw"
+        )
     try:
         root = directory(connection)
         if not root.exists():
@@ -618,7 +636,14 @@ def setup(
             json.dumps(
                 dict(
                     connection=info["connection"],
-                    profiles={name: str(root / value) for name, value in info["snippets"].items()},
+                    profiles={
+                        name: str(root / value)
+                        for name, value in info["snippets"].items()
+                        if not client or client.lower() == name
+                    },
+                    pack=discovery["guide"]["pack"],
+                    review=["review-next", "--connection", str(root)],
+                    handoff=["relay", "--connection", str(root)],
                     state=info["state"],
                     choices=discovery["guide"]["choices"],
                     gaps=discovery["guide"]["questions"],
@@ -713,7 +738,21 @@ def publish(
     ident = fingerprint([link.pin, old.grant if old else None, str(plan), retry])
     if source:
         ident = fingerprint([ident, source.grant])
-    folder = link.root / ident
+    # Never overwrite a grant stranded by an interrupted pointer update.
+    # A new folder changes the approval digest and needs a fresh preview.
+    for _ in range(16):
+        folder = link.root / ident
+        if not os.path.lexists(folder):
+            break
+        if (
+            folder.resolve(strict=True) != folder
+            or not folder.is_dir()
+            or os.path.lexists(folder / "claimed.json")
+        ):
+            raise ValueError("Ambiguous publication")
+        ident = fingerprint([ident, "unpublished"])
+    else:
+        raise ValueError("Too many abandoned publications")
     if pin is None:
         preview = agent_kit.issue(plan, folder, None, previous, parent)
         if not confirm:
@@ -725,9 +764,11 @@ def publish(
         typer.echo(json.dumps(preview, indent=2))
         typer.confirm("确认按以上范围执行一次", default=False, abort=True)
         pin = preview["approval_digest"]
-    lock = link.root / "publishing.lock"
-    lock.mkdir()
-    try:
+    from .agent_relay import exclusive
+
+    with exclusive(link.root, "publication.lock"):
+        if os.path.lexists(link.root / "publishing.lock"):
+            raise ValueError("Legacy publication in progress")
         current = link.active()
         if (old.grant if old else None) != (current.grant if current else None):
             raise ValueError("Active run changed")
@@ -736,8 +777,6 @@ def publish(
         write(pending, dict(id=ident, grant=fingerprint(read(folder / "grant.json"))))
         pending.replace(link.root / "active.json")
         return dict(report, evidence=str(folder))
-    finally:
-        lock.rmdir()
 
 
 def approve(

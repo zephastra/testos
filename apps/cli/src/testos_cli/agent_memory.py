@@ -213,6 +213,12 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
             ),
             category=explain(report)["category"] if report["gate"] != "PASS" else "passed",
         )
+        if record["format"] == "check-pack/1":
+            item_report["pack"] = record["criteria"]["plan"]["asset"]
+            item_report["checks"] = {
+                str(c["index"]): dict(**record["subject"][str(c["index"])], gate=c["gate"])
+                for c in report["pack"]
+            }
         if record["format"] == "agent-plan/10":
             point = journey_history.point(record, report)
             item_report["revision"] = point["revision"]
@@ -301,6 +307,10 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
             for name in (
                 "p95_us",
                 "peak_rss_bytes",
+                "peak_p95_us",
+                "longest_high_ms",
+                "slow_streak",
+                "worst_error_um",
                 "rss_growth_bytes",
                 "thread_growth",
                 "handle_growth",
@@ -394,6 +404,20 @@ def recommend(link: Connection, changes: Row) -> Row:
                     reason = "uncertain_impact" if not basis.sources else "no_proven_dependency"
             except (*agent_kit.ERRORS, ImportError, AttributeError, IndexError):
                 reason = "scope_changed"
+        elif src.ticket["format"] == "check-pack/1":
+            from . import check_pack
+
+            try:
+                original = read(src.folder / "approval.json")
+                live = check_pack.perform(Path(src.ticket["plan"]), src.folder, None, None, None)
+                if original["criteria"] != live["criteria"]:
+                    reason = "scope_changed"
+                elif original["subject"] != live["subject"]:
+                    reason = "changed_check_inputs"
+                else:
+                    reason = "no_proven_dependency"
+            except agent_kit.ERRORS:
+                reason = "scope_changed"
         elif src.ticket["format"] == "trace-check/1":
             from .trace_check import perform
 
@@ -441,6 +465,7 @@ def recommend(link: Connection, changes: Row) -> Row:
             )
         )
     priority = [
+        "changed_check_inputs",
         "changed_journey_source",
         "changed_rule_target",
         "changed_trace",

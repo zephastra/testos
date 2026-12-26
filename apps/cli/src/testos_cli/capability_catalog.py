@@ -15,6 +15,7 @@ def registry() -> CapabilityRegistry:
         async_method,
         async_observation,
         brokers,
+        business_check,
         concurrent_method,
         consistency_method,
         file_checks,
@@ -27,6 +28,7 @@ def registry() -> CapabilityRegistry:
         redis_reader,
         resource_trace,
         schema_samples,
+        stress_checks,
     )
 
     def bound(root: Path, engine: str) -> bool:
@@ -73,7 +75,11 @@ def registry() -> CapabilityRegistry:
     return CapabilityRegistry(
         Capability("mujoco_trace", "method", "1", "trace", lambda: physics_trace.observe, "mujoco"),
         Capability("sample_process", "method", "1", None, dependency="psutil"),
+        Capability("sustained_trace", "method", "1", "trace", lambda: stress_checks.sustained),
+        Capability("endurance_trace", "method", "1", "trace", lambda: stress_checks.soak),
+        Capability("sweep_trace", "method", "1", "trace", lambda: stress_checks.sweep, "mujoco"),
         Capability("resources_trace", "method", "1", "trace", lambda: resource_trace.observe),
+        Capability("reconcile_trace", "method", "1", "trace", lambda: business_check.reconcile),
         Capability("motion_trace", "method", "1", "trace", lambda: offline_methods.motion),
         Capability(
             "idempotency_trace", "method", "1", "trace", lambda: offline_methods.idempotency
@@ -195,7 +201,7 @@ def registry() -> CapabilityRegistry:
 def compatibility(item: Capability) -> dict[str, Any]:
     from importlib.metadata import PackageNotFoundError, version
 
-    if item.id != "mujoco_trace":
+    if item.id not in ("sweep_trace", "mujoco_trace"):
         return {}
     try:
         present = version("mujoco")

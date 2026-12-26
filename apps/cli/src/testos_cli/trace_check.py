@@ -22,6 +22,10 @@ class Strict(BaseModel):
 class Limits(Strict):
     format: Literal["trace-check/1"]
     kind: Literal[
+        "endurance",
+        "sustained",
+        "sweep",
+        "reconcile",
         "queue",
         "process",
         "latency",
@@ -38,9 +42,9 @@ class Limits(Strict):
 
     @model_validator(mode="after")
     def names(self) -> "Limits":
-        if self.kind == "mujoco" and self.limit > 100:
+        if self.kind in ("sweep", "mujoco") and self.limit > 100:
             raise ValueError("Use 0 to 100 mm")
-        if self.kind in ("api_shape", "idempotency") and self.limit:
+        if self.kind in ("api_shape", "idempotency", "reconcile") and self.limit:
             raise ValueError("A zero limit is required")
         if self.reference.casefold() == self.candidate.casefold() or any(
             not re.fullmatch("[A-Za-z0-9_-]{1,72}[.]json", s)
@@ -122,8 +126,97 @@ class Latency(Strict):
     valid: bool
 
 
+def validate_reference(plan: Limits, ref: Row) -> None:
+    from . import business_check, offline_methods, physics_trace, resource_trace, stress_checks
+
+    if plan.kind == "api_shape":
+        offline_methods.shapes(ref)
+        return
+    models: dict[str, type[BaseModel]] = {
+        "sweep": stress_checks.Sweep,
+        "endurance": stress_checks.SoakBudget,
+        "sustained": stress_checks.Performance,
+        "queue": QueueReference,
+        "sequence": SequenceReference,
+        "latency": Latency,
+        "process": ProcessReference,
+        "resources": resource_trace.Budget,
+        "motion": offline_methods.World,
+        "idempotency": offline_methods.Attempts,
+        "reconcile": business_check.Ledger,
+        "mujoco": physics_trace.Arena,
+    }
+    models[plan.kind].model_validate(ref)
+
+
+def validate_sample(plan: Limits, sample: Row) -> None:
+    """Validate structure only. Never execute a method during pack development."""
+    from . import business_check, offline_methods, physics_trace, resource_trace, stress_checks
+
+    if plan.kind == "api_shape":
+        offline_methods.shapes(sample)
+        return
+    models: dict[str, type[BaseModel]] = {
+        "sweep": physics_trace.Program,
+        "mujoco": physics_trace.Program,
+        "endurance": resource_trace.Series,
+        "resources": resource_trace.Series,
+        "sustained": stress_checks.Windows,
+        "queue": QueueTrace,
+        "sequence": SequenceTrace,
+        "latency": Latency,
+        "process": ProcessTrace,
+        "motion": offline_methods.Motion,
+        "idempotency": offline_methods.Recorded,
+        "reconcile": business_check.Observation,
+    }
+    models[plan.kind].model_validate(sample)
+
+
+def method_pin(plan: Limits) -> str:
+    import hashlib
+
+    from . import business_check, offline_methods, physics_trace, resource_trace, stress_checks
+
+    module = {
+        "sweep": stress_checks,
+        "endurance": stress_checks,
+        "sustained": stress_checks,
+        "reconcile": business_check,
+        "motion": offline_methods,
+        "idempotency": offline_methods,
+        "api_shape": offline_methods,
+        "resources": resource_trace,
+        "mujoco": physics_trace,
+    }.get(plan.kind)
+    paths = [__file__]
+    if plan.kind == "sweep":
+        paths.append(physics_trace.__file__)
+    if plan.kind == "endurance":
+        paths.append(resource_trace.__file__)
+    if module and module.__file__:
+        paths.append(module.__file__)
+    return fingerprint(
+        [
+            plan.kind,
+            [hashlib.sha256(Path(p).read_bytes()).hexdigest() for p in paths],
+            physics_trace.pin() if plan.kind in ("mujoco", "sweep") else None,
+        ]
+    )
+
+
 def observe(plan: Limits, reference: Row, candidate: Row) -> Row:
-    if plan.kind in ("resources", "mujoco", "motion", "idempotency", "api_shape"):
+    if plan.kind in (
+        "sweep",
+        "sustained",
+        "endurance",
+        "reconcile",
+        "resources",
+        "mujoco",
+        "motion",
+        "idempotency",
+        "api_shape",
+    ):
         from .capability_catalog import registry
 
         try:
@@ -207,7 +300,33 @@ def observe(plan: Limits, reference: Row, candidate: Row) -> Row:
 def verdict(plan: Limits, facts: Row) -> str:
     if facts["complete"] is not True:
         return "INCONCLUSIVE"
-    if plan.kind == "resources":
+    if plan.kind == "reconcile":
+        return (
+            "PASS"
+            if all(facts[k] == 0 for k in ("duplicates", "unexpected", "mismatches"))
+            else "BLOCK"
+        )
+    if plan.kind == "sweep":
+        trials = facts["trials"]
+        if not 2 <= len(trials) <= 8 or facts["cases"] != len(trials):
+            return "INCONCLUSIVE"
+        single = plan.model_copy(update={"kind": "mujoco"})
+        gates = [verdict(single, trial) for trial in trials]
+        if "INCONCLUSIVE" in gates:
+            return "INCONCLUSIVE"
+        failed = [i for i, gate in enumerate(gates, 1) if gate == "BLOCK"]
+        if failed != facts["failed_cases"]:
+            return "INCONCLUSIVE"
+        return "BLOCK" if failed else "PASS"
+    if plan.kind == "sustained":
+        return (
+            "PASS"
+            if facts["failed"] == 0 and facts["slow_streak"] <= facts["permitted"]
+            else "BLOCK"
+        )
+    if plan.kind in ("resources", "endurance"):
+        if plan.kind == "endurance" and facts["longest_high_ms"] > facts["allowed_high_ms"]:
+            return "BLOCK"
         ok = (
             facts["peak_rss_bytes"] <= facts["max_peak"]
             and facts["rss_growth_bytes"] <= plan.limit
@@ -281,6 +400,8 @@ def perform(
     criteria = dict(
         root=fingerprint(str(root)), plan=scope.model_dump(), reference=fingerprint(reference)
     )
+    if scope.kind in ("sustained", "endurance", "sweep", "reconcile"):
+        criteria["method"] = method_pin(scope)
     if scope.kind in ("motion", "idempotency", "api_shape"):
         import hashlib
 

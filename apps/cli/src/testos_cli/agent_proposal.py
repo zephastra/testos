@@ -43,6 +43,7 @@ PROPOSAL = dict(
                         if entry.factory and entry.objective
                     }
                 ),
+                "pack",
                 "flow",
                 "journey",
                 "regression",
@@ -353,10 +354,13 @@ def selection(
         or (
             asset is not None
             and recipe is None
-            and objective not in {"regression", "reuse", "interact", "expand"}
+            and objective not in {"regression", "reuse", "interact", "expand", "pack"}
         )
         or (target is not None and objective != "examples")
-        or (operations is not None and objective not in ("flow", "sequence", "interact", "expand"))
+        or (
+            operations is not None
+            and objective not in ("flow", "sequence", "interact", "expand", "pack")
+        )
         or (parallel_step is not None and objective != "sequence")
         or (step is not None and objective not in {"api", "web"})
     ):
@@ -368,13 +372,17 @@ def selection(
         from .monitors import proposal as monitor_proposal
 
         return monitor_proposal(root, cast(Mode, objective))
+    if objective == "pack":
+        from .check_pack import propose as pack_proposal
+
+        return pack_proposal(root, asset, operations)
     if objective == "trace":
         from .trace_check import Limits, perform
 
         path = root / "testos.json"
         try:
             plan = Limits.model_validate(read(path))
-            if plan.kind == "mujoco":
+            if plan.kind in ("mujoco", "sweep"):
                 from .capability_catalog import compatibility, registry
 
                 if not compatibility(registry().spec("mujoco_trace"))["compatible"]:

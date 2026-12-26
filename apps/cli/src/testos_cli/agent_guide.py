@@ -97,7 +97,44 @@ def guide(link: Connection, inventory: Row, memory: Row) -> Row:
                 needs=["approved_copy", "independent_requirement_review", "operator_approval"],
             ),
         )
+    from .check_pack import catalog as pack_catalog
+
+    pack = pack_catalog(link.bound_project(), memory)
+    if pack.get("missing"):
+        questions.append("Validate testos-checks.json and review the available methods.")
+    if pack.get("checks"):
+        options_pack = pack["checks"]
+        priority = [
+            c["index"]
+            for c in options_pack
+            if c["required"]
+            or (c["observed"] and "prior" not in c)
+            or c.get("changed")
+            or c.get("source_changed")
+            or c.get("prior") in ("BLOCK", "INCONCLUSIVE")
+        ]
+        priority = priority or [c["index"] for c in options_pack]
+        needs = ["operator_approval"]
+        if any(
+            c.get("refresh_evidence") or not c["observed"]
+            for c in options_pack
+            if c["index"] in priority
+        ):
+            needs.insert(0, "refresh_observations")
+        candidates.insert(
+            0,
+            dict(
+                arguments=dict(
+                    objective="pack",
+                    asset=pack["asset"],
+                    operations=priority,
+                ),
+                basis=["observed_check_catalog"],
+                needs=needs,
+            ),
+        )
     return dict(
+        pack=pack,
         format="agent-guide/1",
         journey=journey,
         contract=contract,
