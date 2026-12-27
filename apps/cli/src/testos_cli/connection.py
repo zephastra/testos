@@ -99,6 +99,10 @@ def trace_findings(facts: Row) -> Row:
                 problems.append("incomplete_window")
             if problems and mode in ("rabbitmq", "kafka"):
                 issues[mode + "_consumer"] = problems
+        if "sequence" in facts:
+            issues["sequence"] = [k for k in ("early", "unresolved") if facts["sequence"].get(k)]
+            if not issues["sequence"]:
+                del issues["sequence"]
         return dict(method="delivery", category="delivery_mismatch", sources=issues)
     trials = facts.get("trials", [])
     if trials and "injected" in trials[0]:
@@ -442,13 +446,18 @@ class Connection:
 
         project = self.bound_project()
         inventory = professional.inspect(project, include_signals=True)
-        from .capability_catalog import suggestions
+        from .capability_catalog import describe, suggestions
+        from .delivery_setup import readiness
 
         memory, _ = review(self)
-        inventory["recommended_checks"] = suggestions(project, inventory, memory)
+        entries = describe(project)
+        inventory["recommended_checks"] = suggestions(project, inventory, memory, entries)
         from .agent_guide import guide
 
         inventory["guide"] = guide(self, inventory, memory)
+        inventory["guide"]["delivery_setup"] = readiness(
+            project, inventory["signals"]["tools"], entries, inventory["guide"]["pack"]
+        )
         inventory["history"] = dict(
             quality=dict(memory["quality"], changes=memory["quality"]["changes"][-6:]),
             behavior_baselines=memory["behavior_baselines"][-6:],

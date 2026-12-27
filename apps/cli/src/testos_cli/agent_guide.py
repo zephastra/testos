@@ -192,7 +192,9 @@ def regression_queue(checks: list[Row], unverified: int) -> list[Row]:
             continue
         rank = (
             0
-            if c.get("prior") == "BLOCK" or c["memory"]["recurrences"]
+            if c.get("prior") == "BLOCK"
+            or c["memory"]["recurrences"]
+            or "prior_rule_failure" in reasons
             else 1
             if c.get("source_changed") or c.get("changed")
             else 2
@@ -209,9 +211,11 @@ def regression_queue(checks: list[Row], unverified: int) -> list[Row]:
                     or c.get("dependency_unknown")
                     or c.get("prior") in ("BLOCK", "INCONCLUSIVE")
                     or c["memory"]["recurrences"]
+                    or "prior_rule_failure" in reasons
                 ),
                 reasons=reasons,
                 last_failure=c["memory"]["last_failure"],
+                related_failures=c["memory"].get("related_failures", []),
                 refresh=not c["observed"] or bool(c.get("refresh_evidence")),
             )
         )

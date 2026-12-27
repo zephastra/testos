@@ -150,6 +150,27 @@ def track(history: Row, asset: str, index: int) -> Row:
     return dict(counts=counts, last_failure=failure, last_pass=passed, recurrences=reopened)
 
 
+def related_failures(history: Row, asset: str, key: str) -> list[Row]:
+    """Only exact, unambiguous matches. Never carry over a verdict or an approval."""
+    found = []
+    repairs = {item["failure"]: item["verified_retest"] for item in history.get("regressions", [])}
+    for run in reversed(history.get("runs", [])):
+        if run.get("pack") == asset or not run.get("pack"):
+            continue
+        for old, item in run["checks"].items():
+            if item.get("anchor") == key and item["gate"] == "BLOCK":
+                found.append(
+                    dict(
+                        previous_index=int(old),
+                        failure=run["receipt"],
+                        verified_retest=repairs.get(run["receipt"]),
+                    )
+                )
+                if len(found) == 3:
+                    return found
+    return found
+
+
 def catalog(root: Path, history: Row) -> Row:
     if not (root / NAME).exists():
         return {}
@@ -168,6 +189,10 @@ def catalog(root: Path, history: Row) -> Row:
         row: Row = dict(index=i, method=c.method, required=c.required)
         latest = last.get(str(i))
         row["memory"] = track(history, asset, i)
+        if pack.checks.count(c) == 1:
+            related = related_failures(history, asset, fingerprint(c.model_dump()))
+            if related:
+                row["memory"]["related_failures"] = related
         if latest:
             row["prior"] = latest["gate"]
         try:
@@ -194,6 +219,7 @@ def catalog(root: Path, history: Row) -> Row:
             reason
             for flag, reason in (
                 (c.required, "required"),
+                (row["memory"].get("related_failures") and not latest, "prior_rule_failure"),
                 (latest is None, "unverified"),
                 (row.get("changed"), "new_observation"),
                 (row.get("source_changed"), "source_change"),
@@ -224,6 +250,17 @@ def scope(root: Path, plan: Plan) -> tuple[Row, dict[int, Row]]:
                 method=check.method,
                 limit=check.limit,
                 pin=trace_check.method_pin(lim),
+                **(
+                    dict(anchor=fingerprint(check.model_dump()))
+                    if pack.checks.count(check) == 1
+                    else {}
+                ),
+                **(
+                    dict(require_sequence=True)
+                    if check.method == "delivery_trace"
+                    and check.reference.get("sequential") is True
+                    else {}
+                ),
                 required=check.required,
             )
         )
@@ -267,6 +304,12 @@ def judge(rules: list[Row], rows: list[Row]) -> str:
         lim = capability(
             Check(method=rule["method"], limit=rule["limit"], reference={"bound": True})
         )
+        if (
+            rule.get("require_sequence")
+            and row["facts"].get("complete") is True
+            and "sequence" not in row["facts"]
+        ):
+            raise ValueError("Missing sequential observations")
         status = trace_check.verdict(lim, row["facts"])
         if row["index"] != rule["index"] or status != row["gate"]:
             raise ValueError("Invalid measurement")

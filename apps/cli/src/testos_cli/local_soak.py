@@ -103,8 +103,32 @@ def trend(series: Record) -> Record:
     if len(full) < 6 or full != windows[: len(full)]:
         return dict(status="INSUFFICIENT_FULL_MINUTES")
     size = len(full) // 3
+    if any(
+        type(w.get("requests")) is not int
+        or w["requests"] < 1
+        or type(w.get("failures")) is not int
+        or w["failures"] < 0
+        or type(w.get("p95_ms")) not in (float, int)
+        or not math.isfinite(w["p95_ms"])
+        or w["p95_ms"] < 0
+        for w in full
+    ):
+        return dict(status="INCOMPLETE")
     values = [w["p95_ms"] for w in full]
     first, last = median(values[:size]), median(values[-size:])
+    # Report contiguous incidents without inventing an acceptance threshold.
+    episodes: list[Record] = []
+    start = None
+    total = 0
+    for minute, w in enumerate(full, 1):
+        if w["failures"]:
+            start = start or minute
+            total += w["failures"]
+        elif start is not None:
+            episodes.append(dict(first=start, last=minute - 1, failures=total, next_clean=minute))
+            start, total = None, 0
+    if start is not None:
+        episodes.append(dict(first=start, last=len(full), failures=total, next_clean=None))
     longest = streak = 0
     for window in full:
         streak = streak + 1 if window["failures"] else 0
@@ -118,6 +142,10 @@ def trend(series: Record) -> Record:
         median_minute_p95_change_ms=last - first,
         peak_minute_p95_ms=max(values),
         peak_minute=values.index(max(values)) + 1,
+        first_to_last_p95_percent=round((last - first) * 100 / first, 3) if first else None,
+        failure_episodes=len(episodes),
+        recent_episodes=episodes[-10:],
+        clean_minutes_at_end=len(full) - episodes[-1]["last"] if episodes else len(full),
         longest_failure_streak_minutes=longest,
         min_requests_per_minute=min(w["requests"] for w in full),
     )

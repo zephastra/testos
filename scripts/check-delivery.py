@@ -45,7 +45,8 @@ def worker() -> None:
             # Committed job, no acknowledgement or cache update.
             os._exit(47)
         time.sleep(data["delay_ms"] / 1000)
-        queue.set("testos:cache", json.dumps([[job, qty if current else 0]]))
+        cache = json.loads(queue.get("testos:cache") or "[]")
+        queue.set("testos:cache", json.dumps([*cache, [job, qty if current else 0]]))
 
 
 def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool]]) -> None:
@@ -90,16 +91,20 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
             enabled=True,
             passwords=["+" + worker_secret],
             keys=["testos:jobs", "testos:cache"],
-            commands=["+lindex", "+set"],
+            commands=["+lindex", "+get", "+set"],
         )
         folder = flow_observer.location(root)
         folder.mkdir(parents=True)
         write(folder / "reader.json", cfg.model_dump())
         profile = private / "sources.json"
+        sequence = os.getenv("TESTOS_TEST_SEQUENCE", "")
+        if sequence not in ("", "ordered", "reversed"):
+            raise ValueError("Unexpected sequence")
+        pairs = [[1, 17], [2, 23]] if sequence else [[1, 17]]
         endpoint = dict(port=port, user="reader", password_file=str(secret))
         for mode, key, params in (
-            ("queue", "testos:jobs", dict(submitted=["1"], limit_ms=10000)),
-            ("eventual", "testos:cache", dict(initial="[]", expected="[[1,17]]")),
+            ("queue", "testos:jobs", dict(submitted=[str(i) for i, _ in pairs], limit_ms=10000)),
+            ("eventual", "testos:cache", dict(initial="[]", expected=json.dumps(pairs))),
         ):
             endpoint_file = async_observation.location(root, mode)
             endpoint_file.parent.mkdir(parents=True, exist_ok=True)
@@ -111,14 +116,14 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
                 ),
             )
         retained = []
-        publishers = []
+        publishers = {}
         consumers = {}
         consume = os.getenv("TESTOS_CONSUME_AUDIT") == "1"
         if os.getenv("TESTOS_AUDIT_BROKERS") == "1":
             audit = run_path(str(here / "check-brokers.py"))
             for name in ("rabbit", "kafka"):
                 spec, publish, consumer = services.enter_context(audit[name + "_server"](private))
-                limits = {"max_ready": 1} if name == "rabbit" else {"min_end_offset": 1}
+                limits = {"max_ready" if name == "rabbit" else "min_end_offset": len(pairs)}
                 spec = spec.model_copy(update=limits)
                 observer_plugins.manage(root, "install", spec.mode + "_observer", "1")
                 location = brokers.location(root, spec.mode)
@@ -128,21 +133,45 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
                 if consume:
                     consumers[spec.mode] = consumer
                 if os.getenv("TESTOS_OMIT_AUDIT") != spec.mode:
-                    publishers.append(publish)
+                    publishers[spec.mode] = publish
             audit["wait"](lambda: brokers.rabbitmq(root, brokers.configured(root, "rabbitmq")))
         rule = dict(
             method="delivery_trace",
             limit=0,
             reference=dict(
-                operations=[dict(op=1, value=17)],
-                deadline_ms=10000 if retained else 5500,
+                operations=[dict(op=i, value=v) for i, v in pairs],
+                **(dict(sequential=True) if sequence else {}),
+                deadline_ms=10000 if retained or sequence else 5500,
                 **(dict(retained=retained) if retained else {}),
                 **(dict(consumers=retained, ordered=True) if consumers else {}),
             ),
         )
         manifest = dict(format="testos-checks/1", checks=[rule])
-        write(root / check_pack.NAME, manifest)
         connection.start(private / "link", root)
+        if sequence:
+            generate = [
+                sys.executable,
+                "-I",
+                "-m",
+                "testos_cli.main",
+                "delivery-plan",
+                "--connection",
+                str(private / "link"),
+                "--from-profiles",
+                "--sequential",
+            ]
+            if retained:
+                generate.extend(["--retained", ",".join(retained)])
+            if consumers:
+                generate.extend(["--consumers", ",".join(retained), "--ordered"])
+            proposed_rule = json.loads(subprocess.check_output(generate, timeout=30))
+            if proposed_rule["plan"] != manifest:
+                raise ValueError("Generated plan differs from independent expectations")
+            subprocess.check_output([*generate, "--approve", proposed_rule["digest"]], timeout=30)
+            if read(root / check_pack.NAME) != manifest:
+                raise ValueError("Reviewed plan changed")
+        else:
+            write(root / check_pack.NAME, manifest)
         link = connection.operator(private / "link")
         guide = link.inspect_project()["guide"]["delivery_sources"]
         positions = [1, 1, 2, 2, 2, 3]
@@ -206,7 +235,7 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
                 attempt=attempt,
                 delay_ms=delay,
                 policy=policy,
-                index=0,
+                index=int(attempt == 3),
             )
             proc = subprocess.run(
                 [sys.executable, "-I", __file__, "worker"],
@@ -220,16 +249,30 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
             return proc.returncode
 
         def produce() -> list[int]:
-            sql("INSERT INTO stock (id,qty) VALUES (1,17)")
-            queue.rpush("testos:jobs", "[1,17]")
-            body = "[1,17]" if not consumers or policy[1][1] else "[1,0]"
-            delivery = [pool.submit(send, body) for send in publishers]
-            first = execute(1, True, 0)
-            time.sleep(0.15)
-            second = execute(2, False, 250)
-            for future in delivery:
-                future.result(timeout=15)
-            return [first, second]
+            exits = []
+            order = pairs[::-1] if sequence == "reversed" else pairs
+            batch = []
+            for index, (job, qty) in enumerate(order):
+                sql(f"INSERT INTO stock (id,qty) VALUES ({job},{qty})")
+                queue.rpush("testos:jobs", json.dumps([job, qty]))
+                body = json.dumps([job, qty if not consumers or policy[1][1] else 0])
+                if "rabbitmq" in publishers:
+                    publishers["rabbitmq"](body)
+                # One JVM launch per partition, preserving the actual submission order.
+                batch.append(body)
+                if index + 1 == len(order) and "kafka" in publishers:
+                    delivery = pool.submit(publishers["kafka"], "\n".join(batch))
+                if index == 0:
+                    exits.append(execute(1, True, 0))
+                    time.sleep(0.15)
+                    exits.append(execute(2, False, 250))
+                else:
+                    exits.append(execute(3, False, 0))
+                if index + 1 < len(order):
+                    time.sleep(0.45)
+            if "kafka" in publishers:
+                delivery.result(timeout=15)
+            return exits
 
         initial = flow_observer.capture(cfg)
         try:
@@ -269,6 +312,15 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
                 if len(rows) != stats["retained"]["rabbitmq"]["after"] or any(
                     r["message_count"] for r in rows[-1:]
                 ):
+                    write(
+                        dest / "queue-gap.json",
+                        dict(
+                            retained=stats["retained"]["rabbitmq"]["after"],
+                            received=len(rows),
+                            remaining=rows[-1]["message_count"] if rows else None,
+                            gate="INCONCLUSIVE",
+                        ),
+                    )
                     raise ValueError("Queue did not drain as observed")
                 size = stats["retained"]["kafka"]["after"]
                 if size > 512:
@@ -334,6 +386,7 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
                 initial.digest() == flow_observer.capture(cfg).digest()
                 and queue.exists("testos:jobs", "testos:cache") == 0
             )
+            write(dest / "restoration.json", dict(recovered=recovered))
             if not recovered:
                 raise ValueError("Recovery unverified")
     from testos_cli import delivery_check
@@ -347,6 +400,7 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
         dict(
             stats,
             config_verified=True,
+            generated_from_profiles=bool(sequence),
             exits=exits,
             recovered=recovered,
             restart_delay_ms=150,

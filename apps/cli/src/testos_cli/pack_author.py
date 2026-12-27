@@ -97,7 +97,7 @@ def exchange(action: str, root: Path, archive: Path, digest: str) -> None:
     from .project_scan import fingerprint
 
     if action == "bundle":
-        if digest or archive.exists() or archive.resolve() != archive:
+        if archive.exists() or archive.resolve() != archive:
             raise ValueError("Choose a new bundle file")
         package = Bundle(format="testos-bundle/1", pack=check_pack.manifest(root))
     else:
@@ -108,6 +108,8 @@ def exchange(action: str, root: Path, archive: Path, digest: str) -> None:
     pin = fingerprint(doc)
     status = "PREVIEW"
     if action == "bundle":
+        if digest and pin != digest:
+            raise ValueError("Reviewed rules changed")
         if len(json.dumps(doc, allow_nan=False).encode()) > 1024 * 1024:
             raise ValueError("Oversize bundle")
         write(archive, doc)
@@ -138,7 +140,16 @@ def exchange(action: str, root: Path, archive: Path, digest: str) -> None:
 def scaffold(dest: Path, starter: str = "") -> None:
     if starter:
         consumers = starter == "delivery_consumers"
-        rule, data = example("delivery_trace" if consumers else starter)
+        sequential = starter == "delivery_sequence"
+        rule, data = example("delivery_trace" if consumers or sequential else starter)
+        if sequential:
+            events = [dict(op=1, value=17), dict(op=2, value=23)]
+            rule["reference"].update(operations=events, sequential=True)
+            for name, stream in data.items():
+                stream["events"] = [
+                    dict(row, at_ms=at, success=True)
+                    for row, at in zip(events, [80 if name == "cache" else 10, 60], strict=True)
+                ]
         if consumers:
             # Same counts. Only the event sequence exposes the defects.
             events = [dict(op=i, value=i * 10) for i in (1, 2, 3)]
@@ -159,12 +170,12 @@ def scaffold(dest: Path, starter: str = "") -> None:
         write(dest / "schema.json", CheckPack.model_json_schema())
         write(dest / check_pack.NAME, dict(format="testos-checks/1", checks=[rule]))
         write(check_pack.file(dest, 1), data)
-        if consumers:
+        if consumers or sequential:
             from .delivery_check import Contract, Observation
 
             write(dest / "reference.schema.json", Contract.model_json_schema())
             write(dest / "observation.schema.json", Observation.model_json_schema())
-        if consumers or starter in PREVIEW:
+        if consumers or sequential or starter in PREVIEW:
             write(dest / "expectations.json", dict(outcomes=["BLOCK"]))
         return
     if dest.resolve() != dest:
@@ -257,6 +268,8 @@ def test_examples(root: Path) -> dict[str, Any]:
             row.update(actual=actual, match=actual == wanted)
             if scope.kind == "delivery":
                 row["sources"] = facts.get("sources", {})
+                if facts.get("sequence"):
+                    row["sequence"] = facts["sequence"]
                 if facts.get("consumers"):
                     row["consumers"] = facts["consumers"]
                 if facts.get("retained"):
@@ -280,6 +293,46 @@ def command(
     if not name:
         raise ValueError("Specify the pack directory")
     root = Path(name).absolute()
+    if action == "review":
+        from testos_driver_sdk.check_pack import Bundle
+        from testos_driver_sdk.pack_tools import audit_changes
+
+        from .local_retest import read
+        from .project_scan import fingerprint
+
+        if starter or digest:
+            raise ValueError("Use an optional prior bundle")
+        pack = check_pack.manifest(root)
+        baseline = Bundle.model_validate(read(archive)).pack if archive else None
+        for rule in pack.checks:
+            trace_check.validate_reference(check_pack.capability(rule), rule.reference)
+        doc = Bundle(format="testos-bundle/1", pack=pack).model_dump()
+        if len(json.dumps(doc, allow_nan=False).encode()) > 1024 * 1024:
+            raise ValueError("Oversize bundle")
+        samples = all(c.method in PREVIEW for c in pack.checks)
+        reviewed = (
+            test_examples(root)["status"]
+            if samples and (root / "expectations.json").is_file()
+            else "NOT_RUN"
+        )
+        if check_pack.manifest(root) != pack:
+            raise ValueError("Pack changed during review")
+        typer.echo(
+            json.dumps(
+                dict(
+                    status="REVIEW_REQUIRED",
+                    digest=fingerprint(doc),
+                    changes=audit_changes(baseline, pack),
+                    examples=reviewed,
+                    runtime_verified=False,
+                    execution="NOT_RUN",
+                    release="UNDECIDED",
+                )
+            )
+        )
+        if reviewed == "MISMATCH":
+            raise typer.Exit(2)
+        return
     if action == "compare":
         from testos_driver_sdk.check_pack import Bundle
         from testos_driver_sdk.pack_tools import differences

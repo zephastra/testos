@@ -256,13 +256,20 @@ def selection(root: Path, query: str, kind: str) -> list[Row]:
                 else None,
                 **(
                     dict(
+                        sequence_example=[
+                            "plugins",
+                            "scaffold",
+                            "<folder>",
+                            "--starter",
+                            "delivery_sequence",
+                        ],
                         consumer_example=[
                             "plugins",
                             "scaffold",
                             "<folder>",
                             "--starter",
                             "delivery_consumers",
-                        ]
+                        ],
                     )
                     if r["id"] == "delivery_trace"
                     else {}
@@ -317,7 +324,8 @@ def plugins(
     Use scaffold NEW_FOLDER or validate FOLDER for data-only check packs.
     Test FOLDER compares pure samples to expectations.json without creating a receipt.
     Compare FOLDER --bundle-file PREVIOUS detects changes to the reviewed rules.
-    Choose --starter METHOD or delivery_consumers for scaffold.
+    Choose --starter METHOD, delivery_sequence or delivery_consumers for scaffold.
+    Review FOLDER [--bundle-file PREVIOUS] checks portability, examples and contract changes.
     Bundle FOLDER --bundle-file NEW_FILE exports rules.
     Import NEW_FOLDER --bundle-file FILE previews. Verify rules before adding --digest.
     List, doctor, install, disable, enable, remove or rollback bundled observers.
@@ -326,7 +334,7 @@ def plugins(
     from .connection import selected
 
     try:
-        if action in ("scaffold", "validate", "bundle", "import", "test", "compare"):
+        if action in ("scaffold", "validate", "bundle", "import", "test", "compare", "review"):
             from .pack_author import command
 
             if any((connection, project, kind, version, preview, lockfile)):

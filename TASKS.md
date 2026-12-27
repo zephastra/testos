@@ -6,6 +6,9 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7 / P9 · [本地分支归档、候选依赖、独立预期生成、双步骤顺序和跨包失败提示](docs/implementation-status.md#w4-sequence)。仅验临时隔离服务和本机助手协议。
+- [x] W4.P7、W4.EXT · [并发重放演练、长测失败分段、纯规则包审核与分发](docs/implementation-status.md#w4-sequence)。未上线或发布新安装包。
+
 - [x] W4.P3 / P5 / P7 / P9、W4.EXT · [字段建议、逐条消息、Codex 复测和候选包](docs/implementation-status.md#w4-consumers)。完成本机范围的专用消息核对、进程重启、30 分钟单用户观测、插件模板与跨版本读取检查。真实三端交接单列。
 
 - [x] W4.P3 / P5 / P7 / P9、W4.EXT · [连接回退、原失败交接、采集草案、历史选测和保留消息核对](docs/implementation-status.md#w4-client-delivery)。本机隔离范围核验完成。保留消息只核数量。

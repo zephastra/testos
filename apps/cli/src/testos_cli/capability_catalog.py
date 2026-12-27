@@ -243,7 +243,10 @@ def describe(root: Path) -> list[dict[str, Any]]:
 
 
 def suggestions(
-    root: Path, inventory: dict[str, Any], history: dict[str, Any]
+    root: Path,
+    inventory: dict[str, Any],
+    history: dict[str, Any],
+    entries: list[dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     """Rank observed options only. These hints never select a target or grant access."""
     options: dict[str, dict[str, Any]] = {}
@@ -269,7 +272,7 @@ def suggestions(
         add("project", "detected_tests")
     if inventory["candidate_gets"]:
         add("api", "observed_contract_get")
-    entries = describe(root)
+    entries = describe(root) if entries is None else entries
     for entry in entries:
         if (
             entry["configured"]
@@ -285,6 +288,8 @@ def suggestions(
             add(entry["objective"], "bound_" + entry["id"])
     if inventory["signals"]["browser_checks"]:
         add("discover", "browser_tool_detected")
+    from .delivery_setup import HINTS
+
     tools = set(inventory["signals"]["tools"])
     if tools & {"react", "next", "vue", "svelte", "angular", "nuxt"}:
         add("discover", "frontend_dependency")
@@ -293,13 +298,13 @@ def suggestions(
         if inventory["rules"]:
             add("requirement", "local_rule_and_tests")
     for objective, libraries in {
-        "sequence": {"mysql2", "pymysql", "pg", "psycopg", "postgresql"},
-        "eventual": {"redis", "ioredis"},
+        "sequence": HINTS["mysql_live_projection"] | HINTS["postgresql_live_projection"],
+        "eventual": HINTS["redis_observer"],
         "websocket": {"ws", "websockets", "wsproto"},
         "mongodb": {"pymongo", "mongodb", "mongoose"},
         "docker": {"docker"},
-        "rabbitmq": {"amqplib", "pika"},
-        "kafka": {"kafkajs", "kafka-clients", "kafka-python", "confluent-kafka"},
+        "rabbitmq": HINTS["rabbitmq_observer"],
+        "kafka": HINTS["kafka_observer"],
     }.items():
         if tools & libraries and any(e.objective == objective for e in registry().entries()):
             add(objective, "manifest_hint_only")

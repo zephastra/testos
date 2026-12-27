@@ -103,6 +103,9 @@ def rabbit_server(root):
     with server(
         os.getenv("RABBIT_IMAGE", "rabbitmq:4-management-alpine"),
         15672,
+        # Management counters must refresh several times inside the short fixture window.
+        # This changes only the temporary broker, never an operator's server.
+        RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS="-rabbit collect_statistics_interval 500",
         RABBITMQ_DEFAULT_USER="fixture",
         RABBITMQ_DEFAULT_PASS=secret,
     ) as (port, run):

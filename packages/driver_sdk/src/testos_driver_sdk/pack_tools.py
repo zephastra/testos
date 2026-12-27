@@ -31,3 +31,31 @@ def differences(previous: CheckPack, proposed: CheckPack) -> list[dict[str, Any]
         if fields:
             changes.append(dict(index=i, fields=fields))
     return changes
+
+
+def audit_changes(previous: CheckPack | None, proposed: CheckPack) -> list[dict[str, Any]]:
+    """Summarize review risks without disclosing criteria or judging business equivalence."""
+    if previous is None:
+        return [
+            dict(index=i, fields=["added"], review=["new_check"])
+            for i in range(1, len(proposed.checks) + 1)
+        ]
+    rows = differences(previous, proposed)
+    for row in rows:
+        pos = row["index"] - 1
+        fields = set(row["fields"])
+        reasons = []
+        if "removed" in fields:
+            reasons.append("required_removed" if previous.checks[pos].required else "removed")
+        if "added" in fields:
+            reasons.append("new_check")
+        if "required" in fields:
+            reasons.append("now_required" if proposed.checks[pos].required else "now_optional")
+        if fields & {"method", "version"}:
+            reasons.append("runtime_changed")
+        if fields & {"reference", "limit"}:
+            reasons.append("expectation_changed")
+        if "sources" in fields:
+            reasons.append("source_scope_changed")
+        row["review"] = reasons
+    return rows

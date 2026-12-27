@@ -250,8 +250,13 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
         )
         if record["format"] == "check-pack/1":
             item_report["pack"] = record["criteria"]["plan"]["asset"]
+            anchors = {r["index"]: r.get("anchor") for r in record["criteria"]["rules"]}
             item_report["checks"] = {
-                str(c["index"]): dict(**record["subject"][str(c["index"])], gate=c["gate"])
+                str(c["index"]): dict(
+                    **record["subject"][str(c["index"])],
+                    gate=c["gate"],
+                    anchor=anchors.get(c["index"]),
+                )
                 for c in report["pack"]
             }
         if record["format"] == "agent-plan/10":

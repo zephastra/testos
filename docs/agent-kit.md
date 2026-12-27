@@ -31,6 +31,33 @@ if ($pack.checks.Count -gt 0) {
 
 ### 四路实时核对
 
+**助手接入**　查看 `inspect_project.guide.delivery_setup` 的 observers、missing 和 checks。这里只提示可选的跨系统核验所需条件，不会自动安装插件或访问服务。仅有单个服务时可以直接选相应观察器。reusable_expectations 表示可用已绑定的独立预期生成规则。
+
+**新建规则**　在没有 testos-checks.json 的项目中，使用 1 至 8 个公开合成编号和值。已有规则包请先人工审核合并，工具拒绝覆盖。下面的例子要求第一步四路可见后才出现第二步。用 --from-profiles 代替 --operations 和 --deadline-ms 可复用 setup-redis 的队列和缓存预期。两份配置时限和队列 limit_ms 必须一致，缓存 initial 为 []，expected 为与 submitted 编号顺序一致的整数对数组。生成时不连接服务。
+
+```powershell
+$argsPlan = @('delivery-plan','--connection',$link,'--from-profiles','--sequential')
+$preview = testos @argsPlan | ConvertFrom-Json
+$preview.plan | ConvertTo-Json -Depth 10
+# 本机逐项核对预期后执行
+testos @argsPlan --approve $preview.digest
+```
+
+手填形式为 `testos delivery-plan --connection $link --operations '[[1,17],[2,23]]' --deadline-ms 10000 --sequential`。按需要分别添加 `--retained rabbitmq,kafka`、`--consumers rabbitmq,kafka --ordered`。后者要求各自的消费导出依序出现。配置写入、采集授权和执行批准分开。对允许步骤重叠的业务省略 --sequential。采样同时首次看到相邻步骤时无法证明严格顺序。
+
+**本地开发与审核**　用以下命令生成顺序异常样例并分发纯规则文件。实际执行前核对来源和独立预期。旧规则可用 `plugins review seq-demo --bundle-file previous.json` 比较。只有支持离线比较且包含 expectations.json 的规则可返回样例 MATCH，NOT_RUN 表示未验。导出摘要不代表官方签名。
+
+```powershell
+testos plugins scaffold seq-demo --starter delivery_sequence
+testos plugins test seq-demo
+$review = testos plugins review seq-demo | ConvertFrom-Json
+$review
+# 审核规则及样例后导出至新文件
+testos plugins bundle seq-demo --bundle-file reviewed.json --digest $review.digest
+```
+
+在 outage_trace 的 faults 中可选择 parallel_retry，模拟确认丢失后的四路并发重试。演练仅使用本机线程和独立 SQLite 连接。见[兼容与回退](adr/0096-delivery-sequence.md)。
+
 **可选的助手字段建议**　默认只给助手匿名位置。仅在表名、列名允许对同一连接的所有助手披露时，先在本机检查预览，再用本次摘要确认。许可最长 30 分钟。不要把连接文件或凭据发给助手。
 
 ```powershell

@@ -1,5 +1,20 @@
 # TestOS 实现状态
 
+<a id="w4-sequence"></a>
+
+### 2026-12-27 · Phase 4 · 跨步骤核验、历史失败复用与本地插件审核
+
+Windows x64、Python 3.12、Podman。复现步骤见[助手接入](agent-kit.md#四路实时核对)，兼容和回退见[0096](adr/0096-delivery-sequence.md)。证据均在本机 work/w128。上一轮 59 项变更按已验证的完整文件树提交到本地 dev/next。此次代码晚于原 alpha.5 候选安装包，未发布。
+
+- 接入。inspect_project 展示依赖线索、已注册观察器、缺失的本地配置和可复用预期。delivery-plan 可从已绑定的两份预期配置生成待审规则，也可由操作人提供编号和值。保留独立审核，不从被测输出推导预期。字段位置沿用上轮核对过的合成映射，未重新调用外部模型。
+- 双步骤实测。使用 scripts/check-delivery.py，设置 TESTOS_AUDIT_BROKERS=1、TESTOS_CONSUME_AUDIT=1、TESTOS_FIXTURE_MAPPING 指向上轮 map1-mapping.json，TESTOS_TEST_SEQUENCE 依次为 ordered、reversed、ordered。策略参数为 [[true,true],[false,true]]。临时 PostgreSQL 18、Redis 7、RabbitMQ 4 和 Kafka 3.9.1，各运行两笔合成操作。每次工作进程提交后异常退出 47，重启并完成两次正常退出。三份 testos-checks.json 内容相同，10 秒窗口，分别采样 58、57、57 次。见 interval-1-ordered、interval-2-reversed、interval-3-ordered 的 assessment.json、capture.json、restoration.json。均确认数据库、缓存已恢复。专用队列和分区随临时容器销毁。
+- 正序通过，倒序时两个消费者各发现一次逆序，四路首次可见顺序发现第二步提前，恢复正序后通过。使用本地助手协议测试夹具重放后两组证据，原失败 0bc3da29、复测 5a9edde3 的父子回执核对成功，见 blocked.json、retested.json 和 replay.log。仅验证同一预期下的采样与复测流程，未自动修复真实项目。
+- 保留失败。verified-ordered.log、batch-1-ordered/queue-gap.json 记录两次管理计数和实际消费不一致，其中一次管理接口为 1、消费者为 2，未计为通过。只在隔离测试夹具中改为批量启动 Kafka 生产者并将临时 RabbitMQ 统计刷新间隔调到 500 毫秒。三轮成功复现预期，未证明全部根因，也未对实际服务进行调参。多分区、真实业务消费者与并发业务流仍待验证。
+- 回归。唯一规则完整摘要匹配时，跨规则包排序变化提示同连接过往失败及已验证复测，规则变更、重复或无摘要时不跨包复用。新增并发重试场景在临时 SQLite 模拟丢失确认后四线程重放，不去重时 5 次写入被拦截，去重后 1 次通过。新趋势算法重读上轮 30 分钟记录，末尾 30 个完整分钟无响应检查失败，首尾区段 P95 中位数变化约 −7.15%，没有性能验收目标，见 trend.json。本轮未另跑长测。
+- 插件。delivery_sequence 提供顺序异常样例和模式文件。plugins review 提示条件、范围和必选项变化，支持按待审规则摘要导出。未新增可执行第三方代码，未发布在线市场更新。
+  参见 review.json、bundle.json、seq-import 和 registry.log。compat.log 复核上轮回执 470445c2 → 1b76d903。三端真实交接继续待验。
+- 专项回归。两套环境共 258 个不同用例均有通过记录。final.xml 中 255 项通过，缺少浏览器驱动的 3 项失败。integrated.xml 中 252 项通过，缺少 MuJoCo 的 6 项跳过，另有 browser.xml 单跑浏览器与 k6 三项通过。按用例类名和名称核对，见 coverage.txt。类型检查 367 个文件和 Ruff 通过。未执行全仓集成、外部客户端或发版验收。
+
 <a id="w4-consumers"></a>
 
 ### 2026-12-27 · Phase 4 · 逐条消息、字段建议与候选包

@@ -37,6 +37,7 @@ from .connection import approve, draft_export, link_serve, recheck, setup
 from .data_agent import data_agent
 from .data_check import data_check, data_result
 from .delivery_draft import delivery_labels, draft_delivery
+from .delivery_setup import delivery_plan
 from .file_checks import file_check, file_plugins
 from .flow_observer import confirm_recovery, setup_observer
 from .form_check import form_check, form_result
@@ -130,6 +131,7 @@ app.command("capture-delivery")(capture_delivery)
 app.command("join-delivery")(join_delivery)
 app.command("draft-delivery")(draft_delivery)
 app.command("delivery-labels")(delivery_labels)
+app.command("delivery-plan")(delivery_plan)
 app.command("state-result")(state_result)
 app.command("agent-kit")(agent_kit)
 app.command("setup")(setup)

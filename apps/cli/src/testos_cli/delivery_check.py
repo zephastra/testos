@@ -40,11 +40,14 @@ class Contract(Data):
     retained: list[Broker] = Field(default_factory=list, max_length=2)
     consumers: list[Broker] = Field(default_factory=list, max_length=2)
     ordered: bool = False
+    sequential: bool = False
 
     @model_validator(mode="after")
     def distinct(self) -> Contract:
         if len(set(self.consumers)) != len(self.consumers) or (self.ordered and not self.consumers):
             raise ValueError("Invalid consumer contract")
+        if self.sequential and len(self.operations) < 2:
+            raise ValueError("Sequential checks need two or more steps")
         if len(set(self.retained)) != len(self.retained):
             raise ValueError("Duplicate retained broker")
         if len({o.op for o in self.operations}) != len(self.operations):
@@ -125,6 +128,28 @@ def consumer_facts(expected: dict[int, int], log: Consumption, ordered: bool) ->
     )
 
 
+def sequence(contract: Contract, observed: Observation) -> Row:
+    """Strict first visibility across four sources on one clock. Ties prove no order."""
+    spans: dict[int, list[int]] = {row.op: [] for row in contract.operations}
+    for name in SOURCES:
+        seen = set()
+        for event in sorted(getattr(observed, name).events, key=lambda e: e.at_ms):
+            if event.op in spans and event.op not in seen:
+                spans[event.op].append(event.at_ms)
+                seen.add(event.op)
+    times = list(spans.values())
+    overlap = []
+    unknown = []
+    for step, (prior, following) in enumerate(zip(times[:-1], times[1:], strict=True), 2):
+        if len(prior) != len(SOURCES) or len(following) != len(SOURCES):
+            unknown.append(step)
+        elif max(prior) > min(following):
+            overlap.append(step)
+        elif max(prior) == min(following):
+            unknown.append(step)
+    return dict(transitions=len(times) - 1, early=overlap, unresolved=unknown)
+
+
 def observe(reference: Row, candidate: Row, limit: int) -> Row:
     if limit:
         raise ValueError("Use exact checks")
@@ -145,6 +170,7 @@ def observe(reference: Row, candidate: Row, limit: int) -> Row:
     }
     counters = {k: v.model_dump() for k, v in observed.retained.items()}
     return dict(
+        **(dict(sequence=sequence(contract, observed)) if contract.sequential else {}),
         **(dict(retained=counters) if counters else {}),
         **(dict(consumers=consumers) if consumers else {}),
         complete=all(r["complete"] for r in (*results.values(), *consumers.values()))
@@ -203,4 +229,22 @@ def verdict(facts: Row) -> str:
         return "BLOCK"
     if any(any(s[k] for k in VIOLATIONS) for s in sources.values()):
         return "BLOCK"
+    if "sequence" in facts:
+        seq = facts["sequence"]
+        if (
+            not isinstance(seq, dict)
+            or type(seq.get("transitions")) is not int
+            or seq["transitions"] != count - 1
+            or count < 2
+            or any(
+                not isinstance(seq.get(k), list)
+                or any(type(i) is not int or not 2 <= i <= count for i in seq[k])
+                for k in ("early", "unresolved")
+            )
+        ):
+            return "INCONCLUSIVE"
+        if seq["early"]:
+            return "BLOCK"
+        if seq["unresolved"]:
+            return "INCONCLUSIVE"
     return "PASS" if all(s["observed"] == count for s in sources.values()) else "INCONCLUSIVE"

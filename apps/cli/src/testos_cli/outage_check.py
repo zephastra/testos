@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Barrier, Event
 from time import monotonic_ns, sleep
 from typing import Any, Literal
 
@@ -15,11 +15,11 @@ from pydantic import Field, model_validator
 from testos_driver_sdk.check_pack import Data
 
 Row = dict[str, Any]
-Fault = Literal["offline", "lost_ack", "slow_ack"]
+Fault = Literal["offline", "lost_ack", "slow_ack", "parallel_retry"]
 
 
 class Scenario(Data):
-    faults: list[Fault] = Field(min_length=1, max_length=3)
+    faults: list[Fault] = Field(min_length=1, max_length=4)
     timeout_ms: int = Field(ge=1, le=100)
     delay_ms: int = Field(ge=2, le=500)
 
@@ -80,9 +80,18 @@ def trial(path: Path, scenario: Scenario, candidate: Strategy, fault: Fault) -> 
         first.result(timeout=2)
     initial = readback(path)
     # A new worker reopens durable state. Always send a distinct probe after restart.
-    with ThreadPoolExecutor(max_workers=1) as restarted:
+    width = 4 if fault == "parallel_retry" else 1
+    barrier = Barrier(width, timeout=3)
+
+    def replay() -> None:
+        barrier.wait()
+        serve(path, 1, candidate.deduplicate)
+
+    with ThreadPoolExecutor(max_workers=width) as restarted:
         if timed_out and candidate.retry:
-            restarted.submit(serve, path, 1, candidate.deduplicate).result(timeout=2)
+            pending = [restarted.submit(replay) for _ in range(width)]
+            for future in pending:
+                future.result(timeout=4)
         restarted.submit(serve, path, 2, candidate.deduplicate).result(timeout=2)
     final = readback(path)
     return dict(
@@ -94,6 +103,11 @@ def trial(path: Path, scenario: Scenario, candidate: Strategy, fault: Fault) -> 
         and ack.is_set() == (fault == "slow_ack")
         and timed_out,
         retried=timed_out and candidate.retry,
+        **(
+            dict(replays=width if timed_out and candidate.retry else 0)
+            if fault == "parallel_retry"
+            else {}
+        ),
         effects=final.count(1),
         probe=final.count(2),
         unexpected=len(set(final) - {1, 2}),
@@ -126,11 +140,12 @@ def verdict(facts: Row) -> str:
     rows = facts.get("trials", [])
     if (
         facts.get("cleaned") is not True
-        or not 1 <= len(rows) <= 3
+        or not 1 <= len(rows) <= 4
         or facts.get("cases") != len(rows)
         or any(
             r.get("injected") is not True
             or r.get("timed_out") is not True
+            or (r.get("fault") == "parallel_retry" and r.get("replays") != 4)
             or any(
                 type(r.get(k)) is not int or r[k] < 0 for k in ("effects", "probe", "unexpected")
             )
