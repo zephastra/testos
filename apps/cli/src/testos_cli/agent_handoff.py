@@ -59,6 +59,8 @@ def brief(link: Connection) -> Row:
     result.update(
         receipt=report["receipt"], gate=report["gate"], parent=current.ticket["previous_sha"]
     )
+    if "previous_result" in report:
+        result["previous_result"] = report["previous_result"]
     if report["gate"] == "PASS":
         return dict(result, next_role="reviewer", next_tool="test_result")
     retest = link.propose_retest()

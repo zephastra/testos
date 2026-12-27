@@ -249,6 +249,10 @@ agent_relay.advance(link,True)
 """
     proc = subprocess.run([sys.executable, "-I", "-c", script, str(link.root)], timeout=45)
     assert proc.returncode == 47
+    from testos_cli.assist import propose
+
+    status = propose(link)
+    assert status["next"] == "operator_review" and "Do not retry" in status["focus"]["recovery"]
     for _ in range(2):
         info = agent_relay.advance(link, True)
         assert info["state"] == "CLAIMED_UNKNOWN"

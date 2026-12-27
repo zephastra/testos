@@ -11,20 +11,29 @@ import {
   maxBytes,
 } from "../packages/platform/extension-sdk.ts";
 import { resolve, dirname } from "node:path";
+import { draft, read, review } from "./registry-review.mjs";
 const [command, source = "registry", dest] = process.argv.slice(2);
-function read(f) {
-  const data = readFileSync(f);
-  ensure(data.length <= maxBytes);
-  return JSON.parse(data.toString("utf8").replace(/^\uFEFF/, ""));
-}
 function put(f, value) {
   const data = JSON.stringify(value);
   ensure(Buffer.byteLength(data) <= maxBytes);
   mkdirSync(dirname(f), { recursive: true });
   writeFileSync(f, data, { flag: "wx" });
 }
-if (command === "sign") {
-  const { sequence, manifests } = read(source);
+if (command === "draft") {
+  ensure(dest, "Expected a new candidate file");
+  put(dest, await draft(source));
+} else if (command === "review") {
+  console.log(
+    JSON.stringify(await review(read(source), dest || "registry"), null, 2),
+  );
+} else if (command === "sign") {
+  const input = read(source);
+  const report = await review(input, dest);
+  ensure(
+    process.argv[5] === report.digest,
+    "Review the current release before signing",
+  );
+  const { sequence, manifests } = input;
   const key = createPrivateKey({
     key: Buffer.from(readFileSync(0, "utf8").trim(), "base64"),
     type: "pkcs8",
@@ -84,10 +93,34 @@ if (command === "sign") {
     (p) => read(resolve(dest, packagePath(p))).manifest,
   );
   const cards = packs
-    .map(
-      (m) =>
-        `<article><header><h2>${m.name}</h2><code>v${m.version}</code></header><ul>${m.recipes.map((r) => "<li>" + r.name + "</li>").join("")}</ul></article>`,
-    )
+    .map((m, i) => {
+      const p = latest.packages[i];
+      const labels = {
+        browser: "浏览器",
+        source: "源码",
+        get: "读取接口",
+        load: "负载测试",
+        replay: "回放",
+        assert: "断言",
+        measure: "测量",
+      };
+      const inputs = {
+        requirement: "测试需求",
+        samples: "样本",
+        dataset: "数据集",
+        target: "目标",
+      };
+      const recipes = m.recipes
+        .map((r) => {
+          const steps = r.steps
+            .map((s) => labels[s.op] + (s.input ? " · " + inputs[s.input] : ""))
+            .join(" → ");
+          return `<li>${r.name}<br><small>${steps}</small></li>`;
+        })
+        .join("");
+      const load = m.recipes.some((r) => r.steps.some((s) => s.op === "load"));
+      return `<article><header><h2>${m.name}</h2><code>v${m.version} · SDK ${m.sdk}</code></header><ul>${recipes}</ul>${load ? "<p>含负载测试，执行前请核对授权、目标和上限。</p>" : ""}<details><summary>核对签名包</summary><a href="${packagePath(p)}">${p.id}</a><br>SHA-256 <code>${p.sha256}</code></details></article>`;
+    })
     .join("");
   writeFileSync(
     resolve(dest, "index.html"),

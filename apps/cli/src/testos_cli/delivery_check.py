@@ -1,0 +1,206 @@
+"""Closed-window reconciliation of four independent exports on one relative clock."""
+
+from __future__ import annotations
+
+from typing import Annotated, Any, Literal
+
+from pydantic import Field, model_validator
+from testos_driver_sdk.check_pack import Data
+
+Row = dict[str, Any]
+Millis = Annotated[int, Field(ge=0, le=86_400_000)]
+SOURCES = ("database", "message", "cache", "worker")
+VIOLATIONS = ("lost", "duplicate", "unexpected", "mismatch", "failed", "late")
+
+
+class Expected(Data):
+    op: int = Field(ge=1, le=2**53 - 1)
+    value: int = Field(ge=-(2**53 - 1), le=2**53 - 1)
+
+
+Broker = Literal["rabbitmq", "kafka"]
+Counter = Annotated[int, Field(ge=0, le=2**63 - 1)]
+
+
+class Retained(Data):
+    before: Counter
+    after: Counter
+
+
+class Consumption(Data):
+    """One complete, ordered export from a dedicated consumer, including repeated deliveries."""
+
+    closed: bool
+    events: list[Expected] = Field(max_length=512)
+
+
+class Contract(Data):
+    operations: list[Expected] = Field(min_length=1, max_length=128)
+    deadline_ms: int = Field(ge=1, le=86_400_000)
+    retained: list[Broker] = Field(default_factory=list, max_length=2)
+    consumers: list[Broker] = Field(default_factory=list, max_length=2)
+    ordered: bool = False
+
+    @model_validator(mode="after")
+    def distinct(self) -> Contract:
+        if len(set(self.consumers)) != len(self.consumers) or (self.ordered and not self.consumers):
+            raise ValueError("Invalid consumer contract")
+        if len(set(self.retained)) != len(self.retained):
+            raise ValueError("Duplicate retained broker")
+        if len({o.op for o in self.operations}) != len(self.operations):
+            raise ValueError("Operation IDs must be unique")
+        return self
+
+
+class Event(Expected):
+    at_ms: Millis
+    success: bool
+
+
+class Window(Data):
+    closed: bool
+    until_ms: Millis
+    events: list[Event] = Field(max_length=512)
+
+    @model_validator(mode="after")
+    def covered(self) -> Window:
+        if any(e.at_ms > self.until_ms for e in self.events):
+            raise ValueError("Event outside observation window")
+        return self
+
+
+class Observation(Data):
+    database: Window
+    message: Window
+    cache: Window
+    worker: Window
+    retained: dict[Broker, Retained] = Field(default_factory=dict)
+    consumers: dict[Broker, Consumption] = Field(default_factory=dict)
+
+
+def measure(expected: dict[int, int], window: Window, deadline: int) -> Row:
+    seen: set[int] = set()
+    counts = dict.fromkeys(VIOLATIONS, 0)
+    for event in window.events:
+        counts["duplicate"] += int(event.op in seen)
+        seen.add(event.op)
+        if event.op not in expected:
+            counts["unexpected"] += 1
+        else:
+            counts["mismatch"] += int(event.value != expected[event.op])
+        counts["failed"] += int(not event.success)
+        counts["late"] += int(event.at_ms > deadline)
+    complete = window.closed and window.until_ms >= deadline
+    return dict(
+        complete=complete,
+        observed=len(window.events),
+        **dict(counts, lost=len(expected.keys() - seen) if complete else None),
+    )
+
+
+CONSUMER_ERRORS = ("lost", "duplicate", "unexpected", "mismatch", "out_of_order")
+
+
+def consumer_facts(expected: dict[int, int], log: Consumption, ordered: bool) -> Row:
+    # Count inversions in the first appearances of known IDs, ignoring duplicates.
+    rank = {key: i for i, key in enumerate(expected)}
+    seen: set[int] = set()
+    high = -1
+    counts = dict.fromkeys(CONSUMER_ERRORS, 0)
+    for e in log.events:
+        counts["duplicate"] += int(e.op in seen)
+        if e.op not in expected:
+            counts["unexpected"] += 1
+        else:
+            counts["mismatch"] += int(expected[e.op] != e.value)
+            if ordered and e.op not in seen:
+                counts["out_of_order"] += int(rank[e.op] < high)
+                high = max(high, rank[e.op])
+        seen.add(e.op)
+    return dict(
+        complete=log.closed,
+        observed=len(log.events),
+        ordered=ordered,
+        **dict(counts, lost=len(expected.keys() - seen) if log.closed else None),
+    )
+
+
+def observe(reference: Row, candidate: Row, limit: int) -> Row:
+    if limit:
+        raise ValueError("Use exact checks")
+    contract = Contract.model_validate(reference)
+    observed = Observation.model_validate(candidate)
+    expected = {o.op: o.value for o in contract.operations}
+    results = {
+        source: measure(expected, getattr(observed, source), contract.deadline_ms)
+        for source in SOURCES
+    }
+    if set(contract.retained) != set(observed.retained):
+        raise ValueError("Broker evidence does not match contract")
+    if set(contract.consumers) != set(observed.consumers):
+        raise ValueError("Missing or unrequested consumer export")
+    consumers = {
+        name: consumer_facts(expected, log, contract.ordered)
+        for name, log in observed.consumers.items()
+    }
+    counters = {k: v.model_dump() for k, v in observed.retained.items()}
+    return dict(
+        **(dict(retained=counters) if counters else {}),
+        **(dict(consumers=consumers) if consumers else {}),
+        complete=all(r["complete"] for r in (*results.values(), *consumers.values()))
+        and all(v["before"] == 0 for v in counters.values()),
+        operations=len(expected),
+        sources=results,
+    )
+
+
+def verdict(facts: Row) -> str:
+    sources = facts.get("sources", {})
+    count = facts.get("operations")
+    if (
+        type(count) is not int
+        or not 1 <= count <= 128
+        or set(sources) != set(SOURCES)
+        or any(
+            s.get("complete") is not True
+            or any(type(s.get(k)) is not int or s[k] < 0 for k in (*VIOLATIONS, "observed"))
+            for s in sources.values()
+        )
+    ):
+        return "INCONCLUSIVE"
+    counters = facts.get("retained", {})
+    if (
+        not isinstance(counters, dict)
+        or not set(counters) <= {"rabbitmq", "kafka"}
+        or any(
+            not isinstance(v, dict)
+            or type(v.get("before")) is not int
+            or v["before"] != 0
+            or type(v.get("after")) is not int
+            or v["after"] < 0
+            for v in counters.values()
+        )
+    ):
+        return "INCONCLUSIVE"
+    logs = facts.get("consumers", {})
+    if (
+        not isinstance(logs, dict)
+        or not set(logs) <= {"rabbitmq", "kafka"}
+        or any(
+            not isinstance(v, dict)
+            or v.get("complete") is not True
+            or type(v.get("ordered")) is not bool
+            or any(type(v.get(k)) is not int or v[k] < 0 for k in (*CONSUMER_ERRORS, "observed"))
+            for v in logs.values()
+        )
+    ):
+        return "INCONCLUSIVE"
+    if any(any(v[k] for k in CONSUMER_ERRORS) for v in logs.values()):
+        return "BLOCK"
+    if any(v["observed"] != count for v in logs.values()):
+        return "INCONCLUSIVE"
+    if any(v["after"] != count for v in counters.values()):
+        return "BLOCK"
+    if any(any(s[k] for k in VIOLATIONS) for s in sources.values()):
+        return "BLOCK"
+    return "PASS" if all(s["observed"] == count for s in sources.values()) else "INCONCLUSIVE"

@@ -98,24 +98,23 @@ def guide(link: Connection, inventory: Row, memory: Row) -> Row:
             ),
         )
     from .check_pack import catalog as pack_catalog
+    from .delivery_draft import catalog as delivery_catalog
 
     pack = pack_catalog(link.bound_project(), memory)
     if pack.get("missing"):
         questions.append("Validate testos-checks.json and review the available methods.")
     if pack.get("checks"):
         options_pack = pack["checks"]
-        priority = [
-            c["index"]
-            for c in options_pack
-            if c["required"]
-            or (c["observed"] and "prior" not in c)
-            or c.get("changed")
-            or c.get("source_changed")
-            or c.get("dependency_unknown")
-            or c.get("prior") in ("BLOCK", "INCONCLUSIVE")
-            or c["memory"]["recurrences"]
-        ]
-        priority = priority or [c["index"] for c in options_pack]
+        priority = sorted(
+            item["index"]
+            for item in regression_queue(options_pack, memory["unverified"])
+            if item["recommend"]
+        )
+        priority = (
+            priority
+            or [c["index"] for c in options_pack if c["observed"]]
+            or [c["index"] for c in options_pack]
+        )
         needs = ["operator_approval"]
         if any(
             c.get("refresh_evidence") or not c["observed"]
@@ -137,6 +136,7 @@ def guide(link: Connection, inventory: Row, memory: Row) -> Row:
         )
     return dict(
         pack=pack,
+        delivery_sources=delivery_catalog(link.bound_project(), link.root, link.pin),
         format="agent-guide/1",
         journey=journey,
         contract=contract,
@@ -147,6 +147,75 @@ def guide(link: Connection, inventory: Row, memory: Row) -> Row:
         execution="NOT_RUN",
         next_step="Choose a relevant proposal, resolve missing evidence, then review locally.",
     )
+
+
+def coverage(pack: Row) -> Row:
+    """One bucket per declared check. History never grants a fresh pass."""
+    buckets: dict[str, list[int]] = {
+        key: [] for key in ("missing", "never_run", "stale", "unresolved", "prior_pass")
+    }
+    checks = pack.get("checks", [])
+    for check in checks:
+        if not check["observed"]:
+            key = "missing"
+        elif not check.get("prior"):
+            key = "never_run"
+        elif check.get("changed") or check.get("source_changed"):
+            key = "stale"
+        elif check["prior"] != "PASS":
+            key = "unresolved"
+        else:
+            key = "prior_pass"
+        buckets[key].append(check["index"])
+    return dict(
+        scope="declared_checks",
+        declared=len(checks) if "checks" in pack else None,
+        required=[c["index"] for c in checks if c["required"]],
+        buckets=buckets,
+        execution="NOT_RUN",
+    )
+
+
+def regression_queue(checks: list[Row], unverified: int) -> list[Row]:
+    """Rank verified evidence for review, preserving approved execution order."""
+    result = []
+    uncertain = any(c.get("dependency_unknown") for c in checks)
+    for c in checks:
+        reasons = list(c["reasons"])
+        if uncertain:
+            reasons.append("incomplete_dependency_graph")
+        if unverified:
+            reasons.append("incomplete_history")
+        if not c["observed"]:
+            reasons.append("missing_evidence")
+        if not reasons:
+            continue
+        rank = (
+            0
+            if c.get("prior") == "BLOCK" or c["memory"]["recurrences"]
+            else 1
+            if c.get("source_changed") or c.get("changed")
+            else 2
+        )
+        result.append(
+            dict(
+                index=c["index"],
+                rank=rank,
+                # Missing optional evidence stays visible without blocking unrelated checks.
+                recommend=bool(
+                    c.get("required")
+                    or c["observed"]
+                    or c.get("source_changed")
+                    or c.get("dependency_unknown")
+                    or c.get("prior") in ("BLOCK", "INCONCLUSIVE")
+                    or c["memory"]["recurrences"]
+                ),
+                reasons=reasons,
+                last_failure=c["memory"]["last_failure"],
+                refresh=not c["observed"] or bool(c.get("refresh_evidence")),
+            )
+        )
+    return sorted(result, key=lambda x: (x["rank"], x["index"]))
 
 
 def focus(info: Row, state: str) -> Row:
@@ -172,10 +241,23 @@ def focus(info: Row, state: str) -> Row:
     elif state == "COMPLETED":
         if action not in ("refresh_observations", "repair_manifest"):
             action = "read_result"
-    elif state != "NEEDS_APPROVAL":
+    elif state not in ("NEEDS_APPROVAL", "EXPIRED"):
         action = "operator_review"
     return dict(
         action=action,
+        state=state,
+        coverage=coverage(pack),
+        regression_review=regression_queue(checks, history["unverified"]),
+        next_tool={
+            "inspect_approval": "inspect_test",
+            "read_result": "test_result",
+            "propose_selected_checks": "propose_test_plan",
+        }.get(action),
+        recovery={
+            "CLAIMED_UNKNOWN": "Do not retry. Check worker, side effects and restoration.",
+            "FAILED": "Review the failed invocation and restoration before a new approval.",
+            "EXPIRED": "Ask the operator to review a new approval.",
+        }.get(state),
         unverified=history["unverified"],
         verified=history["verified"],
         refresh=refresh,

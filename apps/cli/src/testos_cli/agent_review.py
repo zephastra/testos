@@ -27,6 +27,10 @@ def context(link: connection.Connection) -> list[str | None]:
 
 def remember(link: connection.Connection, tool: str, args: Row, result: Row, audit: Path) -> None:
     """After a successful tool audit, record only bounded choices and their digest."""
+    delivery = args.get("objective") == "delivery_sources"
+    if delivery and result.get("status") != "CONFIG_PREVIEW":
+        (link.root / "delivery-suggestion.json").unlink(missing_ok=True)
+        return
     if tool not in {"propose_test_plan", "propose_retest"}:
         return
     if tool == "propose_retest" and "original" not in result:
@@ -46,15 +50,18 @@ def remember(link: connection.Connection, tool: str, args: Row, result: Row, aud
             audit=str(audit.relative_to(link.root)),
         ),
     )
-    temp.replace(link.root / "suggestion.json")
+    temp.replace(link.root / ("delivery-suggestion.json" if delivery else "suggestion.json"))
 
 
-def current_request(link: connection.Connection) -> tuple[Row, Row, Row]:
+def current_request(link: connection.Connection, *, delivery: bool = False) -> tuple[Row, Row, Row]:
     from testos_policy.tools import tool_result_digest
 
-    if not (link.root / "suggestion.json").exists():
+    file = link.root / ("delivery-suggestion.json" if delivery else "suggestion.json")
+    if not delivery and not file.exists():
         raise typer.BadParameter("还没有待审核建议。请让助手先提出测试计划或申请复测。")
-    item = read(link.root / "suggestion.json")
+    item = read(file)
+    if (item["args"].get("objective") == "delivery_sources") != delivery:
+        raise ValueError("Mismatched suggestion type")
     if (
         item["binding"] != context(link)
         or not 0 <= time.time() - item["created"] <= 1800
@@ -158,6 +165,8 @@ def show_scope(review: Row, details: bool) -> None:
             i = rule["index"]
             if rule["method"] in ("route_trace", "mujoco_trace", "sweep_trace"):
                 typer.echo("仅在本机运行 MuJoCo，不连接设备。")
+            if rule["method"] == "outage_trace":
+                typer.echo("仅对本机临时工作线程注入中断、应答丢失或延迟，核对临时 SQLite 后清理。")
             if rule["method"] == "recovery_trace":
                 typer.echo("仅在临时 SQLite 副本模拟断连和重试，结束后清理。")
             typer.echo(
@@ -168,7 +177,9 @@ def show_scope(review: Row, details: bool) -> None:
         omitted = [i for i in range(1, len(review["review"]["checks"]) + 1) if i not in selected]
         typer.echo(f"本次不核验 {omitted}")
     elif review.get("format") == "trace-check/1":
-        if review["criteria"]["plan"]["kind"] == "recovery":
+        if review["criteria"]["plan"]["kind"] == "outage":
+            typer.echo("仅对本机临时工作线程注入中断、应答丢失或延迟，核对临时 SQLite 后清理。")
+        elif review["criteria"]["plan"]["kind"] == "recovery":
             typer.echo("仅在临时 SQLite 副本模拟断连和重试，结束后清理。")
         elif review["criteria"]["plan"]["kind"] in ("mujoco", "sweep", "route"):
             typer.echo("仅在本机 MuJoCo 物理仿真中重复两次，不会连接设备。")

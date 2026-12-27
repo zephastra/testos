@@ -117,4 +117,7 @@ def test_roles(service, tmp_path):
     assert run("runner", "inspect_test", "run_test")[-1]["gate"] == "PASS"
     checked = run("reviewer", "test_result")[-1]
     assert checked["retest_delta"]["previous_gate"] == "BLOCK" and len(state["log"]) == 6
+    assert checked["previous_result"]["receipt"] == failure["receipt"]
+    assert checked["previous_result"]["gate"] == "BLOCK"
+    assert agent_handoff.brief(link)["previous_result"] == checked["previous_result"]
     assert fx.matches() and agent_handoff.brief(link)["parent"] == failure["receipt"]

@@ -6,6 +6,17 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [字段建议、逐条消息、Codex 复测和候选包](docs/implementation-status.md#w4-consumers)。完成本机范围的专用消息核对、进程重启、30 分钟单用户观测、插件模板与跨版本读取检查。真实三端交接单列。
+
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [连接回退、原失败交接、采集草案、历史选测和保留消息核对](docs/implementation-status.md#w4-client-delivery)。本机隔离范围核验完成。保留消息只核数量。
+
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [四路采集、临时服务重启、真实 Codex 复测和市场审核](docs/implementation-status.md#w4-live-delivery)。完成本机合成操作及签名目录只读验证。
+- [x] W4.P9 · WorkBuddy 5.13.2 桌面 reviewer 已实际调用 test_result，审计和原失败、复测编号一致。临时连接已清理。记录见 work/w125/workbuddy-desktop.json。
+- [ ] W4.P9 · 用户暂缓真实交接。待 WorkBuddy 已登录会话与 OpenClaw 的可用真实模型在同一获准副本中分别读取 Codex 复测结果，核对工具审计、原失败和复测编号。模拟模型、其他任务的记录和只读自检不能关闭此项。
+
+- [x] W4.P3 / P5 / P7 / P9、W4.EXT · [命令行多步提案、Git 版本核对与本机扩展验证](docs/implementation-status.md#w4-agent-checks)。本机开发与限定核验完成。工作线程故障演练和四路导出核验不计为外部服务验收。
+- [ ] W4.P7 / P9 · 试用者独立接入计时，项目方提供可恢复副本、允许的写入与独立预期。沿原计划保留失败、修复、复测和恢复证明，记录人工补充项。第三方客户端及真实消息与缓存环境继续单列。
+
 - [x] W4.P3 / P5 / P7 / P9、W4.EXT · [助手工程入口、Git 选测、质量窗口、插件增量更新和仿真](docs/implementation-status.md#w4-assisted-preview)。开发与本地限定核验完成。公开预发布须通过分支 CI、包核对、签名、安装升级及回退检查。真实外部验收保留下列条件。
 
 - [x] W4.P3 / P5 / P7 / P9、W4.EXT · [按变更选测与交易恢复](docs/implementation-status.md#w4-project-focus)。本机项目上下文、历史复发、依赖选测、交易双边核验、SQLite 断连、规则包交换、移动障碍与限时途经点、便携版旧回执复读。仅同步开发分支。真实用户、独立环境、原生第三方客户端按既有条件验收。

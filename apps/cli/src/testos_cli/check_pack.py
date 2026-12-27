@@ -176,7 +176,8 @@ def catalog(root: Path, history: Row) -> Row:
                 row.update(dependency_count=len(closure), conservative=fallback)
             if latest and latest["code"] != code_id(c, files):
                 row["source_changed"] = True
-            current, _ = subject(root, i, c, files)
+            current, sample = subject(root, i, c, files)
+            trace_check.validate_sample(capability(c), sample)
             row["observed"] = True
             if latest:
                 row.update(

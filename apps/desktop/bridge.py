@@ -151,6 +151,10 @@ def dispatch(req: Record) -> Any:
             raise ValueError("内容或模型已改变，请重新确认")
         return parse_answer(local_models.chat(model_config, SYSTEM, data), data)
     if op == "agent_link":
+        if str(req.get("action", "")).startswith("mcp_"):
+            from testos_cli.client_manager import desktop
+
+            return desktop(Path(req["root"]), req)
         from testos_cli.studio import agents
 
         return agents(Path(req["root"]), req)

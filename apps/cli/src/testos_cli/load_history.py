@@ -109,6 +109,10 @@ def performance_result(
         if bool(baseline) != bool(baseline_sha):
             raise ValueError("Supply a baseline ID and digest together")
         row = read_measurement(project, run_id, sha)
+        if "timeline" in row and row["validity"] == "VALID":
+            from .local_soak import trend
+
+            row["stability"] = trend(row["timeline"])
         if baseline:
             row["change"] = delta(read_measurement(project, baseline, baseline_sha), row)
         typer.echo(json.dumps(row, allow_nan=False))

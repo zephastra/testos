@@ -10,7 +10,98 @@
 
 支持标准输入输出的客户端可以把 TestOS 的启动命令设为 `testos`，参数设为 `["assist","--stdio","--project","工程绝对路径"]`。Windows 便携版可直接指定 runtime 下的 python.exe 并在参数前添加 `-I -B -m testos_cli.main`。使用受信的安装路径。已生成的固定连接继续有效。质量变化只按相同规则比较相邻两组已核对记录，每组最多 10 次。缺证、未运行、未核实分别计数。
 
+### 不使用 MCP 的助手
+
+先用 `testos assist --describe --project .` 读取 guide、proposal_schema 和 focus，检查现有审批和缺口。这一步不创建待批草案。focus.coverage 的分母仅是已声明检查，未声明时为 null。各组列出检查编号。missing 表示缺失、格式不符或版本不匹配，never_run 表示没有同规则记录，stale 表示观测或代码已变，unresolved 表示上次未通过或缺证，prior_pass 表示历史通过。后者不代表本次已测。
+
+助手可以序列化一份 propose_test_plan 参数，通过管道交给 `testos assist --project . --request`。输入限 16 KiB UTF-8，不接受重复键。多步写操作使用 objective=journey 和 guide.journey.inline.asset，recipe 可以直接传对象，含 spec.md 行号 line 和 2–8 个 steps。按匿名 op 选择操作，独立需求提供 expect 和 effects。缺少预期先询问。不要把账号、密钥、真实输入值放进提案。缺少 recipe 时使用 --describe 核对当前目录。
+
+例如，在 PowerShell 中选取本机已经登记的检查包，提交草案后仍需由操作员单独审核。
+
+```powershell
+$info = testos assist --describe --project . | ConvertFrom-Json
+$pack = $info.guide.pack
+if ($pack.checks.Count -gt 0) {
+    @{ objective = 'pack'; asset = $pack.asset; operations = @(1) } |
+        ConvertTo-Json -Compress | testos assist --project . --request
+}
+```
+
+选择第 1 项时会保留全部必测项。核对实际 selected 与 omitted。执行出错时使用 result.diagnostic 找失败位置，修复后用 --objective retest 申请按原计划复测，核对 parent 和原 receipt。CLAIMED_UNKNOWN 表示已领取但结果未知，需先核对进程、写入及恢复记录，不能重新提交。
+
+### 四路实时核对
+
+**可选的助手字段建议**　默认只给助手匿名位置。仅在表名、列名允许对同一连接的所有助手披露时，先在本机检查预览，再用本次摘要确认。许可最长 30 分钟。不要把连接文件或凭据发给助手。
+
+```powershell
+testos delivery-labels --connection $link
+testos delivery-labels --connection $link --approve $labelDigest
+# 助手调用 inspect_project，再以 delivery_sources 提交六个位置
+testos delivery-labels --connection $link --revoke
+testos draft-delivery $profilePath --connection $link --suggested
+# 人工核对目标、表和列，单独批准写入新配置
+testos draft-delivery $profilePath --connection $link --suggested --approve $draftDigest
+```
+
+撤回仅阻止后续读取名称。助手建议独立暂存 30 分钟，失效后重新提议或改用人工位置。写配置不启动测试。
+
+**可选的逐条核验**　在下方 reference 中指定 `"consumers":["rabbitmq","kafka"],"ordered":true`。顺序按每个来源的 operations 编号首次出现顺序核对。仅在有独立有序导出时开启。capture-delivery 返回 AWAITING_CONSUMERS 时，用其 capture 摘要和专用消费者的完整记录构造导出文件。示例只演示一笔合成操作。
+
+```json
+{"capture":"<本次采集摘要>","logs":{"rabbitmq":{"closed":true,"events":[{"op":1,"value":17}]},"kafka":{"closed":true,"events":[{"op":1,"value":17}]}}}
+```
+
+保留重复事件。只有独立采集方确认窗口完整后才能标记 closed。用 `testos join-delivery $captureDir $exportFile $freshDir --index 1` 输出新样本，按下文流程核验。JOINED 仅说明合并完成。此操作不连接消息服务。可用 `testos plugins scaffold demo --starter delivery_consumers` 和 `testos plugins test demo` 离线练习。见[范围与回退](adr/0095-delivery-consumers.md)。
+
+**从现有连接生成配置**　已通过 setup-observer 绑定两张表，且已用 setup-redis 分别注册 queue 和 eventual 两个只读端点时，可以省去手填 sources.json。Redis 数据仍须符合下述采集格式。请使用项目和连接目录之外的新私有文件。
+
+```powershell
+testos draft-delivery $profilePath --connection $link
+testos draft-delivery $profilePath --connection $link --asset $asset --positions 1,1,2,2,2,3
+testos draft-delivery $profilePath --connection $link --asset $asset --positions 1,1,2,2,2,3 --approve $draftDigest
+```
+
+第一次在本机列出表、字段和 catalog.asset。示例六个位置从 1 起算，分别对应业务表、操作编号、值及工作日志表、操作编号、值。依实际列顺序替换。第二次检查展开后的映射，将 digest 作为第三次的 draftDigest。该摘要不能用来批准采集。助手可从 inspect_project.guide.delivery_sources 取得匿名列数和指纹，在已确认位置后通过 propose_test_plan 的 objective=delivery_sources、asset 和 operations 预览。缺少语义时请助手追问。CONFIG_PREVIEW 只暂存建议，不生成采集配置，不替换待审测试。
+
+**可选的保留消息计数**　在下述独立规则的 reference 内添加 `"retained":["rabbitmq","kafka"]`，也可只选其中一个。先在本机启用对应观察插件，并通过 setup-broker 绑定空的专用审计队列或分区。RabbitMQ 的 max_ready 设为预期操作数，max_unacked 和 min_consumers 设为 0，禁止实际消费者。Kafka 的 min_end_offset 设为预期操作数，不配置消费组。前后计数必须从零增至预期值。此检查不读取消息内容，不核对消费完成或单条身份。见[限制和回退](adr/0094-client-delivery.md)。
+
+使用已绑定本机目标和 SQL 只读观察器的连接。每次仅在可恢复的隔离副本操作。通过 setup-observer 选择恰好两张表，包含主键、操作编号和整数值。例如业务表 stock.id、stock.qty，工作日志 events.id、events.item、events.amount。允许两表有不同主键。工作日志按每次实际提交追加记录，不能用成功提示充当日志。
+
+在项目 testos-checks.json 中声明独立预期。示例只接受编号 1 的一次提交，期望值 17，最长 5500 毫秒。
+
+```json
+{"format":"testos-checks/1","checks":[{"method":"delivery_trace","limit":0,"reference":{"operations":[{"op":1,"value":17}],"deadline_ms":5500}}]}
+```
+
+将以下 sources.json 放到项目外私有目录，替换端口和私有凭据文件路径。Redis 账号仅允许对指定键执行 LRANGE 和 GETRANGE。列表每项为 [1,17] 这样的 JSON 整数对，缓存为 [[1,17]] 这样的 JSON 数组，最多 128 字节。消息必须保留，不能边读边删。
+
+```json
+{
+  "format":"delivery-sources/1","interval_ms":100,
+  "database":{"table":"stock","op":"id","value":"qty"},
+  "worker":{"table":"events","op":"item","value":"amount"},
+  "message":{"mode":"queue","port":6381,"key":"testos:jobs","user":"reader","password_file":"D:/TestOS-private/redis-reader"},
+  "cache":{"mode":"eventual","port":6381,"key":"testos:cache","user":"reader","password_file":"D:/TestOS-private/redis-reader"}
+}
+```
+
+```powershell
+testos capture-delivery $profilePath $freshDirectory --connection $link --index 1
+testos capture-delivery $profilePath $freshDirectory --connection $link --index 1 --approve $reviewedDigest
+```
+
+第一条预览，不读取服务数据。核对项目、两表、Redis 键、期限与新目录后使用预览中的 digest。四路数据初始必须为空。标准错误输出 READY 后，由单独获准的写入方启动测试操作。一次支持 1 至 8 个编号，期限 1 至 10 秒，采样间隔 50 至 500 毫秒。CAPTURED 后核对 capture.json 和 observation-1.json，再将审核过的样本放入检查包目录，按原流程审核执行。仅采集不会触发业务、清理环境或授予 PASS。中途退出时核对恢复情况，保留原目录，使用新目录重新采集。更多边界见[采集决策](adr/0093-live-delivery.md)。
+
+本机复现使用已有 Podman 镜像和已安装 CLI、psycopg、redis 的 Python。输出目录必须不存在。参数为工作进程在第一次执行、重复投递时是否追加记录及是否刷新正确值。脚本仅创建一次性服务，自动触发中断并核实清理。
+
+```powershell
+python -I scripts/check-delivery.py work/fault $pgImage $redisImage '[[true,false],[true,false]]'
+python -I scripts/check-delivery.py work/repaired $pgImage $redisImage '[[true,true],[false,true]]'
+```
+
 ### 持续检查
+
+在可信、独立的 Git 仓库根目录，用 `testos ci-check --project . --plan-pin <已审批摘要> --revision <完整提交ID>` 校验执行前后版本。扫描不完整或执行前版本不符会拒绝消耗授权。执行后才变化时回执不变，CI 保留 BLOCK 或返回 INCONCLUSIVE，退出 1 或 2。仅核对 HEAD、扫描器覆盖的文件和原计划绑定项，不保证所有忽略文件、外部服务或中途变化均未改变。
 
 在 PR 合并预览检出目录执行 `testos ci-check --project . --base "$BASE_REVISION"`。BASE_REVISION 必须是已在本地的完整基线提交 ID。可指定单个子目录，范围仅限目录内，跨目录依赖须另做全库检查。输出为变更影响建议，不能据此放行。也可以在已有的 pre-commit 或 pre-push 脚本中调用此命令，比较基线与当前工作目录，包含未暂存内容。不会修改钩子。精确核验待推送的提交请使用独立检出目录。执行仍沿用 examples/ci 中的固定授权流程。
 
@@ -26,6 +117,17 @@ MuJoCo 路线参考可指定 latency_ticks（控制延迟）、drift_x_mn / drif
 
 ### 本机扩展目录与检查包
 
+插件开发可先在空目录旁试用以下命令。检查用例不会被打进导出的规则包。
+
+```text
+testos plugins scaffold demo --starter delivery_trace
+testos plugins test demo
+testos plugins bundle demo --bundle-file baseline.json
+testos plugins compare demo --bundle-file baseline.json
+```
+
+默认模板、transfer_trace 和 delivery_trace 附带 expectations.json。outcomes 数组按清单顺序填写预期判定。test 仅支持白名单中的纯计算方法，依次核对样例，不写测试回执。示例故意包含错误，看到 MATCH 且 actual 为 BLOCK 代表插件按预期拦截，不能作为项目通过的证据。需要工作线程、临时库或物理仿真的方法只能先 validate，再由操作员按正常流程审批执行。compare 按位置比较当前规则与历史包，报告有变化的字段名，出现 DRIFT 退出 2。运行时版本仍需用 plugins lock / verify 核对。
+
 ```text
 testos plugins search recovery --kind template --project .
 testos plugins scaffold new-checks --starter recovery_trace
@@ -39,6 +141,8 @@ testos plugins import review-copy --bundle-file rules.json --digest <审核后�
 
 | 方法 | 最小输入 | 核验范围 |
 | --- | --- | --- |
+| delivery_trace | 预期 operations 为 op、value 整数对，另给 deadline_ms。候选含 database、message、cache、worker 四路窗口，每路有 closed、until_ms 和 events，事件含 op、value、at_ms、success。 | 1–128 个操作，每路最多 512 个事件，所有时刻以统一起点计毫秒。每个操作在各来源恰有一个成功效果。缺失来源或窗口过短返回 INCONCLUSIVE。完整窗口内检查遗漏、重复、意外操作、错值、失败与超时。只读导出，不主动采集，limit 为 0。 |
+| outage_trace | faults 选择 offline、lost_ack、slow_ack，timeout_ms 为 1–100，delay_ms 大于超时且不超过 500。候选为 retry、deduplicate 两个布尔值。 | 每种故障最多一次。只在临时 SQLite 和本地工作线程验证重试、重复写入及重启后的新任务，结束后清理。limit 为 0。 |
 | transfer_trace | 基准 opening 和 transfers。候选 closed、before、after 与 entries | 按 op 关联每笔借贷与账户，精确核对期初、期末、重复、遗漏和守恒。数值使用统一最小单位的整数，limit 为 0。 |
 | recovery_trace | 同样的基准加 cuts 数组。候选策略 atomic、deduplicate、retry | 每个注入点新建临时 SQLite 库，在扣减后、提交前或提交后未获确认时关闭连接，独立重连验库再检查重试结果。最多 12 笔操作、8 个故障点，limit 为 0。只验证指定策略模型。 |
 | route_trace | MuJoCo 场景另加 mass_g、barriers 和 checkpoints。候选 forces | 1 到 6 个随时间直线移动的障碍，1 到 12 个按顺序限时到达的途经点，逐步检查相对运动、碰撞、限速与停车。limit 为终点容差（毫米），需 MuJoCo 3.3.7。 |
@@ -140,6 +244,12 @@ testos handoff --connection <连接目录> --role planner --out <新的规划配
 
 每次只将专用配置交给对应助手。输出目录中的 codex.toml、workbuddy.json、openclaw.json 是三种客户端的接入片段。不要同时暴露旧的全工具连接。配置不会自动写入客户端。可使用单个助手，也可分别启动多个客户端。
 
+**WorkBuddy 桌面端排查**　5.13.2 的一次实测中，选对项目后仍然找不到工具。若当前项目启动日志出现 `scope=project blocked by strict MCP config`，本次会话跳过了项目配置。无需退出账号或改动严格模式。进入 Experts · Skills · Connectors → Connectors → Custom connectors，核对列表中的 TestOS 服务。若为空，点 Add MCP Server，先看编辑器的 Configuration File Path。用户级配置会跨项目生效，须由使用者确认。仅合并指定角色的服务项，保留原有服务和参数边界。若只允许项目级访问，请停在这里。参考[官方连接器说明](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Connector)。
+
+优先用 reviewer 配置做只读联调。若文件已存在而列表仍为空，在上面的编辑器中核对内容并保存，再点 Back to MCP List。列表出现 testos 且显示 0 enabled 时，确认配置来源、命令路径和角色无误后，由使用者点击该条目右侧的 Trust。如仍未启用，再点击 Enable。没有看到对应的服务名时不要信任其他条目。
+
+在隔离任务里仅调用一次 `test_result`，核对 gate、receipt 和 parent，并检查本机审计是否确实记录该次成功调用。parent 是原回执编号，仅凭它不能还原原始故障。完成后撤销临时连接。内置精简包 `codebuddy-lite-wb.mjs` 无交互界面，不能用它启动交互式登录。
+
 | 角色 | 工作 | 下一步 |
 | --- | --- | --- |
 | planner | 查项目、能力和变更，调用 propose_test_plan | 操作员运行 `testos review-next --connection <连接目录>` 核对原文和执行范围 |
@@ -166,11 +276,14 @@ testos handoff --connection <连接目录> --role planner --out <新的规划配
 ```powershell
 testos link-client . --client codex
 testos link-client . --client codex --apply
+testos link-client . --client codex --undo
+testos link-client . --client codex --undo --apply
 testos project-profile --project .
 ```
 
-- 第一次只预览，确认路径和项目后才加 `--apply`。客户端线索来自命令和用户目录。省略客户端时，只有一个线索才会预选。Codex 默认使用 CODEX_HOME 或用户目录下 .codex 中的 config.toml。OpenClaw 使用 ~/.openclaw/openclaw.json。自定义位置请给出 `--config <文件>`。WorkBuddy 用 `--client workbuddy --config <本机MCP配置.json>`，只支持手填的版本请继续使用 setup。客户端文件放在项目外。不要把用户配置发给模型。
-- 只处理 TOML 或严格 JSON。JSON 会重新排版。连接通过本机 MCP 握手后才写入，保留其他条目。同目录的 .testos-link 后缀文件只保存该条目指纹。切换项目可在新目录重复上述命令。遇到 CONFLICT，核对原有条目与标记，不会覆盖手工配置。修改前建议自行备份客户配置。恢复时移除本次生成的 testos 条目和对应 .testos-link，或恢复配对备份，重载客户端。旧进程需关闭，切换不会撤销旧授权。
+- 先确认路径、项目和影响范围，再加 --apply。Codex 默认用 CODEX_HOME 或 ~/.codex 中的 config.toml，WorkBuddy 默认用 ~/.workbuddy/mcp.json，OpenClaw 默认用 ~/.openclaw/openclaw.json。请先核对客户端实际位置，自定义位置使用 --config。仅支持 TOML 或严格 JSON，JSON 会重新排版。项目外的用户配置对其他项目也生效。
+- 桌面端打开本地项目，选择 Agent 集成 → 助手连接。添加、切换和撤销都需要确认。Git 自动检查独立管理。WorkBuddy 首次连接可能还需进入 Custom connectors 保存并信任。只需复核角色时应继续使用 handoff 生成的 reviewer 配置，避免把通用连接当作只读角色。
+- --undo 预览撤销，--undo --apply 只撤销最近一次变更。同目录的 .testos-link 和 .testos-undo 分别记录服务项指纹和单步恢复信息。若完整配置已变、旧连接已失效或没有备份，保留原文件并手工复核。撤销不等于撤销旧授权，旧服务进程需要单独关闭。不要向助手发送私有配置。
 - 安装版沿用稳定启动器。便携版移动或更换解释器后请检查配置。启动失败请检查路径和依赖。已有连接内的片段不匹配时保留记录，使用 setup 复查安装目录。握手只说明本机可以列出工具。真实客户端须在重载后调用 inspect_project 验证。
 - 默认按项目绝对路径分配 ~/.testos/links 下的独立目录。连接目录在命令结果的 connection 中。下文其他命令使用 `--connection <该目录>`。若在 link-client 手动指定了该选项，后续请始终使用相同目录，省略 `--project`。
 

@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 from .local_fixture import regular
 
 if TYPE_CHECKING:
-    from .async_observation import Profile
+    from .async_observation import Endpoint
 
 
 def validate_file(root: Path, path: Path) -> None:
@@ -22,7 +22,7 @@ def validate_file(root: Path, path: Path) -> None:
 
 
 @contextmanager
-def connect(root: Path, cfg: Profile) -> Iterator[Callable[[], list[bytes] | bytes]]:
+def connect(root: Path, cfg: Endpoint) -> Iterator[Callable[[], list[bytes] | bytes]]:
     import redis
     from redis.backoff import NoBackoff
     from redis.retry import Retry

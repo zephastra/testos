@@ -33,6 +33,22 @@ def contract(item: Capability) -> dict[str, Any]:
             "rss threads handles",
             "close_handle",
         )
+    if name == "delivery_trace":
+        return describe(
+            "independent_reference database message cache worker deadline",
+            "read_files",
+            "read_only",
+            "correlation loss duplicates latency",
+            "no_changes",
+        )
+    if name == "outage_trace":
+        return describe(
+            "independent_reference strategy faults",
+            "read_files create_temp_db",
+            "isolated_sqlite local_worker",
+            "timeout effects probe cleanup",
+            "discard_copy",
+        )
     if name == "recovery_trace":
         return describe(
             "independent_reference strategy cuts",

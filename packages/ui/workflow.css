@@ -407,3 +407,14 @@
   background:var(--primary-soft); color:var(--primary);
 }
 .wf-model-needed svg {flex:none}
+
+.wf-connections > .wf-bar { justify-content:space-between; margin:16px 0 12px }
+.wf-client { display:flex; flex-direction:column; gap:10px; min-width:0; overflow-wrap:anywhere; background:var(--surface); border:1px solid var(--border); border-radius:14px; padding:16px }
+.wf-client[data-linked=true] { border-color:var(--primary) }
+.wf-client strong { display:flex; align-items:center; gap:9px }
+.wf-client strong svg { color:var(--primary); flex-shrink:0 }
+.wf-client small { opacity:.78; line-height:1.55 }
+.wf-client > .wf-bar { margin-top:auto; padding-top:8px; flex-wrap:wrap }
+.wf-connection-help { margin:12px 0; padding:12px 16px; border-radius:12px; background:var(--primary-soft); overflow-wrap:anywhere }
+.wf-connection-help code { display:block; margin-top:8px }
+.wf-connections .wf-hook-heading { margin:22px 0 14px; border-top:1px solid var(--border); padding-top:22px }

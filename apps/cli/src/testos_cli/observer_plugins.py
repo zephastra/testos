@@ -180,6 +180,11 @@ def market(root: Path, query: str = "") -> list[Row]:
             "idempotency_trace": "duplicate request replay commits 幂等 重复提交",
             "latency_trace": "performance latency 性能 延迟",
             "sequence_trace": "event order 消息 顺序",
+            "delivery_trace": (
+                "database message cache worker async consistency "
+                "数据库 消息 缓存 后台任务 异步 一致性"
+            ),
+            "outage_trace": "worker failure delay timeout recovery 故障 注入 中断 延迟 超时 恢复",
             "queue_trace": "delivery 队列 投递",
             "process_trace": "stability memory 长稳 内存",
         }
@@ -214,6 +219,8 @@ def market(root: Path, query: str = "") -> list[Row]:
                     "endurance_trace": "bytes",
                     "sustained_trace": "percent",
                     "reconcile_trace": "zero",
+                    "delivery_trace": "zero",
+                    "outage_trace": "zero",
                     "transfer_trace": "zero",
                     "recovery_trace": "zero",
                     "motion_trace": "mm",
@@ -247,6 +254,19 @@ def selection(root: Path, query: str, kind: str) -> list[Row]:
                 scaffold=["plugins", "scaffold", "<folder>", "--starter", r["id"]]
                 if r["id"] in STARTERS
                 else None,
+                **(
+                    dict(
+                        consumer_example=[
+                            "plugins",
+                            "scaffold",
+                            "<folder>",
+                            "--starter",
+                            "delivery_consumers",
+                        ]
+                    )
+                    if r["id"] == "delivery_trace"
+                    else {}
+                ),
                 requires=["reference", "candidate", "limit", "operator_review"],
                 execution="NOT_RUN",
             )
@@ -295,7 +315,10 @@ def plugins(
 
     Search by --kind observer, driver, method or template. Lock or verify with --lockfile.
     Use scaffold NEW_FOLDER or validate FOLDER for data-only check packs.
-    Choose --starter METHOD for scaffold. Bundle FOLDER --bundle-file NEW_FILE exports rules.
+    Test FOLDER compares pure samples to expectations.json without creating a receipt.
+    Compare FOLDER --bundle-file PREVIOUS detects changes to the reviewed rules.
+    Choose --starter METHOD or delivery_consumers for scaffold.
+    Bundle FOLDER --bundle-file NEW_FILE exports rules.
     Import NEW_FOLDER --bundle-file FILE previews. Verify rules before adding --digest.
     List, doctor, install, disable, enable, remove or rollback bundled observers.
     """
@@ -303,7 +326,7 @@ def plugins(
     from .connection import selected
 
     try:
-        if action in ("scaffold", "validate", "bundle", "import"):
+        if action in ("scaffold", "validate", "bundle", "import", "test", "compare"):
             from .pack_author import command
 
             if any((connection, project, kind, version, preview, lockfile)):
@@ -367,9 +390,13 @@ def plugins(
             return
         typer.echo(json.dumps(manage(root, action, name, version, preview=preview)))
     except ERRORS as exc:
-        if action in ("bundle", "import"):
+        if action in ("bundle", "import", "compare"):
             raise typer.BadParameter(
                 "Check bundle format, supported methods, digest and new destination."
+            ) from exc
+        if action == "test":
+            raise typer.BadParameter(
+                "Use only pure sample checks and matching expectations.json."
             ) from exc
         if action in ("scaffold", "validate"):
             raise typer.BadParameter(

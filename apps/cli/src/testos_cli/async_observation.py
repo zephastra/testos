@@ -22,12 +22,21 @@ Row = dict[str, Any]
 Mode = Literal["eventual", "queue"]
 
 
-class Profile(Strict):
+class Endpoint(Strict):
     mode: Mode
     user: str = Field(pattern=r"^[a-z][a-z0-9_]{0,30}$")
     port: int = Field(ge=1024, le=65535)
     key: str = Field(pattern=r"^testos:[A-Za-z0-9_:-]{1,80}$")
     password_file: str
+
+    @model_validator(mode="after")
+    def dedicated(self) -> Self:
+        if self.user == "default":
+            raise ValueError("Use a dedicated read-only account")
+        return self
+
+
+class Profile(Endpoint):
     deadline_ms: int = Field(ge=250, le=10000)
     initial: str | None = Field(default=None, min_length=1, max_length=128)
     expected: str | None = Field(default=None, min_length=1, max_length=128)
@@ -36,8 +45,6 @@ class Profile(Strict):
 
     @model_validator(mode="after")
     def validate_rules(self) -> Self:
-        if self.user == "default":
-            raise ValueError("Use a dedicated read-only account")
         if self.mode == "queue":
             if (
                 self.initial

@@ -44,6 +44,7 @@ PROPOSAL = dict(
                     }
                 ),
                 "pack",
+                "delivery_sources",
                 "flow",
                 "journey",
                 "regression",
@@ -348,6 +349,12 @@ def selection(
     """Resolve only the local operator's reviewed origin. Never expose routes over stdio."""
     root = link.bound_project()
     step = get_step
+    if objective == "delivery_sources":
+        from .delivery_draft import proposal as source_proposal
+
+        if any(v is not None for v in (get_step, parallel_step, rule, target, recipe)):
+            raise ValueError("Only catalog and column positions supported")
+        return source_proposal(root, asset, operations), {}
     if (
         (recipe is not None and (objective != "journey" or asset is None))
         or (rule is not None and objective != "requirement")

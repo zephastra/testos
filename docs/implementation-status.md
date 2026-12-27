@@ -1,5 +1,57 @@
 # TestOS 实现状态
 
+<a id="w4-consumers"></a>
+
+### 2026-12-27 · Phase 4 · 逐条消息、字段建议与候选包
+
+已另用本机保存的已发布 alpha.4 ZIP 核对 SHA256SUMS，运行候选安装器 --verify-upgrade。隔离升级、回退、切回、篡改拒绝及卸载保留检查退出 0，见 work/w127/upgrade-setup.json、candidate/SHA256SUMS.txt。候选 CLI 帮助见 package-commands.txt。补测授权超时、列顺序变化和写入路径替换，focused-final.txt 二十项通过，属于上述回归范围的复查。
+
+Windows x64、Python 3.12、Podman。见[操作方法](agent-kit.md#四路实时核对)和[授权与回退](adr/0095-delivery-consumers.md)。以下证据位于本机 work/w127，未上传。仅使用合成数据。
+
+- 字段建议。两次真实 Codex 会话在许可范围内读取表列名称，按业务目标选择两个投影的六个位置。表和列倒序后由 1,1,2,2,2,3 变为 2,2,1,1,3,1，均与独立配置匹配。见 map1-mapping.json、reverse-mapping.json。人工仍负责授权与审核。这里只验证了两个顺序，未测陌生项目。
+- 本机服务。scripts/check-delivery.py 使用 TESTOS_AUDIT_BROKERS=1、TESTOS_CONSUME_AUDIT=1 及 TESTOS_FIXTURE_MAPPING 指向已核对的配置。临时 PostgreSQL 18、Redis 7、RabbitMQ 4、Kafka 3.9.1，每轮一笔操作、37 次采样，提交后工作进程退出 47，延迟 150 毫秒重启，重放延迟 250 毫秒后退出 0。两路各保留一条消息，原策略仍被查出两处消息值错误、重复提交和缓存不符，修复后同一预期通过。见 before、after 的 assessment.json 与 capture.json，均已核对数据库和缓存恢复。仅在临时专用队列和单分区读取审计消息，未测客户消费者、集群或并发重放。多条漏发、重复及乱序用离线样例核对。
+- 修复与复核。真实 Codex 读原失败并提出修复与复测。经本机核对后以合成策略复跑，另一次 Codex 读取复测回执。failure.json、fixed.json 和 verify-result.json 保留 BLOCK 470445c2 → PASS 1b76d903 的关系。含字段建议共四次会话，七次 MCP 调用完成，各会话仍有一个未归因 error 事件，见各 *-events.json，严格客户端验收待复核。
+- 三端。OpenClaw 本机客户端与模拟模型调用 test_result，审计和回执一致，见 openclaw-exec.json。WorkBuddy CLI 未登录，无本次调用证据，见 buddy-isolated.json。用户选择暂缓真实交接。待用户侧登录及 OpenClaw 可用模型后，核对同一连接的父子回执和实际工具审计。旧桌面记录不可替代。
+- 稳定性。单虚拟用户访问本机回环服务 30 分钟，共 1781 次请求，响应检查失败 0，缺失分钟 0。前后各十分钟的每分钟 P95 中位数约 9.37 和 8.70 毫秒。见 soak/result.json 和 trend.json。没有性能阈值，性能 NOT_ASSESSED，总结论 INCONCLUSIVE。未证明容量或长期无泄漏。
+- 开发验证。verification.txt 记录 257 项通过、4 项另跑。browser.txt 和 schema.txt 分别为浏览器与 k6 三项、可选 schema 插件一项。types.log 记录 366 个文件，registry.txt 记录签名和发布者检查，未发布新目录。
+- alpha.5 仅为本机候选。初次打包遗漏未跟踪模块，见 build.log。保留原打包白名单，使用临时 Git 索引纳入 extra-modules.txt 中的六个新增模块后重建，见 build3.log。后续从干净分支构建前须将这些模块与其依赖一并纳入版本控制。setup.log、distribution.jsonl 显示隔离安装、回退、卸载和数据保留自检通过，安装包和便携包 5354 个条目一致，无三个示例目录。upgrade.log 记录 alpha.4 创建的失败回执及 14 个文件经过 alpha.5、alpha.4、alpha.5 依次读取后不变。plugin.log 记录候选 CLI 生成并核对 delivery_consumers 示例，预期 BLOCK，实际 BLOCK。未做在线升级或更改用户安装。
+
+<a id="w4-client-delivery"></a>
+
+### 2026-12-27 · Phase 4 · 本机连接与消息核对
+
+Windows / Edge / Podman，本机开发分支。范围及回退见 [0094](adr/0094-client-delivery.md)，用法见[助手接入](agent-kit.md)。未发布。
+
+- 桌面端分开显示助手 MCP 连接和 Git 检查。支持 Codex、WorkBuddy、OpenClaw 配置预览、本机握手、切换、单步撤销与外部改动拒绝。实际 Web 端仅保留原配对功能。临时用户目录内，Edge 加载 AgentCenter 和桌面样式，通过真实 bridge 取消、写入、自检和撤销 WorkBuddy 配置。见 work/w126/view.log、light.png、dark.png。未在已安装 EXE 中变更用户设置。
+- 此前 WorkBuddy 5.13.2 桌面端经用户信任后成功调用一次 test_result，返还 PASS 75c08487、父回执 2f64dac4，对应原 BLOCK。保留旧失败记录及 work/w125/workbuddy-desktop.json。此次使用 MCP Python SDK 读取新的隔离复测，reviewer 只列出 inspect_test 和 test_result，返回原失败、缓存不符和工作日志重复，见 work/w126/mcp-review.json。此项没有调用外部模型，不能代替 OpenClaw 真实模型或三端验收。
+- inspect_project 和 propose_test_plan 提供匿名列目录与配置预览。draft-delivery 经本机确认展开配置，复用两个 SQL 投影与 Redis 两个只读端点。字段位置由试验明确给出。回归建议标注历史失败、缺证、关联变化和复发，展示优先级不改变执行顺序。插件本机预检可显示保留计数和目标数。
+- scripts/check-delivery.py 设置 TESTOS_AUDIT_BROKERS=1，使用本机 PostgreSQL 18、Redis 7、RabbitMQ 4 management、Kafka 3.9.1 镜像，10 秒窗口，固定一次合成操作。每次工作进程提交后退出 47，重启退出 0。work/w126 下 before 为手填采集配置，57 次采样捕获缓存不符及重复提交，判 BLOCK。after 用生成配置，55 次采样，修改合成重试策略后 PASS。另用 TESTOS_OMIT_AUDIT=kafka 或 rabbitmq 各跳过一次审计发送，omitted 和 omitted-rabbit 分别采样 59 和 57 次，四路正常仍各判 BLOCK。各目录保留 assessment.json 和 capture.json。四次均核对数据库、Redis 恢复，临时消息服务随试验销毁。未验证线上集群、消费端逐条身份或多分区。
+- 相关测试首轮 216 通过、1 项夹具重复创建清单失败。更正夹具后 work/w126/final.xml 共 217 通过，另跑 browser.xml 3 和 schema.xml 1。修复英文重复键后两端构建、shared-ui、check_web_models、目录签名与规则包核对通过。Ruff 全仓与 mypy 366 文件通过。首次页面自检超时及页面结构变化后的旧测试选择器失败均已复查。独立试用和陌生项目冷启动仍待外部条件。
+
+<a id="w4-live-delivery"></a>
+
+2026-12-27 · W4.P9 续测。经用户确认，临时配置用户级 reviewer。WorkBuddy 5.13.2 编辑器可加载文件，在编辑器中保存后列表显示 testos 和首次信任按钮。初始为 0 enabled，尚未据此认定调用成功。
+
+2026-12-27 · W4.P9 补测。WorkBuddy 桌面端 5.13.2 已登录，选中隔离复核目录。客户端项目启动日志显示 `scope=project blocked by strict MCP config`，自定义连接器列表为空，TestOS 未收到对应调用。相同目录的 MCP 独立握手可以列出 inspect_test 和 test_result。仅验证工具可发现性，桌面会话交接仍待验。详见[接入说明](agent-kit.md)。
+
+### 2026-12-27 · Phase 4 · W4.P3 / P5 / P7 / P9、W4.EXT · 受控联调
+
+- Windows x64、Python 3.12、Podman、PostgreSQL 18 和 Redis 7 临时容器。见[采集与复现](agent-kit.md#四路实时核对)和[决策与回退](adr/0093-live-delivery.md)。单笔合成操作，库、保留消息列表、缓存、工作日志共用一个 5500 毫秒观测期限。后台进程提交后立即退出 47，等待 150 毫秒再启动，重放时注入 250 毫秒延迟，退出 0。原策略导致写两次且缓存为 0，修复后仅写一次且缓存为 17。未中断数据库或 Redis 本身，未验证并发重放、真实分布式集群或客户业务。
+- 本机 work/w125/ 的 before 和 after 分别采集 27、32 轮。首次真实 Codex 通过 MCP 读取 test_result 并 propose_retest，针对给定合成函数提出按已提交状态去重、重建缓存。审核后将布尔决策应用到隔离工作进程，测试工具在受控环境模拟操作员批准，原规则复测。failure.json 的 BLOCK 回执 2f64dac4 为 fixed.json 中 PASS 回执 75c08487 的 parent。另一真实 Codex 会话核对完整两项编号，见 verify-result.json。3 次 MCP 调用均完成，start-events.json 和 verify-events.json 各有一条未归因 error。未验证无人审批、陌生仓库自主排错或真实客户修复。
+- 加入采集方法摘要、截止后末次读取后，通过完整 CLI 预览和批准流程在新容器复跑。cli-bad、cli-control 各 33、25 轮，同规则分别 BLOCK、PASS。4 次演练的 capture.json 均记录 recovered=true，临时容器已清理。数据库与日志同库，消息和缓存同 Redis 实例。采集本身不产生裁决。
+- OpenClaw 首次跨系统管道超时，修复临时转发后，实际客户端和本机模拟模型先发现工具再读取回执，TestOS 审计 test_result 成功，两个编号匹配，见 openclaw-exec.json。WorkBuddy 5.13.2 内置命令行两次均无 TestOS 调用，退出码 0 但明确要求登录，见 buddy-confirm.json。由用户在客户端登录后再接同一只读复核角色。OpenClaw 真实模型与三端完整交接仍待验证。
+- [市场维护工具](../registry/README.md)支持从签名基线生成候选与审核变动。Node 24 本地验签目录 2、5 个包、6 个历史包版本，生成目录 3 草稿并校验，见 market-review.json。官网只读刷新验证序号 2。未使用发布密钥、部署或发版。
+- 本机 verification.xml 204 项通过，browser.xml 3 项、schema.xml 1 项通过。调整截止边界后 final.xml 14 项通过，包含重复覆盖。Ruff 通过，mypy 364 文件通过。客户端验证与协议回归分开计，不作 Phase 4 总验收。
+
+<a id="w4-agent-checks"></a>
+
+### 2026-12-27 · Phase 4 · W4.P3 / P5 / P7 / P9、W4.EXT · 本机验证
+
+- [决策和兼容](adr/0092-agent-checks-and-rehearsal.md) · [助手及扩展操作](agent-kit.md#project-focus)。Windows x64、Python 3.12。assist 从标准输入接受经审核的提案参数，复用原有工具审计及本机批准。支持查看匿名操作目录、已登记检查分母、缺证与过期项。已领取但中断的任务须核对副作用，过期未领取可重新提案。ci-check --revision 在授权执行前后核验 HEAD 和已扫描源码。
+- 在一次性 HTTP + SQLite 副本运行新增、修改、查询、删除。受控错误在第 2 步 BLOCK，切换已修复的样例行为后按原计划 PASS，两次验库及恢复。首次 CLI 缺少失败位置，错误版本响应重复输出，均已修复。未测真实客户端自主修复。
+- 新增本机目录 delivery_trace、outage_trace。验证跨操作误配、缓存旧值、缺证和超时，隔离线程断连及延迟应答下发现重复写入，开启去重后按原计划复测通过，6 个临时副本均清理。plugins test 只核对纯计算样例，compare 报告规则漂移。线上目录未更新。
+- work/w124/verification.xml 共 200 项通过。初次未配齐可选依赖，补用 Chromium、k6 和独立安装的 Schemathesis 4，另见 browser.xml 3 项、schema.xml 1 项。最终修订 Git 版本变化时的兼容输出后，final.txt 相关 17 项通过，属于前述范围。Ruff 通过，mypy 363 个源文件通过。仅本地回归，未发版。独立用户、陌生应用、WorkBuddy / OpenClaw 实机、真实分布式故障和在线市场审核待外部条件。
+
 <a id="w4-assisted-preview"></a>
 
 ### 2026-12-27 · Phase 4 · W4.P3 / P5 / P7 / P9、W4.EXT · alpha.4 开发验证

@@ -13,7 +13,24 @@ from . import check_pack, trace_check
 from .local_retest import write
 from .state_check import ERRORS
 
-STARTERS = ("transfer_trace", "recovery_trace", "route_trace")
+STARTERS = ("transfer_trace", "recovery_trace", "route_trace", "delivery_trace", "outage_trace")
+# Explicitly allow only pure, built-in comparisons in the authoring harness.
+PREVIEW = frozenset(
+    {
+        "delivery_trace",
+        "transfer_trace",
+        "reconcile_trace",
+        "queue_trace",
+        "sequence_trace",
+        "latency_trace",
+        "sustained_trace",
+        "endurance_trace",
+        "process_trace",
+        "resources_trace",
+        "api_shape_trace",
+        "idempotency_trace",
+    }
+)
 
 
 def example(method: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -29,6 +46,21 @@ def example(method: str) -> tuple[dict[str, Any], dict[str, Any]]:
         after=[dict(key=1, balance=46), dict(key=2, balance=14)],
         entries=[dict(op=7, key=1, change=-4), dict(op=8, key=2, change=4)],
     )
+    if method == "delivery_trace":
+        from .delivery_check import SOURCES
+
+        ref = dict(operations=[dict(op=1, value=17)], deadline_ms=100)
+        data = {
+            source: dict(
+                closed=True,
+                until_ms=150,
+                events=[dict(op=1, value=16 if source == "cache" else 17, at_ms=20, success=True)],
+            )
+            for source in SOURCES
+        }
+    if method == "outage_trace":
+        ref = dict(faults=["offline", "lost_ack", "slow_ack"], timeout_ms=15, delay_ms=70)
+        data = dict(retry=True, deduplicate=False)
     if method == "recovery_trace":
         ref["cuts"] = [
             dict(transaction=1, point=p) for p in ("after_debit", "before_commit", "after_commit")
@@ -105,13 +137,35 @@ def exchange(action: str, root: Path, archive: Path, digest: str) -> None:
 
 def scaffold(dest: Path, starter: str = "") -> None:
     if starter:
-        rule, data = example(starter)
+        consumers = starter == "delivery_consumers"
+        rule, data = example("delivery_trace" if consumers else starter)
+        if consumers:
+            # Same counts. Only the event sequence exposes the defects.
+            events = [dict(op=i, value=i * 10) for i in (1, 2, 3)]
+            rule["reference"].update(
+                operations=events, consumers=["rabbitmq", "kafka"], ordered=True
+            )
+            for stream in data.values():
+                stream["events"] = [
+                    dict(row, at_ms=10 + i, success=True) for i, row in enumerate(events)
+                ]
+            data["consumers"] = dict(
+                rabbitmq=dict(closed=True, events=[events[0], events[0], events[2]]),
+                kafka=dict(closed=True, events=list(reversed(events))),
+            )
         if dest.resolve() != dest:
             raise ValueError("Choose a fresh folder")
         dest.mkdir(mode=0o700)
         write(dest / "schema.json", CheckPack.model_json_schema())
         write(dest / check_pack.NAME, dict(format="testos-checks/1", checks=[rule]))
         write(check_pack.file(dest, 1), data)
+        if consumers:
+            from .delivery_check import Contract, Observation
+
+            write(dest / "reference.schema.json", Contract.model_json_schema())
+            write(dest / "observation.schema.json", Observation.model_json_schema())
+        if consumers or starter in PREVIEW:
+            write(dest / "expectations.json", dict(outcomes=["BLOCK"]))
         return
     if dest.resolve() != dest:
         raise ValueError("New local directory required")
@@ -133,6 +187,7 @@ def scaffold(dest: Path, starter: str = "") -> None:
             ],
         ),
     )
+    write(dest / "expectations.json", dict(outcomes=["BLOCK", "PASS"]))
     # Intentionally inconsistent movement sequence. No implicit run or authorization.
     write(
         check_pack.file(dest, 1),
@@ -178,12 +233,78 @@ def inspect(root: Path) -> dict[str, Any]:
     )
 
 
+def test_examples(root: Path) -> dict[str, Any]:
+    from testos_driver_sdk.pack_tools import Expectations
+
+    from .local_retest import read
+
+    pack = check_pack.manifest(root)
+    expected = Expectations.model_validate(read(root / "expectations.json"))
+    files = check_pack.inventory(root, pack)
+    if len(expected.outcomes) != len(pack.checks) or any(
+        c.method not in PREVIEW for c in pack.checks
+    ):
+        raise ValueError("Expected one outcome per pure method")
+    rows = []
+    for i, (check, wanted) in enumerate(zip(pack.checks, expected.outcomes, strict=True), 1):
+        scope = check_pack.capability(check)
+        row: dict[str, Any] = dict(index=i, method=check.method, expected=wanted)
+        try:
+            _, sample = check_pack.subject(root, i, check, files)
+            trace_check.validate_sample(scope, sample)
+            facts = trace_check.observe(scope, check.reference, sample)
+            actual = trace_check.verdict(scope, facts)
+            row.update(actual=actual, match=actual == wanted)
+            if scope.kind == "delivery":
+                row["sources"] = facts.get("sources", {})
+                if facts.get("consumers"):
+                    row["consumers"] = facts["consumers"]
+                if facts.get("retained"):
+                    row["retained"] = facts["retained"]
+                    row["expected_count"] = facts["operations"]
+        except (*ERRORS, ImportError):
+            row.update(match=False, next_step="check_sample_and_revision")
+        rows.append(row)
+    return dict(
+        status="MATCH" if all(row["match"] for row in rows) else "MISMATCH",
+        checks=rows,
+        execution="NOT_RUN",
+        release="UNDECIDED",
+        example_only=True,
+    )
+
+
 def command(
     action: str, name: str, starter: str = "", archive: Path | None = None, digest: str = ""
 ) -> None:
     if not name:
         raise ValueError("Specify the pack directory")
     root = Path(name).absolute()
+    if action == "compare":
+        from testos_driver_sdk.check_pack import Bundle
+        from testos_driver_sdk.pack_tools import differences
+
+        from .local_retest import read
+
+        if not archive or starter or digest:
+            raise ValueError("Use a previous bundle")
+        previous = Bundle.model_validate(read(archive))
+        for rule in previous.pack.checks:
+            trace_check.validate_reference(check_pack.capability(rule), rule.reference)
+        changes = differences(previous.pack, check_pack.manifest(root))
+        typer.echo(
+            json.dumps(
+                dict(
+                    status="DRIFT" if changes else "MATCH",
+                    changes=changes,
+                    execution="NOT_RUN",
+                    runtime_verified=False,
+                )
+            )
+        )
+        if changes:
+            raise typer.Exit(2)
+        return
     if action in ("bundle", "import"):
         if not archive or starter:
             raise ValueError("Specify --bundle-file")
@@ -193,6 +314,12 @@ def command(
         raise ValueError("Inapplicable pack option")
     if action == "scaffold":
         scaffold(root, starter)
+    if action == "test":
+        result = test_examples(root)
+        typer.echo(json.dumps(result))
+        if result["status"] != "MATCH":
+            raise typer.Exit(2)
+        return
     result = inspect(root)
     typer.echo(json.dumps(result))
     if not result["required_ready"]:

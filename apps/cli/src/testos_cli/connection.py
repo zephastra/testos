@@ -74,6 +74,44 @@ def start(root: Path, project: Path | None) -> None:
     profiles(root, ["agent-link-serve", str(root), fingerprint(info)])
 
 
+def trace_findings(facts: Row) -> Row:
+    """Expose only known measurement categories, never operation IDs or payloads."""
+    from .delivery_check import CONSUMER_ERRORS, SOURCES, VIOLATIONS
+
+    if "sources" in facts and "operations" in facts:
+        issues = {}
+        for source in SOURCES:
+            summary = facts["sources"].get(source, {})
+            problems = [k for k in VIOLATIONS if summary.get(k)]
+            if summary.get("complete") is not True:
+                problems.append("incomplete_window")
+            if problems:
+                issues[source] = problems
+        for mode, counts in facts.get("retained", {}).items():
+            if mode in ("rabbitmq", "kafka"):
+                if counts.get("before") != 0:
+                    issues[mode] = ["nonempty_baseline"]
+                elif counts.get("after") != facts["operations"]:
+                    issues[mode] = ["retained_count_mismatch"]
+        for mode, log in facts.get("consumers", {}).items():
+            problems = [k for k in CONSUMER_ERRORS if log.get(k)]
+            if not log.get("complete"):
+                problems.append("incomplete_window")
+            if problems and mode in ("rabbitmq", "kafka"):
+                issues[mode + "_consumer"] = problems
+        return dict(method="delivery", category="delivery_mismatch", sources=issues)
+    trials = facts.get("trials", [])
+    if trials and "injected" in trials[0]:
+        return dict(
+            method="outage",
+            category="worker_recovery_mismatch",
+            duplicate=[i for i, t in enumerate(trials, 1) if t["effects"] > 1],
+            lost=[i for i, t in enumerate(trials, 1) if not t["effects"]],
+            missed_probe=[i for i, t in enumerate(trials, 1) if t["probe"] != 1],
+        )
+    return {}
+
+
 def explain(report: Row) -> Row:
     """Only refer to approved stage and assertion positions, never raw input values."""
     if report["gate"] == "PASS":
@@ -183,11 +221,23 @@ def explain(report: Row) -> Row:
     category = "incomplete_evidence"
     if report["gate"] == "BLOCK":
         if "pack" in report:
-            return dict(category="pack_mismatch", checks=report["failed_checks"], unrun=unrun)
+            details = [
+                dict(index=c["index"], **finding)
+                for c in report["pack"]
+                if c["gate"] == "BLOCK" and (finding := trace_findings(c["facts"]))
+            ]
+            return dict(
+                category="pack_mismatch",
+                checks=report["failed_checks"],
+                unrun=unrun,
+                **({"details": details} if details else {}),
+            )
         if "difference" in report:
             category = "record_difference"
         elif "trace" in report:
             trace = report["trace"]
+            if finding := trace_findings(trace):
+                return dict(finding, unrun=unrun)
             if "failed_cases" in trace:
                 return dict(
                     category="simulation_mismatch", unrun=unrun, failed_cases=trace["failed_cases"]
@@ -492,7 +542,18 @@ class Connection:
         result = guidance(report)
         # Only disclose the lineage after Session.result has verified both receipts.
         if report.get("receipt") and current.ticket["previous_sha"]:
+            from .agent_memory import load_entry
+
             result["parent"] = current.ticket["previous_sha"]
+            previous = Path(current.ticket["previous"])
+            if previous.name != "result":
+                raise ValueError("Invalid parent receipt")
+            _, prior, _ = load_entry(self, previous.parent)
+            if prior.get("receipt") != result["parent"] or prior.get("state") != "COMPLETED":
+                raise ValueError("Unverified parent receipt")
+            result["previous_result"] = dict(
+                receipt=result["parent"], gate=prior["gate"], diagnostic=explain(prior)
+            )
         if current.ticket["format"] == "agent-plan/10" and report.get("receipt"):
             from .agent_memory import review
 

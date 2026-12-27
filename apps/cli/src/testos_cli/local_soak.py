@@ -92,6 +92,37 @@ def timeline(
     )
 
 
+def trend(series: Record) -> Record:
+    """Describe verified, equally sized full minutes, without inventing a target."""
+    from statistics import median
+
+    windows = series["windows"]
+    if series["missing_windows"] or not windows:
+        return dict(status="INCOMPLETE")
+    full = [w for w in windows if w["seconds"] == 60]
+    if len(full) < 6 or full != windows[: len(full)]:
+        return dict(status="INSUFFICIENT_FULL_MINUTES")
+    size = len(full) // 3
+    values = [w["p95_ms"] for w in full]
+    first, last = median(values[:size]), median(values[-size:])
+    longest = streak = 0
+    for window in full:
+        streak = streak + 1 if window["failures"] else 0
+        longest = max(longest, streak)
+    return dict(
+        status="OBSERVATION_ONLY",
+        minutes=len(full),
+        compared_minutes_each=size,
+        median_minute_p95_first_ms=first,
+        median_minute_p95_last_ms=last,
+        median_minute_p95_change_ms=last - first,
+        peak_minute_p95_ms=max(values),
+        peak_minute=values.index(max(values)) + 1,
+        longest_failure_streak_minutes=longest,
+        min_requests_per_minute=min(w["requests"] for w in full),
+    )
+
+
 def generator(path: Path, plan: PerformanceScenario, obs: RunObservations) -> Record:
     """Recheck host saturation against the unchanged kernel policy, including the peak time."""
     if path.resolve(strict=True) != path or not path.is_file() or path.stat().st_size > 4 * 1024**2:

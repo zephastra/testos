@@ -97,7 +97,8 @@ def verify(root, cfg, gate):
     return stage["observations"]
 
 
-def rabbit(root):
+@contextmanager
+def rabbit_server(root):
     secret = secrets.token_hex(24)
     with server(
         os.getenv("RABBIT_IMAGE", "rabbitmq:4-management-alpine"),
@@ -127,16 +128,21 @@ def rabbit(root):
         api("users/observer", dict(password=pwd, tags="management"))
         api("permissions/%2F/observer", dict(configure="^$", write="^$", read="^$"))
         api("queues/%2F/job-test", dict(durable=True, auto_delete=False, arguments={}))
-        api(
-            "exchanges/%2F/amq.default/publish",
-            dict(
-                properties={},
-                routing_key="job-test",
-                payload="synthetic",
-                payload_encoding="string",
-            ),
-            "POST",
-        )
+
+        def publish(payload):
+            receipt = api(
+                "exchanges/%2F/amq.default/publish",
+                dict(
+                    properties={},
+                    routing_key="job-test",
+                    payload=payload,
+                    payload_encoding="string",
+                ),
+                "POST",
+            )
+            if not receipt.get("routed"):
+                raise RuntimeError("Message not routed")
+
         cfg = brokers.Profile(
             mode="rabbitmq",
             port=port,
@@ -149,6 +155,13 @@ def rabbit(root):
             min_consumers=0,
         )
 
+        yield cfg, publish, api
+
+
+def rabbit(root):
+    with rabbit_server(root) as (cfg, publish, api):
+        publish("synthetic")
+
         def available():
             assert brokers.rabbitmq(root / "app", cfg)["ready"] == 1
 
@@ -159,7 +172,8 @@ def rabbit(root):
         assert api("queues/%2F/job-test", method="GET")["messages_ready"] == 1
 
 
-def kafka(root):
+@contextmanager
+def kafka_server(root):
     with server(
         os.getenv("KAFKA_IMAGE", "apache/kafka:3.9.1"), 9092, KAFKA_HEAP_OPTS="-Xms128M -Xmx384M"
     ) as (port, run):
@@ -187,10 +201,19 @@ def kafka(root):
                 "1",
             )
         )
-        tool("console-producer", "--topic", "work-log", stdin="a\nb\n")
+
+        def publish(payload):
+            tool("console-producer", "--topic", "work-log", stdin=payload + "\n")
+
         cfg = brokers.Profile(
             mode="kafka", port=port, name="work-log", partition=0, min_end_offset=2
         )
+        yield cfg, publish, tool
+
+
+def kafka(root):
+    with kafka_server(root) as (cfg, publish, tool):
+        publish("a\nb")
         assert verify(root, cfg, "PASS")["end"] == 2
         group = ("--group", "check-group", "--topic", "work-log", "--reset-offsets", "--execute")
         tool("consumer-groups", *group, "--to-offset", "1")

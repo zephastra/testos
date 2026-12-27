@@ -293,7 +293,8 @@ async def serve(session: "Session | Connection", *, role: str = "", scope: str =
         TOOL: "Run the one approved check. Further calls only retrieve saved evidence.",
         "test_result": (
             "Read verified results. receipt identifies this run. On retest, parent identifies "
-            "the prior run. Never use a current receipt as the parent."
+            "the prior run. previous_result gives its verified gate and failure diagnosis. "
+            "Never use a current receipt as the parent."
         ),
     }
     schemas: dict[str, Row] = {}
@@ -331,6 +332,11 @@ async def serve(session: "Session | Connection", *, role: str = "", scope: str =
             "Use trace for an operator's local trace-check plan, including offline motion, "
             "MuJoCo, resource growth, API shapes and idempotency. Use transfer for linked debits "
             "and credits or recovery for isolated SQLite fault replay within a trace plan. "
+            "Use delivery_sources with guide.delivery_sources asset and six 1-based positions "
+            "in operations to preview live readers. If labels were shared, infer positions from "
+            "them and the user goal. Otherwise ask. Never guess ambiguous mappings. "
+            "Use delivery for four closed exports keyed by operation or outage for a private "
+            "worker fault rehearsal. Neither contacts live services. "
             "Use queue for a configured Redis completion log or eventual for a state change. "
             "For live PostgreSQL/MySQL or concurrent writes use sequence. Read its catalog "
             "and candidates, choose operations and optionally a 1-based parallel_step "

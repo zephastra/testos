@@ -2,6 +2,7 @@
 import { askConfirm } from "@testos/ui/decision";
 import { useState } from "react";
 import { Plug, RefreshCw } from "lucide-react";
+import { ClientConnections } from "./client-connections";
 import { translate as tr, useLocale } from "@testos/i18n";
 import type { TourPort, TourRow } from "@testos/platform/ui-tour";
 const button = "button button-secondary";
@@ -104,6 +105,7 @@ export function AgentCenter({
           ? tr("Web 仅查询执行器指定的项目。请在桌面端管理项目 Hook。")
           : project || tr("请先打开本地 Git 项目")}
       </p>
+      {!paired && project && port && <ClientConnections key={project} port={port} />}
       {paired && (
         <code>testos ui-connect --origin {"<Web origin>"} --project .</code>
       )}

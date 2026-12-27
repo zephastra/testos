@@ -36,12 +36,14 @@ from .client_link import link_client
 from .connection import approve, draft_export, link_serve, recheck, setup
 from .data_agent import data_agent
 from .data_check import data_check, data_result
+from .delivery_draft import delivery_labels, draft_delivery
 from .file_checks import file_check, file_plugins
 from .flow_observer import confirm_recovery, setup_observer
 from .form_check import form_check, form_result
 from .form_planner import form_discover, form_plan
 from .journey_bundle import export_journey, verify_journey
 from .link_check import check_connection
+from .live_delivery import capture_delivery, join_delivery
 from .load_history import performance_result
 from .local_api import api_check
 from .local_check import register
@@ -124,6 +126,10 @@ app.command("state-check")(state_check)
 app.command("snapshot-sql")(snapshot_sql)
 app.command("sample-process")(sample_process)
 app.command("trace-plan")(trace_plan)
+app.command("capture-delivery")(capture_delivery)
+app.command("join-delivery")(join_delivery)
+app.command("draft-delivery")(draft_delivery)
+app.command("delivery-labels")(delivery_labels)
 app.command("state-result")(state_result)
 app.command("agent-kit")(agent_kit)
 app.command("setup")(setup)

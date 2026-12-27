@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,28 @@ from .guided import Reads
 Row = dict[str, Any]
 
 
-def propose(link: connection.Connection, objective: str = "") -> Row:
+def read_request() -> Row:
+    """Read a single bounded proposal, never a grant or an executable plan."""
+    from .inline_journey import unique
+
+    raw = sys.stdin.buffer.read(16385)
+    if len(raw) > 16384:
+        raise ValueError("Proposal too large")
+    request = json.loads(raw.decode("utf-8-sig"), object_pairs_hook=unique)
+    if not isinstance(request, dict) or not request.get("objective"):
+        raise ValueError("Expected a proposal")
+    if isinstance(request.get("recipe"), dict):
+        request["recipe"] = json.dumps(request["recipe"], separators=(",", ":"), allow_nan=False)
+    return request
+
+
+def propose(
+    link: connection.Connection,
+    objective: str = "",
+    *,
+    request: Row | None = None,
+    describe: bool = False,
+) -> Row:
     handlers = {
         "inspect_project": link.inspect_project,
         "propose_test_plan": link.propose_test_plan,
@@ -36,21 +58,26 @@ def propose(link: connection.Connection, objective: str = "") -> Row:
         execution="NOT_RUN",
         release="UNDECIDED",
     )
-    active = link.active()
-    state = active.status()["state"] if active else "NEEDS_APPROVAL"
+    state = focus["state"]
+    if describe:
+        return dict(response, guide=guide, proposal_schema=PROPOSAL, next=focus["action"])
+    if request and state not in ("COMPLETED", "NEEDS_APPROVAL", "EXPIRED"):
+        raise ValueError("Resolve existing approval first")
     if state == "AVAILABLE":
         response["approval"] = reads.read("inspect_test", {})
         response["next"] = "run_test"
         return response
-    if state == "COMPLETED" and not objective:
+    if state == "COMPLETED" and not objective and not request:
         response["result"] = reads.read("test_result", {})
         response["next"] = "review_result"
         return response
-    if state not in ("COMPLETED", "NEEDS_APPROVAL"):
+    if state not in ("COMPLETED", "NEEDS_APPROVAL", "EXPIRED"):
         return dict(response, next="operator_review")
     tool = "propose_test_plan"
     args: Row = {}
-    if objective == "retest":
+    if request:
+        args = request
+    elif objective == "retest":
         if state != "COMPLETED":
             raise ValueError("Missing prior run")
         tool = "propose_retest"
@@ -65,6 +92,13 @@ def propose(link: connection.Connection, objective: str = "") -> Row:
         args = choices[0]
     else:
         return dict(response, next=focus["action"])
+    if (
+        not request
+        and args.get("objective") == "journey"
+        and "asset" in args
+        and "recipe" not in args
+    ):
+        return dict(response, next="supply_recipe", journey=guide["journey"])
     result = reads.read(tool, args)
     response["draft"] = result
     if result.get("status") == "DRAFT" or (
@@ -73,6 +107,8 @@ def propose(link: connection.Connection, objective: str = "") -> Row:
         agent_review.remember(link, tool, args, result, reads.last_audit)
         response["next"] = "review-next"
     else:
+        if request:
+            agent_review.remember(link, tool, args, result, reads.last_audit)
         response["next"] = "resolve_missing_inputs"
     return response
 
@@ -82,12 +118,14 @@ def assist(
     objective: str = "",
     stdio: bool = False,
     plan_pin: str = "",
+    describe: bool = False,
+    request: bool = False,
 ) -> None:
-    """Connect once. Draft a reviewable check, read results, or serve MCP with --stdio."""
+    """Use --describe to discover options and --request to draft from JSON on stdin."""
     try:
         project = project.resolve(strict=True)
         root = connection.project_link(project)
-        if sum(map(bool, (stdio, objective, plan_pin))) > 1:
+        if sum(map(bool, (stdio, objective, plan_pin, describe, request))) > 1:
             raise ValueError("Use only one mode")
         if not root.exists() and not plan_pin:
             connection.start(root, project)
@@ -99,7 +137,16 @@ def assist(
 
             ci_check(project, None, plan_pin, False)
         else:
-            typer.echo(json.dumps(propose(link, objective)))
+            typer.echo(
+                json.dumps(
+                    propose(
+                        link,
+                        objective,
+                        request=read_request() if request else None,
+                        describe=describe,
+                    )
+                )
+            )
     except typer.Exit:
         raise
     except agent_kit.ERRORS as exc:

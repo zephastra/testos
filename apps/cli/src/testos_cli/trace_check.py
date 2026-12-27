@@ -26,6 +26,8 @@ class Limits(Strict):
         "sustained",
         "sweep",
         "route",
+        "delivery",
+        "outage",
         "transfer",
         "recovery",
         "reconcile",
@@ -48,7 +50,16 @@ class Limits(Strict):
         if self.kind in ("sweep", "mujoco", "route") and self.limit > 100:
             raise ValueError("Use 0 to 100 mm")
         if (
-            self.kind in ("api_shape", "idempotency", "reconcile", "transfer", "recovery")
+            self.kind
+            in (
+                "api_shape",
+                "idempotency",
+                "reconcile",
+                "transfer",
+                "recovery",
+                "delivery",
+                "outage",
+            )
             and self.limit
         ):
             raise ValueError("A zero limit is required")
@@ -135,7 +146,9 @@ class Latency(Strict):
 def validate_reference(plan: Limits, ref: Row) -> None:
     from . import (
         business_check,
+        delivery_check,
         offline_methods,
+        outage_check,
         physics_trace,
         recovery_check,
         resource_trace,
@@ -159,6 +172,8 @@ def validate_reference(plan: Limits, ref: Row) -> None:
         "motion": offline_methods.World,
         "idempotency": offline_methods.Attempts,
         "reconcile": business_check.Ledger,
+        "delivery": delivery_check.Contract,
+        "outage": outage_check.Scenario,
         "transfer": transfer_check.Contract,
         "recovery": recovery_check.Scenario,
         "mujoco": physics_trace.Arena,
@@ -170,7 +185,9 @@ def validate_sample(plan: Limits, sample: Row) -> None:
     """Validate structure only. Never execute a method during pack development."""
     from . import (
         business_check,
+        delivery_check,
         offline_methods,
+        outage_check,
         physics_trace,
         recovery_check,
         resource_trace,
@@ -195,6 +212,8 @@ def validate_sample(plan: Limits, sample: Row) -> None:
         "motion": offline_methods.Motion,
         "idempotency": offline_methods.Recorded,
         "reconcile": business_check.Observation,
+        "delivery": delivery_check.Observation,
+        "outage": outage_check.Strategy,
         "transfer": transfer_check.Observed,
         "recovery": recovery_check.Strategy,
     }
@@ -206,7 +225,9 @@ def method_pin(plan: Limits) -> str:
 
     from . import (
         business_check,
+        delivery_check,
         offline_methods,
+        outage_check,
         physics_trace,
         recovery_check,
         resource_trace,
@@ -220,6 +241,8 @@ def method_pin(plan: Limits) -> str:
         "endurance": stress_checks,
         "sustained": stress_checks,
         "reconcile": business_check,
+        "delivery": delivery_check,
+        "outage": outage_check,
         "transfer": transfer_check,
         "recovery": recovery_check,
         "motion": offline_methods,
@@ -255,6 +278,8 @@ def observe(plan: Limits, reference: Row, candidate: Row) -> Row:
         "sustained",
         "endurance",
         "recovery",
+        "delivery",
+        "outage",
         "transfer",
         "reconcile",
         "resources",
@@ -346,6 +371,12 @@ def observe(plan: Limits, reference: Row, candidate: Row) -> Row:
 def verdict(plan: Limits, facts: Row) -> str:
     if facts["complete"] is not True:
         return "INCONCLUSIVE"
+    if plan.kind in ("delivery", "outage"):
+        from . import delivery_check, outage_check
+
+        if plan.kind == "delivery":
+            return delivery_check.verdict(facts)
+        return outage_check.verdict(facts)
     if plan.kind == "transfer":
         from .transfer_check import consistent
 
@@ -476,6 +507,8 @@ def perform(
         "reconcile",
         "transfer",
         "recovery",
+        "delivery",
+        "outage",
     ):
         criteria["method"] = method_pin(scope)
     if scope.kind in ("motion", "idempotency", "api_shape"):

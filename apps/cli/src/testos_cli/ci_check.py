@@ -12,6 +12,24 @@ import typer
 from . import agent_kit, connection
 
 
+def matches_revision(root: Path, revision: str) -> bool:
+    """Check Git HEAD and the scanned project sources without running Git filters."""
+    from .project_impact import changes
+    from .project_scan import scan
+
+    if not re.fullmatch(r"[0-9a-f]{40}(?:[0-9a-f]{24})?", revision):
+        return False
+    try:
+        files: dict[str, bytes] = {}
+        data = scan(root, inventory=files)
+        commit, changed, missing = changes(root, files, "HEAD")
+        return commit == revision and not (
+            changed or missing or data["truncated"] or data["skipped"]
+        )
+    except agent_kit.ERRORS:
+        return False
+
+
 def junit_summary(gate: str, receipt: str = "") -> str:
     """One XML test per approved run, with no project paths, inputs or response data."""
     if not isinstance(receipt, str) or not re.fullmatch("[0-9a-f]{64}", receipt):
@@ -43,9 +61,12 @@ def ci_check(
     plan_pin: str | None = None,
     junit: bool = typer.Option(False, "--junit", help="Emit one JUnit result for a pinned check."),
     base: str = "",
+    revision: str | None = None,
 ) -> None:
     """Print change impact only, or consume an explicitly pinned local approval once."""
     try:
+        if revision is not None and (not plan_pin or base or not revision):
+            raise ValueError("A revision requires a pinned plan")
         if base:
             if (
                 not project
@@ -83,16 +104,48 @@ def ci_check(
         # The runner must not reuse the result from an earlier job.
         if current.inspect()["state"] != "AVAILABLE":
             raise ValueError("Not available")
+        if revision and not matches_revision(link.bound_project(), revision):
+            if junit:
+                typer.echo(junit_summary("INCONCLUSIVE"))
+            else:
+                typer.echo(
+                    json.dumps(
+                        dict(
+                            gate="INCONCLUSIVE",
+                            execution="NOT_RUN",
+                            release="UNDECIDED",
+                            reason="revision_or_scanned_sources_mismatch",
+                        )
+                    )
+                )
+            raise typer.Exit(2)
         report = current.run(require_fresh=True)
         if report["state"] != "COMPLETED" or not re.fullmatch(
             "[0-9a-f]{64}", report.get("receipt", "")
         ):
             raise ValueError("Missing receipt")
-        typer.echo(
-            junit_summary(report["gate"], report["receipt"])
-            if junit
-            else json.dumps(dict(mode="approved", plan=plan_pin, result=report))
+        gate = report["gate"]
+        output: dict[str, object] = dict(
+            mode="approved", plan=plan_pin, result=link.feedback(current, report)
         )
+        if revision:
+            stable = matches_revision(link.project, revision)
+            if not stable:
+                if gate != "BLOCK":
+                    gate = "INCONCLUSIVE"
+                # Keep the receipt available without advertising a passing CI result
+                # to integrations that only read result.gate.
+                output["result"] = dict(
+                    gate=gate,
+                    release="UNDECIDED",
+                    receipt=report["receipt"],
+                    original_gate=report["gate"],
+                    reason="revision_or_scanned_sources_changed",
+                )
+            output.update(revision=revision, revision_matched=stable, gate=gate)
+        typer.echo(junit_summary(gate, report["receipt"]) if junit else json.dumps(output))
+    except typer.Exit:
+        raise
     except (*agent_kit.ERRORS, ImportError):
         if junit:
             typer.echo(junit_summary("INCONCLUSIVE"))
@@ -107,5 +160,5 @@ def ci_check(
             )
         )
         raise typer.Exit(2) from None
-    if report["gate"] != "PASS":
-        raise typer.Exit(1 if report["gate"] == "BLOCK" else 2)
+    if gate != "PASS":
+        raise typer.Exit(1 if gate == "BLOCK" else 2)
