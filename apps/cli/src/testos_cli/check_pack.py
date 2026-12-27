@@ -134,6 +134,7 @@ def track(history: Row, asset: str, index: int) -> Row:
     passed = None
     reopened = 0
     previous = None
+    lineage = []
     for run in history.get("runs", []):
         if run.get("pack") != asset or str(index) not in run["checks"]:
             continue
@@ -143,11 +144,18 @@ def track(history: Row, asset: str, index: int) -> Row:
             if previous == "PASS" and failure is not None:
                 reopened += 1
             failure = run["receipt"]
+            lineage.append(failure)
         if outcome == "PASS":
             passed = run["receipt"]
         if outcome != "INCONCLUSIVE":
             previous = outcome
-    return dict(counts=counts, last_failure=failure, last_pass=passed, recurrences=reopened)
+    assets = {a["failure"]: a for a in history.get("regressions", [])}
+    repairs = [assets[receipt] for receipt in lineage if receipt in assets]
+    result: Row = dict(counts=counts, last_failure=failure, last_pass=passed, recurrences=reopened)
+    if repairs:
+        result["repairs"] = len(repairs)
+        result["last_repair"] = {k: repairs[-1][k] for k in ("id", "failure", "verified_retest")}
+    return result
 
 
 def related_failures(history: Row, asset: str, key: str) -> list[Row]:
@@ -251,14 +259,23 @@ def scope(root: Path, plan: Plan) -> tuple[Row, dict[int, Row]]:
                 limit=check.limit,
                 pin=trace_check.method_pin(lim),
                 **(
+                    dict(total_permitted=check.reference["max_slow_windows"])
+                    if check.method == "sustained_trace"
+                    and check.reference.get("max_slow_windows") is not None
+                    else {}
+                ),
+                **(
                     dict(anchor=fingerprint(check.model_dump()))
                     if pack.checks.count(check) == 1
                     else {}
                 ),
                 **(
-                    dict(require_sequence=True)
+                    dict(require_sequence=True, edges=check.reference.get("precedence", []))
                     if check.method == "delivery_trace"
-                    and check.reference.get("sequential") is True
+                    and (
+                        check.reference.get("sequential") is True
+                        or check.reference.get("precedence")
+                    )
                     else {}
                 ),
                 required=check.required,
@@ -307,9 +324,18 @@ def judge(rules: list[Row], rows: list[Row]) -> str:
         if (
             rule.get("require_sequence")
             and row["facts"].get("complete") is True
-            and "sequence" not in row["facts"]
+            and (
+                "sequence" not in row["facts"]
+                or row["facts"]["sequence"].get("edges", []) != rule.get("edges", [])
+            )
         ):
             raise ValueError("Missing sequential observations")
+        if (
+            "total_permitted" in rule
+            and row["facts"].get("complete") is True
+            and row["facts"].get("total_permitted") != rule["total_permitted"]
+        ):
+            raise ValueError("Changed cumulative budget")
         status = trace_check.verdict(lim, row["facts"])
         if row["index"] != rule["index"] or status != row["gate"]:
             raise ValueError("Invalid measurement")

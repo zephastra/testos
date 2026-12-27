@@ -1,6 +1,7 @@
 import { readFileSync, writeFileSync, mkdirSync, existsSync } from "node:fs";
 import { createPrivateKey, sign } from "node:crypto";
 import {
+  catalogChanges,
   pack,
   ensure,
   directory,
@@ -19,7 +20,20 @@ function put(f, value) {
   mkdirSync(dirname(f), { recursive: true });
   writeFileSync(f, data, { flag: "wx" });
 }
-if (command === "draft") {
+if (command === "audit") {
+  // Verify an already downloaded public mirror. No writes or publisher key required.
+  const next = await directory(read(resolve(source, "index.json")));
+  const { readdirSync } = await import("node:fs");
+  const releases = resolve(dest || "registry", "releases");
+  const baseline = Math.max(...readdirSync(releases)
+    .filter((name) => /^\d+\.json$/.test(name)).map((name) => parseInt(name)));
+  const old = await directory(read(resolve(releases, baseline + ".json")));
+  ensure(old.sequence === baseline);
+  const changes = catalogChanges(old, next);
+  for (const p of next.packages)
+    await published(read(resolve(source, packagePath(p))), p);
+  console.log(JSON.stringify({ sequence: next.sequence, verified: next.packages.length, changes }));
+} else if (command === "draft") {
   ensure(dest, "Expected a new candidate file");
   put(dest, await draft(source));
 } else if (command === "review") {

@@ -215,6 +215,7 @@ def regression_queue(checks: list[Row], unverified: int) -> list[Row]:
                 ),
                 reasons=reasons,
                 last_failure=c["memory"]["last_failure"],
+                last_repair=c["memory"].get("last_repair"),
                 related_failures=c["memory"].get("related_failures", []),
                 refresh=not c["observed"] or bool(c.get("refresh_evidence")),
             )

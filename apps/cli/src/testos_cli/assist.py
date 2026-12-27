@@ -37,6 +37,7 @@ def propose(
     *,
     request: Row | None = None,
     describe: bool = False,
+    after_fix: str = "",
 ) -> Row:
     handlers = {
         "inspect_project": link.inspect_project,
@@ -59,6 +60,10 @@ def propose(
         release="UNDECIDED",
     )
     state = focus["state"]
+    if after_fix:
+        if state != "COMPLETED" or objective != "retest":
+            raise ValueError("Expected a completed failure")
+        # propose_retest verifies the receipt and gate within the existing two-read budget.
     if describe:
         return dict(response, guide=guide, proposal_schema=PROPOSAL, next=focus["action"])
     if request and state not in ("COMPLETED", "NEEDS_APPROVAL", "EXPIRED"):
@@ -101,6 +106,10 @@ def propose(
         return dict(response, next="supply_recipe", journey=guide["journey"])
     result = reads.read(tool, args)
     response["draft"] = result
+    if after_fix and (result.get("original") != after_fix or result.get("prior_gate") != "BLOCK"):
+        raise ValueError("Failure changed before proposal")
+    if result.get("state") == "RECOVERY_REQUIRED":
+        return dict(response, next="restore_before_retest")
     if result.get("status") == "DRAFT" or (
         result.get("state") == "NEEDS_APPROVAL" and result.get("original")
     ):
@@ -113,6 +122,18 @@ def propose(
     return response
 
 
+def discover(start: Path) -> Path:
+    """Use the nearest existing user binding within one checkout. Never create one."""
+    for folder in (start, *start.parents):
+        root = connection.project_link(folder)
+        if root.exists() or root.is_symlink():
+            connection.selected(None, folder)
+            return folder
+        if (folder / ".git").exists() or (folder / ".git").is_symlink():
+            break
+    raise ValueError("No linked project within this checkout")
+
+
 def assist(
     project: Path = Path("."),
     objective: str = "",
@@ -120,14 +141,23 @@ def assist(
     plan_pin: str = "",
     describe: bool = False,
     request: bool = False,
+    resume: bool = typer.Option(
+        False, "--resume", help="Find a linked parent within this checkout."
+    ),
+    after_fix: str = typer.Option("", help="Draft a retest for this specific BLOCK receipt."),
+    revision: str | None = None,
 ) -> None:
     """Use --describe to discover options and --request to draft from JSON on stdin."""
     try:
         project = project.resolve(strict=True)
+        if resume:
+            project = discover(project)
         root = connection.project_link(project)
-        if sum(map(bool, (stdio, objective, plan_pin, describe, request))) > 1:
+        if sum(map(bool, (stdio, objective, plan_pin, describe, request, after_fix))) > 1:
             raise ValueError("Use only one mode")
-        if not root.exists() and not plan_pin:
+        if revision is not None and not plan_pin:
+            raise ValueError("A Git revision requires a pinned plan")
+        if not root.exists() and not (plan_pin or resume or after_fix):
             connection.start(root, project)
         link = connection.selected(None, project)
         if stdio:
@@ -135,13 +165,14 @@ def assist(
         elif plan_pin:
             from .ci_check import ci_check
 
-            ci_check(project, None, plan_pin, False)
+            ci_check(project, None, plan_pin, False, revision=revision)
         else:
             typer.echo(
                 json.dumps(
                     propose(
                         link,
-                        objective,
+                        "retest" if after_fix else objective,
+                        after_fix=after_fix,
                         request=read_request() if request else None,
                         describe=describe,
                     )

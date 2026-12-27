@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
@@ -15,7 +16,7 @@ from pydantic import Field, model_validator
 from testos_driver_sdk.check_pack import Data
 
 Row = dict[str, Any]
-Fault = Literal["offline", "lost_ack", "slow_ack", "parallel_retry"]
+Fault = Literal["offline", "lost_ack", "slow_ack", "parallel_retry", "tcp_drop", "tcp_delay"]
 
 
 class Scenario(Data):
@@ -54,9 +55,75 @@ def readback(path: Path) -> list[int]:
         return [row[0] for row in db.execute("SELECT job FROM effects ORDER BY rowid")]
 
 
+def exchange(
+    path: Path, candidate: Strategy, job: int, scenario: Scenario, fault: Fault | None = None
+) -> tuple[str, int]:
+    """One private TCP connection per attempt. No configurable host, routes or payloads."""
+    with socket.create_server(("127.0.0.1", 0), backlog=1) as listener:
+        listener.settimeout(2)
+        with socket.create_connection(listener.getsockname(), timeout=2) as client:
+            peer, address = listener.accept()
+            with peer:
+                if address != client.getsockname():
+                    raise ValueError("Unexpected connection")
+                peer.settimeout(2)
+                client.sendall(bytes([job]))
+                if peer.recv(1) != bytes([job]):
+                    raise ValueError("Missing request")
+                serve(path, job, candidate.deduplicate)
+                start = monotonic_ns()
+                if fault == "tcp_drop":
+                    peer.shutdown(socket.SHUT_WR)
+                    if client.recv(1) != b"":
+                        raise ValueError("Unexpected reply")
+                    return "closed", 0
+                if fault == "tcp_delay":
+                    client.settimeout(scenario.timeout_ms / 1000)
+                    try:
+                        client.recv(1)
+                    except TimeoutError:
+                        pass
+                    else:
+                        raise ValueError("Timeout not observed")
+                    sleep(max(0, scenario.delay_ms / 1000 - (monotonic_ns() - start) / 1e9))
+                    client.settimeout(2)
+                peer.sendall(b"K")
+                if client.recv(1) != b"K":
+                    raise ValueError("Failed ACK")
+                return ("late" if fault else "ok"), (monotonic_ns() - start) // 1_000_000
+
+
+def network_trial(path: Path, scenario: Scenario, candidate: Strategy, fault: Fault) -> Row:
+    outcome, elapsed = exchange(path, candidate, 1, scenario, fault)
+    initial = readback(path)
+    if candidate.retry:
+        exchange(path, candidate, 1, scenario)
+    exchange(path, candidate, 2, scenario)
+    final = readback(path)
+    return dict(
+        fault=fault,
+        transport="loopback_tcp",
+        reply=outcome,
+        timed_out=outcome == "late",
+        waited_ms=elapsed,
+        late_ack=outcome == "late",
+        injected=initial == [1]
+        and (
+            (fault == "tcp_drop" and outcome == "closed")
+            or (fault == "tcp_delay" and outcome == "late" and elapsed >= scenario.delay_ms)
+        ),
+        retried=candidate.retry,
+        effects=final.count(1),
+        probe=final.count(2),
+        unexpected=len(set(final) - {1, 2}),
+    )
+
+
 def trial(path: Path, scenario: Scenario, candidate: Strategy, fault: Fault) -> Row:
     with closing(sqlite3.connect(path, timeout=1)) as db:
         db.execute("CREATE TABLE effects(job INTEGER NOT NULL)")
+    if fault in ("tcp_drop", "tcp_delay"):
+        return network_trial(path, scenario, candidate, fault)
     ready, ack, start = Event(), Event(), Event()
 
     def worker() -> None:
@@ -144,7 +211,15 @@ def verdict(facts: Row) -> str:
         or facts.get("cases") != len(rows)
         or any(
             r.get("injected") is not True
-            or r.get("timed_out") is not True
+            or (r.get("fault") != "tcp_drop" and r.get("timed_out") is not True)
+            or (
+                r.get("fault") in ("tcp_drop", "tcp_delay")
+                and (
+                    r.get("transport") != "loopback_tcp"
+                    or r.get("retried") is not True
+                    or r.get("reply") != ("closed" if r["fault"] == "tcp_drop" else "late")
+                )
+            )
             or (r.get("fault") == "parallel_retry" and r.get("replays") != 4)
             or any(
                 type(r.get(k)) is not int or r[k] < 0 for k in ("effects", "probe", "unexpected")

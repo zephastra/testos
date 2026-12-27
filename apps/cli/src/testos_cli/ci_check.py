@@ -62,9 +62,12 @@ def ci_check(
     junit: bool = typer.Option(False, "--junit", help="Emit one JUnit result for a pinned check."),
     base: str = "",
     revision: str | None = None,
+    history: bool = False,
 ) -> None:
     """Print change impact only, or consume an explicitly pinned local approval once."""
     try:
+        if history and not base:
+            raise ValueError("History requires explicit Git base")
         if revision is not None and (not plan_pin or base or not revision):
             raise ValueError("A revision requires a pinned plan")
         if base:
@@ -79,6 +82,20 @@ def ci_check(
             from .project_center import analyze
 
             impact = analyze(project.resolve(strict=True), base=base)
+            if history:
+                from .agent_memory import recommend
+                from .assist import propose
+
+                bound = connection.selected(None, project)
+                impact["regression_review"] = recommend(bound, impact)
+                review = propose(bound, describe=True)
+                impact["pack_review"] = review["focus"]["regression_review"]
+                impact["coverage"] = review["focus"]["coverage"]
+                impact["next"] = review["next"]
+                impact["choices"] = review["choices"]
+                if impact["regression_review"]["unverified"]:
+                    impact["history_incomplete"] = True
+                    impact["next"] = "review_incomplete_history"
             typer.echo(
                 json.dumps(
                     dict(mode="impact", execution="NOT_RUN", release="UNDECIDED", impact=impact)

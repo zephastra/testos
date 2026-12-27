@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { draft, review } from "./registry-review.mjs";
 import { readFileSync } from "node:fs";
 import {
+  catalogChanges,
   directory,
   published,
   packagePath,
@@ -14,6 +15,13 @@ const first = await directory(read("releases/1.json"));
 assert.equal(d.packages.length, 5);
 const browser = d.packages.find((p) => p.id === "testos.browser");
 const old = first.packages.find((p) => p.id === browser.id);
+const changes = catalogChanges(first, d);
+assert.deepEqual(changes.updated, [browser.id]);
+assert.throws(() => catalogChanges(d, first), /Stale index/);
+assert.throws(() => catalogChanges(d, { ...first, sequence: 3 }), /rollback/);
+assert.throws(() =>
+  catalogChanges(d, { ...d, sequence: 3, packages: [{ ...browser, sha256: "0".repeat(64) }] }),
+);
 const value = read(packagePath(browser));
 const candidate = await draft("registry");
 const { manifests } = candidate;

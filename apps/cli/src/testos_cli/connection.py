@@ -103,7 +103,13 @@ def trace_findings(facts: Row) -> Row:
             issues["sequence"] = [k for k in ("early", "unresolved") if facts["sequence"].get(k)]
             if not issues["sequence"]:
                 del issues["sequence"]
-        return dict(method="delivery", category="delivery_mismatch", sources=issues)
+        detail: Row = {}
+        if "sequence" in issues and "edges" in facts["sequence"]:
+            seq = facts["sequence"]
+            detail["dependencies"] = {
+                key: [seq["edges"][i - 1] for i in seq[key]][:12] for key in issues["sequence"]
+            }
+        return dict(method="delivery", category="delivery_mismatch", sources=issues, **detail)
     trials = facts.get("trials", [])
     if trials and "injected" in trials[0]:
         return dict(
@@ -456,7 +462,11 @@ class Connection:
 
         inventory["guide"] = guide(self, inventory, memory)
         inventory["guide"]["delivery_setup"] = readiness(
-            project, inventory["signals"]["tools"], entries, inventory["guide"]["pack"]
+            project,
+            inventory["signals"]["tools"],
+            entries,
+            inventory["guide"]["pack"],
+            link_pin=self.pin,
         )
         inventory["history"] = dict(
             quality=dict(memory["quality"], changes=memory["quality"]["changes"][-6:]),

@@ -1,5 +1,16 @@
 # TestOS 实现状态
 
+<a id="w4-continuous"></a>
+
+### 2026-12-27 · Phase 4 · 项目续测、并行分支与扩展复核
+
+Windows x64，Python 3.12，Node 24，Podman。见[使用说明](agent-kit.md#从工作目录继续测试)和[兼容与回退](adr/0097-continuous-flow.md)。本机证据在 work/w129。分支基线 8450914 的 [GitHub Actions](https://github.com/zephastra/testos/actions/runs/52078886464) 七项通过。后续变更以对应提交的 Actions 为准。未合并 main，未更新安装包。
+
+- 助手在已连接的项目中从子目录继续测试，修复后绑定当前失败申请复测，已核验的失败和复测可用于 Git 影响复核。首次测试多读一次超过工具预算，见 p0.xml。改用原复测提案中的已核验回执，保留两次读取上限。验证错误版本、旧回执、重复执行和嵌套项目拒绝。Compose 仅识别少量公开镜像声明，不启动服务。已有预期可生成草案，审批摘要仅在本机确认。first.xml 为 81 项相关检查，调整草案标识及 Git 版本绑定后 final.xml 复查其中 20 项。
+- 复现 scripts/check-delivery.py。临时 PostgreSQL 18 和 Redis 7，沿用上轮已审核的合成列位置。TESTOS_TEST_SEQUENCE 分别取 join、early、swapped。独立配置要求前两步均早于第三步。使用同一策略 [[true,true],[false,true]]，三份 testos-checks.json SHA-256 均为 d117b3c5c080e6d57a68f26abd961161439a1efe41651692fb537ef2fdbbced5。各采样 48、48、45 次，工作进程各退出 47、0、0、0。四路观测分别 PASS、BLOCK（第二条依赖提前）、PASS。见各目录的 assessment.json、capture.json、restoration.json。均已恢复，未启用可选 RabbitMQ 或 Kafka 导出。相同时间无法判先后，单独验证 INCONCLUSIVE。
+- 新增回环 TCP 提交后断线和延迟确认。隔离数据库中未去重各写入两次被拦截，去重各写入一次通过，未重试则不放行。仅为受控工作进程演练。SDK 新增并行前置步骤和网络恢复样例。在线目录的只读副本经 audit 验证序号 2、五个签名包，见 catalog.log。缓存版本下降和同版本换包会拒绝。Web 和桌面前端构建、共享页面与模型检查通过。未签署或部署新目录。
+- 1440 个合成窗口中 15 次分散变慢，增加累计预算 14 后拦截，缺一组证据不放行。未实跑 24 小时。MuJoCo 3.3.7 多场景复测，检查点超时与质量变化的场景均被拦截。未连接真实设备。真实三端交接由用户完成 WorkBuddy CLI 登录并为 OpenClaw 提供模型后恢复。本轮没有启动外部 AI 会话。
+
 <a id="w4-sequence"></a>
 
 ### 2026-12-27 · Phase 4 · 跨步骤核验、历史失败复用与本地插件审核

@@ -1,5 +1,7 @@
 # TestOS 官方扩展目录
 
+使用 `node scripts/registry.mjs audit <已下载的目录镜像> registry` 检查在线镜像。目录内需要包含 index.json 及其引用的包。该命令检查签名、逐包摘要和相对本地最新签名目录的增删升级，拒绝旧序号、同版本不同内容及单包降级。不会联网、签名、安装或部署。客户端在下载前和缓存提交前都比对当前缓存中的版本。已移除再上架的历史版本由发布端全历史审核负责。
+
 [线上目录](https://testos.zephastra.com/registry/) · [签名清单](https://testos.zephastra.com/registry/index.json)
 
 本目录只收录 SDK 1 的声明式包。目录与包分别签名。客户端内置发布公钥，安装或更新需确认，模板不带目标、脚本、凭据或授权。已发布文件不可覆盖，升级时保留旧版本。打包使用 Node 24。

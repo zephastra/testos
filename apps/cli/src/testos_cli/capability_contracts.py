@@ -44,9 +44,9 @@ def contract(item: Capability) -> dict[str, Any]:
     if name == "outage_trace":
         return describe(
             "independent_reference strategy faults",
-            "read_files create_temp_db",
-            "isolated_sqlite local_worker",
-            "timeout effects probe cleanup",
+            "read_files create_temp_db loopback_tcp_if_requested",
+            "isolated_sqlite local_worker optional_loopback",
+            "timeout disconnect effects probe cleanup",
             "discard_copy",
         )
     if name == "recovery_trace":

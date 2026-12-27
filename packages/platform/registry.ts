@@ -1,4 +1,5 @@
 import {
+  catalogChanges,
   directory,
   published,
   packagePath,
@@ -63,10 +64,7 @@ export async function refreshMarket(): Promise<Market> {
     const index = await directory(await json("index.json", abort.signal));
     // Reuse only packages whose publisher signature and catalog binding were verified.
     const cache = await loadMarket();
-    if (cache) ensure(
-      index.sequence > cache.index.sequence || index.signature === cache.index.signature,
-      "Stale index",
-    );
+    if (cache) catalogChanges(cache.index, index);
     const bundles = await Promise.all(
       index.packages.map(async (p) => {
         const existing = cache?.bundles.find(
@@ -82,23 +80,7 @@ export async function refreshMarket(): Promise<Market> {
     const commit = async () => {
       const raw = localStorage.getItem(key);
       const old = await loadMarket();
-      if (old) {
-        ensure(
-          index.sequence > old.index.sequence ||
-            index.signature === old.index.signature,
-          "Stale index",
-        );
-        for (const p of index.packages)
-          ensure(
-            !old.index.packages.some(
-              (q) =>
-                q.id === p.id &&
-                q.version === p.version &&
-                p.sha256 !== q.sha256,
-            ),
-            "Version changed",
-          );
-      }
+      if (old) catalogChanges(old.index, index);
       ensure(!abort.signal.aborted && raw === localStorage.getItem(key));
       const encoded = JSON.stringify({ index, bundles });
       ensure(encoded.length <= 1100000, "Catalog too large");

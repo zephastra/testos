@@ -141,7 +141,22 @@ def scaffold(dest: Path, starter: str = "") -> None:
     if starter:
         consumers = starter == "delivery_consumers"
         sequential = starter == "delivery_sequence"
-        rule, data = example("delivery_trace" if consumers or sequential else starter)
+        join = starter == "delivery_join"
+        network = starter == "network_recovery"
+        method = "delivery_trace" if consumers or sequential or join else starter
+        rule, data = example("outage_trace" if network else method)
+        if network:
+            rule["reference"]["faults"] = ["tcp_drop", "tcp_delay"]
+        if join:
+            events = [dict(op=i, value=i * 10) for i in (1, 2, 3)]
+            rule["reference"].update(operations=events, precedence=[[1, 3], [2, 3]])
+            for name, stream in data.items():
+                stream["events"] = [
+                    dict(row, at_ms=at, success=True)
+                    for row, at in zip(
+                        events, [20, 80 if name == "worker" else 10, 60], strict=True
+                    )
+                ]
         if sequential:
             events = [dict(op=1, value=17), dict(op=2, value=23)]
             rule["reference"].update(operations=events, sequential=True)
@@ -170,12 +185,17 @@ def scaffold(dest: Path, starter: str = "") -> None:
         write(dest / "schema.json", CheckPack.model_json_schema())
         write(dest / check_pack.NAME, dict(format="testos-checks/1", checks=[rule]))
         write(check_pack.file(dest, 1), data)
-        if consumers or sequential:
+        if network:
+            from .outage_check import Scenario, Strategy
+
+            write(dest / "reference.schema.json", Scenario.model_json_schema())
+            write(dest / "observation.schema.json", Strategy.model_json_schema())
+        if consumers or sequential or join:
             from .delivery_check import Contract, Observation
 
             write(dest / "reference.schema.json", Contract.model_json_schema())
             write(dest / "observation.schema.json", Observation.model_json_schema())
-        if consumers or sequential or starter in PREVIEW:
+        if consumers or sequential or join or starter in PREVIEW:
             write(dest / "expectations.json", dict(outcomes=["BLOCK"]))
         return
     if dest.resolve() != dest:

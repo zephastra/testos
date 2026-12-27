@@ -98,9 +98,13 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
         write(folder / "reader.json", cfg.model_dump())
         profile = private / "sources.json"
         sequence = os.getenv("TESTOS_TEST_SEQUENCE", "")
-        if sequence not in ("", "ordered", "reversed"):
+        join = sequence in ("join", "early", "swapped")
+        if not join and sequence not in ("", "ordered", "reversed"):
             raise ValueError("Unexpected sequence")
         pairs = [[1, 17], [2, 23]] if sequence else [[1, 17]]
+        edges = [[1, 3], [2, 3]]
+        if join:
+            pairs.append([3, 40])
         endpoint = dict(port=port, user="reader", password_file=str(secret))
         for mode, key, params in (
             ("queue", "testos:jobs", dict(submitted=[str(i) for i, _ in pairs], limit_ms=10000)),
@@ -140,10 +144,11 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
             limit=0,
             reference=dict(
                 operations=[dict(op=i, value=v) for i, v in pairs],
-                **(dict(sequential=True) if sequence else {}),
+                **(dict(precedence=edges) if join else dict(sequential=True) if sequence else {}),
                 deadline_ms=10000 if retained or sequence else 5500,
                 **(dict(retained=retained) if retained else {}),
-                **(dict(consumers=retained, ordered=True) if consumers else {}),
+                **(dict(consumers=retained) if consumers else {}),
+                **(dict(ordered=True) if consumers and not join else {}),
             ),
         )
         manifest = dict(format="testos-checks/1", checks=[rule])
@@ -158,12 +163,14 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
                 "--connection",
                 str(private / "link"),
                 "--from-profiles",
-                "--sequential",
+                *(["--precedence", json.dumps(edges)] if join else ["--sequential"]),
             ]
             if retained:
                 generate.extend(["--retained", ",".join(retained)])
             if consumers:
-                generate.extend(["--consumers", ",".join(retained), "--ordered"])
+                generate.extend(["--consumers", ",".join(retained)])
+                if not join:
+                    generate.append("--ordered")
             proposed_rule = json.loads(subprocess.check_output(generate, timeout=30))
             if proposed_rule["plan"] != manifest:
                 raise ValueError("Generated plan differs from independent expectations")
@@ -235,7 +242,7 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
                 attempt=attempt,
                 delay_ms=delay,
                 policy=policy,
-                index=int(attempt == 3),
+                index=max(0, attempt - 2),
             )
             proc = subprocess.run(
                 [sys.executable, "-I", __file__, "worker"],
@@ -251,6 +258,10 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
         def produce() -> list[int]:
             exits = []
             order = pairs[::-1] if sequence == "reversed" else pairs
+            if sequence == "early":
+                order = [pairs[0], pairs[2], pairs[1]]
+            if sequence == "swapped":
+                order = [pairs[1], pairs[0], pairs[2]]
             batch = []
             for index, (job, qty) in enumerate(order):
                 sql(f"INSERT INTO stock (id,qty) VALUES ({job},{qty})")
@@ -267,7 +278,7 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
                     time.sleep(0.15)
                     exits.append(execute(2, False, 250))
                 else:
-                    exits.append(execute(3, False, 0))
+                    exits.append(execute(index + 2, False, 0))
                 if index + 1 < len(order):
                     time.sleep(0.45)
             if "kafka" in publishers:

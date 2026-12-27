@@ -396,7 +396,13 @@ def verdict(plan: Limits, facts: Row) -> str:
         if not 2 <= len(trials) <= 8 or facts["cases"] != len(trials):
             return "INCONCLUSIVE"
         single = plan.model_copy(update={"kind": "mujoco"})
-        gates = [verdict(single, trial) for trial in trials]
+        route = plan.model_copy(update={"kind": "route"})
+        routes = [i for i, trial in enumerate(trials, 1) if "required_checkpoints" in trial]
+        if facts.get("route_cases", []) != routes:
+            return "INCONCLUSIVE"
+        gates = [
+            verdict(route if i in routes else single, trial) for i, trial in enumerate(trials, 1)
+        ]
         if "INCONCLUSIVE" in gates:
             return "INCONCLUSIVE"
         failed = [i for i, gate in enumerate(gates, 1) if gate == "BLOCK"]
@@ -406,7 +412,9 @@ def verdict(plan: Limits, facts: Row) -> str:
     if plan.kind == "sustained":
         return (
             "PASS"
-            if facts["failed"] == 0 and facts["slow_streak"] <= facts["permitted"]
+            if facts["failed"] == 0
+            and facts["slow_streak"] <= facts["permitted"]
+            and facts["slow_windows"] <= facts.get("total_permitted", facts["windows"])
             else "BLOCK"
         )
     if plan.kind in ("resources", "endurance"):

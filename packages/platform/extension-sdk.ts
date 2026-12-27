@@ -174,6 +174,29 @@ export type Directory = {
   packages: Entry[];
   signature: string;
 };
+// Call only with directories returned by directory(). A higher sequence
+// cannot silently downgrade an extension already in the cached catalog.
+export function catalogChanges(previous: Directory, next: Directory) {
+  ensure(
+    next.sequence > previous.sequence || next.signature === previous.signature,
+    "Stale index",
+  );
+  const old = new Map(previous.packages.map((p) => [p.id, p]));
+  const added: string[] = [];
+  const updated: string[] = [];
+  for (const p of next.packages) {
+    const before = old.get(p.id);
+    if (!before) added.push(p.id);
+    else if (before.version === p.version)
+      ensure(before.sha256 === p.sha256, "Version changed");
+    else {
+      ensure(newer(p.version, before.version), "Version rollback");
+      updated.push(p.id);
+    }
+    old.delete(p.id);
+  }
+  return { added, updated, removed: [...old.keys()] };
+}
 const bytes = (v: string) => Uint8Array.from(atob(v), (c) => c.charCodeAt(0));
 export function signingBytes(
   kind: "index" | "bundle",

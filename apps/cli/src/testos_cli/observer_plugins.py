@@ -184,7 +184,7 @@ def market(root: Path, query: str = "") -> list[Row]:
                 "database message cache worker async consistency "
                 "数据库 消息 缓存 后台任务 异步 一致性"
             ),
-            "outage_trace": "worker failure delay timeout recovery 故障 注入 中断 延迟 超时 恢复",
+            "outage_trace": "TCP network delay timeout recovery 网络 故障 注入 中断 延迟 超时 恢复",
             "queue_trace": "delivery 队列 投递",
             "process_trace": "stability memory 长稳 内存",
         }
@@ -256,6 +256,13 @@ def selection(root: Path, query: str, kind: str) -> list[Row]:
                 else None,
                 **(
                     dict(
+                        join_example=[
+                            "plugins",
+                            "scaffold",
+                            "<folder>",
+                            "--starter",
+                            "delivery_join",
+                        ],
                         sequence_example=[
                             "plugins",
                             "scaffold",
@@ -272,6 +279,16 @@ def selection(root: Path, query: str, kind: str) -> list[Row]:
                         ],
                     )
                     if r["id"] == "delivery_trace"
+                    else dict(
+                        network_example=[
+                            "plugins",
+                            "scaffold",
+                            "<folder>",
+                            "--starter",
+                            "network_recovery",
+                        ]
+                    )
+                    if r["id"] == "outage_trace"
                     else {}
                 ),
                 requires=["reference", "candidate", "limit", "operator_review"],
@@ -324,7 +341,8 @@ def plugins(
     Use scaffold NEW_FOLDER or validate FOLDER for data-only check packs.
     Test FOLDER compares pure samples to expectations.json without creating a receipt.
     Compare FOLDER --bundle-file PREVIOUS detects changes to the reviewed rules.
-    Choose --starter METHOD, delivery_sequence or delivery_consumers for scaffold.
+    Use --starter METHOD, delivery_sequence, delivery_consumers, delivery_join
+    or network_recovery for scaffold. Network rehearsal requires a reviewed run.
     Review FOLDER [--bundle-file PREVIOUS] checks portability, examples and contract changes.
     Bundle FOLDER --bundle-file NEW_FILE exports rules.
     Import NEW_FOLDER --bundle-file FILE previews. Verify rules before adding --digest.

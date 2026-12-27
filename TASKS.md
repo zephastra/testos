@@ -6,6 +6,9 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7 / P9 · [分支基线、子目录接入、独立配置草案、跨系统前置步骤、失败复用和 Git 选测](docs/implementation-status.md#w4-continuous)。仅验已绑定项目与本机隔离服务。
+- [x] W4.P7 / W4.EXT · [回环 TCP 故障、规则包样例、镜像审计、累计慢窗口和多路线仿真](docs/implementation-status.md#w4-continuous)。未对客户系统注入故障，未上线新包。24 小时实跑、真实三端交接与独立试用仍待验。
+
 - [x] W4.P3 / P5 / P7 / P9 · [本地分支归档、候选依赖、独立预期生成、双步骤顺序和跨包失败提示](docs/implementation-status.md#w4-sequence)。仅验临时隔离服务和本机助手协议。
 - [x] W4.P7、W4.EXT · [并发重放演练、长测失败分段、纯规则包审核与分发](docs/implementation-status.md#w4-sequence)。未上线或发布新安装包。
 

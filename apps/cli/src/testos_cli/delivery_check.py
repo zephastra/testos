@@ -41,11 +41,21 @@ class Contract(Data):
     consumers: list[Broker] = Field(default_factory=list, max_length=2)
     ordered: bool = False
     sequential: bool = False
+    precedence: list[list[int]] = Field(default_factory=list, max_length=128)
 
     @model_validator(mode="after")
     def distinct(self) -> Contract:
         if len(set(self.consumers)) != len(self.consumers) or (self.ordered and not self.consumers):
             raise ValueError("Invalid consumer contract")
+        if self.precedence and (
+            self.sequential
+            or len({tuple(pair) for pair in self.precedence}) != len(self.precedence)
+            or any(
+                len(pair) != 2 or not 1 <= pair[0] < pair[1] <= len(self.operations)
+                for pair in self.precedence
+            )
+        ):
+            raise ValueError("Use unique forward step pairs or sequential mode")
         if self.sequential and len(self.operations) < 2:
             raise ValueError("Sequential checks need two or more steps")
         if len(set(self.retained)) != len(self.retained):
@@ -140,14 +150,21 @@ def sequence(contract: Contract, observed: Observation) -> Row:
     times = list(spans.values())
     overlap = []
     unknown = []
-    for step, (prior, following) in enumerate(zip(times[:-1], times[1:], strict=True), 2):
+    edges = contract.precedence or [[i, i + 1] for i in range(1, len(times))]
+    for step, (left, right) in enumerate(edges, 1 if contract.precedence else 2):
+        prior, following = times[left - 1], times[right - 1]
         if len(prior) != len(SOURCES) or len(following) != len(SOURCES):
             unknown.append(step)
         elif max(prior) > min(following):
             overlap.append(step)
         elif max(prior) == min(following):
             unknown.append(step)
-    return dict(transitions=len(times) - 1, early=overlap, unresolved=unknown)
+    return dict(
+        transitions=len(edges),
+        early=overlap,
+        unresolved=unknown,
+        **(dict(edges=edges) if contract.precedence else {}),
+    )
 
 
 def observe(reference: Row, candidate: Row, limit: int) -> Row:
@@ -170,7 +187,11 @@ def observe(reference: Row, candidate: Row, limit: int) -> Row:
     }
     counters = {k: v.model_dump() for k, v in observed.retained.items()}
     return dict(
-        **(dict(sequence=sequence(contract, observed)) if contract.sequential else {}),
+        **(
+            dict(sequence=sequence(contract, observed))
+            if contract.sequential or contract.precedence
+            else {}
+        ),
         **(dict(retained=counters) if counters else {}),
         **(dict(consumers=consumers) if consumers else {}),
         complete=all(r["complete"] for r in (*results.values(), *consumers.values()))
@@ -231,14 +252,31 @@ def verdict(facts: Row) -> str:
         return "BLOCK"
     if "sequence" in facts:
         seq = facts["sequence"]
+        first, last = 2, count
+        if isinstance(seq, dict) and "edges" in seq:
+            edges = seq["edges"]
+            if (
+                not isinstance(edges, list)
+                or not 1 <= len(edges) <= 128
+                or any(
+                    not isinstance(pair, list)
+                    or len(pair) != 2
+                    or any(type(x) is not int for x in pair)
+                    or not 1 <= pair[0] < pair[1] <= count
+                    for pair in edges
+                )
+                or len({tuple(pair) for pair in edges}) != len(edges)
+            ):
+                return "INCONCLUSIVE"
+            first, last = 1, len(edges)
         if (
             not isinstance(seq, dict)
             or type(seq.get("transitions")) is not int
-            or seq["transitions"] != count - 1
+            or seq["transitions"] != last - first + 1
             or count < 2
             or any(
                 not isinstance(seq.get(k), list)
-                or any(type(i) is not int or not 2 <= i <= count for i in seq[k])
+                or any(type(i) is not int or not first <= i <= last for i in seq[k])
                 for k in ("early", "unresolved")
             )
         ):

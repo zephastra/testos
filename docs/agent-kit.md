@@ -1,5 +1,31 @@
 # 用 Codex、WorkBuddy 或 OpenClaw 调用 TestOS
 
+## 从工作目录继续测试
+
+首次在可信项目根目录执行 `testos assist --project . --describe` 建立本机连接。之后在同一仓库的项目子目录运行以下命令。助手仅在操作员另行批准后使用计划摘要执行。每次执行消耗一次授权。
+
+```sh
+testos assist --resume --describe
+testos assist --resume
+# 操作员回到项目根目录，在独立终端执行 testos review-next --project .
+testos assist --resume --plan-pin <已批准计划摘要> --revision <完整HEAD提交ID>
+# 如果收到 BLOCK，修复实现后指定原失败回执
+testos assist --resume --after-fix <失败回执摘要>
+# 再次审批并取得新摘要，按上方方式执行复测
+```
+
+`--resume` 寻找最近的用户级项目连接，在 Git 边界停止，不会创建新连接。使用命名连接的客户端沿用原启动配置。未提交的代码存在时，请先提交再使用版本约束。已有恢复要求、非当前失败或过期审批都不能自动重跑。CI 在可信的已连接项目根目录用 `testos ci-check --project . --base <基线提交ID> --history` 查影响分析、历史失败和已复核的修复回执。建议只用于选测，命令本身不执行测试。
+
+### 组合独立步骤
+
+助手检查项目时可见常见 Compose 镜像线索。已配置独立预期时，`guide.delivery_setup.draft` 提供草案编号和规模。操作员可在根目录用 `testos delivery-plan --project . --from-profiles` 查看实际规则。草案编号无法用于审批。根据业务要求显式加入 `--precedence '[[1,3],[2,3]]'` 可允许第 1 和第 2 步互换，要求第 3 步在两者之后。位置从 1 开始，按预期列表计算，与业务编号无关。不能与 `--sequential` 混用。消息消费者顺序仍为独立规则。核对本地预览后以相同选项加 `--approve <预览摘要>` 写入新规则包，不会覆盖现有文件。
+
+### 扩展开发
+
+在新的本地目录使用 `testos plugins scaffold <目录> --starter delivery_join`，再运行 `testos plugins test <目录>` 检查预设乱序样例。使用 `network_recovery` 模板时，`plugins review` 只审阅结构，必须经执行审批才能启动隔离 TCP 连接。两种异常分别为提交后断开连接、确认到达晚于超时。核对重复写入、重连探针和临时数据库清理。不能指定外部地址。
+
+`sustained_trace` 支持 3–1440 组同配置、同请求数的采样。可指定 `max_slow_windows` 限制累计慢窗口数，与 `max_consecutive` 同时生效。采样数量不证明运行时长。`sweep_trace` 的 2–8 个场景可以包含带检查点、动态障碍、质量和执行延迟的路线，所有场景必须共享相同时间步数。
+
 操作员在客户端之外批准一次测试。使用可信的本地环境，保护配置和凭据目录，助手不应获得审批终端、测试基准或记录目录的写权限。另见[JSON、CSV、受限 GET 与隔离脚本](extensions.md#data-agent)。
 
 <a id="project-focus"></a>

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -49,13 +50,53 @@ def expectation(root: Path) -> tuple[list[list[int]], int, str]:
     )
 
 
-def readiness(root: Path, tools: list[str], entries: list[Row], pack: Row) -> Row:
+def compose_hints(root: Path) -> list[str]:
+    """Bounded advisory image hints only. Never resolve variables, includes or credentials."""
+    images = {
+        "postgres": "postgresql_live_projection",
+        "mysql": "mysql_live_projection",
+        "redis": "redis_observer",
+        "rabbitmq": "rabbitmq_observer",
+        "apache/kafka": "kafka_observer",
+    }
+    seen = set()
+    for name in ("compose.yaml", "compose.yml", "docker-compose.yaml", "docker-compose.yml"):
+        path = root / name
+        try:
+            if not path.is_file() or path.resolve() != path or path.is_symlink():
+                continue
+            with path.open("rb") as stream:
+                raw = stream.read(262145)
+            if len(raw) > 262144:
+                continue
+            for line in raw.decode("utf-8-sig").splitlines():
+                match = re.fullmatch(
+                    r"""\s+image:\s+['"]?([a-z/]+)(?::[\w.-]+)?['"]?\s*(?:#.*)?""", line
+                )
+                if match and match[1] in images:
+                    seen.add(images[match[1]])
+        except (OSError, UnicodeError, RuntimeError):
+            continue
+    return sorted(seen)
+
+
+def document(ref: Contract) -> Row:
+    rule = dict(method="delivery_trace", limit=0, reference=ref.model_dump(exclude_defaults=True))
+    doc = dict(format="testos-checks/1", checks=[rule])
+    CheckPack.model_validate(doc)
+    return doc
+
+
+def readiness(
+    root: Path, tools: list[str], entries: list[Row], pack: Row, *, link_pin: str = ""
+) -> Row:
     """Only describe registered observers and already-bound profiles."""
     table = {e["id"]: e for e in entries if e["kind"] == "observer"}
     selected = [c["index"] for c in pack.get("checks", []) if c["method"] == "delivery_trace"]
     sql = [key for key in HINTS if key.endswith("_projection")]
     active = [key for key in sql if table.get(key, {}).get("configured")]
-    proposed = [key for key in sql if HINTS[key].intersection(tools)]
+    images = compose_hints(root)
+    proposed = [key for key in sql if HINTS[key].intersection(tools) or key in images]
     chosen = active or proposed
     systems = []
     missing: list[str] = []
@@ -65,12 +106,13 @@ def readiness(root: Path, tools: list[str], entries: list[Row], pack: Row) -> Ro
         entry = table.get(key)
         hints = sorted(dependencies.intersection(tools))
         if not entry or not (
-            entry["configured"] or hints or (selected and key == "redis_observer")
+            entry["configured"] or hints or key in images or (selected and key == "redis_observer")
         ):
             continue
         systems.append(
             dict(
                 observer=key,
+                compose_hint=key in images,
                 hints=hints,
                 configured=entry["configured"],
                 installation=entry["installation"],
@@ -94,10 +136,24 @@ def readiness(root: Path, tools: list[str], entries: list[Row], pack: Row) -> Ro
         except ERRORS:
             missing.append("review_two_sql_projections")
     reuse = False
+    preview: Row = {}
     if not selected and "delivery-plan" in missing:
         try:
-            expectation(root)
+            rows, deadline, source = expectation(root)
+            ref = Contract.model_validate(
+                dict(operations=[dict(op=i, value=v) for i, v in rows], deadline_ms=deadline)
+            )
             reuse = True
+            if link_pin:
+                preview = dict(
+                    method="delivery_trace",
+                    operations=len(rows),
+                    review="delivery-plan --project . --from-profiles",
+                    execution="NOT_RUN",
+                    draft_id=fingerprint(["draft/1", link_pin, document(ref), source]),
+                    options=["sequential", "precedence"] if len(rows) > 1 else [],
+                    excludes=["consumer_exports", "retained_counts", "ordering"],
+                )
         except ERRORS:
             pass
     rules = []
@@ -118,6 +174,7 @@ def readiness(root: Path, tools: list[str], entries: list[Row], pack: Row) -> Ro
             missing.append("review_existing_pack")
     return dict(
         observers=systems,
+        draft=preview,
         reusable_expectations=reuse,
         checks=rules,
         missing=missing,
@@ -130,24 +187,33 @@ def readiness(root: Path, tools: list[str], entries: list[Row], pack: Row) -> Ro
 
 
 def delivery_plan(
-    connection: Path = typer.Option(..., "--connection"),
+    connection: Path | None = typer.Option(None, "--connection"),
+    project: Path | None = None,
     operations: str = typer.Option("", help="Public synthetic [id,value] pairs as JSON"),
     deadline_ms: int | None = typer.Option(None, min=1000, max=10000),
     from_profiles: bool = False,
     sequential: bool = False,
+    precedence: str = typer.Option("", help="JSON pairs of 1-based step positions"),
     retained: str = "",
     consumers: str = "",
     ordered: bool = False,
     approve: str = "",
 ) -> None:
     """Preview a new standalone rule from independent expectations. Never overwrite a pack."""
-    from .connection import operator
+    from .connection import selected
 
     try:
-        link = operator(connection)
+        if not connection and not project:
+            raise ValueError("Specify a linked project or connection")
+        link = selected(connection, project)
         root = link.bound_project()
         target = root / check_pack.NAME
-        if target.exists() or target.is_symlink() or len(operations) > 1024:
+        if (
+            target.exists()
+            or target.is_symlink()
+            or len(operations) > 1024
+            or len(precedence) > 4096
+        ):
             raise ValueError("Use a fresh pack")
         source = None
         if from_profiles:
@@ -167,16 +233,13 @@ def delivery_plan(
                 operations=[dict(op=i, value=v) for i, v in rows],
                 deadline_ms=deadline_ms,
                 sequential=sequential,
+                precedence=json.loads(precedence) if precedence else [],
                 retained=retained.split(",") if retained else [],
                 consumers=consumers.split(",") if consumers else [],
                 ordered=ordered,
             )
         )
-        rule = dict(
-            method="delivery_trace", limit=0, reference=ref.model_dump(exclude_defaults=True)
-        )
-        doc = dict(format="testos-checks/1", checks=[rule])
-        CheckPack.model_validate(doc)
+        doc = document(ref)
         pin = fingerprint([link.pin, str(target), doc, source])
         if approve:
             if approve != pin:
@@ -187,6 +250,11 @@ def delivery_plan(
                 dict(
                     status="CREATED" if approve else "PREVIEW",
                     digest=pin,
+                    **(
+                        dict(draft_id=fingerprint(["draft/1", link.pin, doc, source]))
+                        if source
+                        else {}
+                    ),
                     destination=str(target),
                     plan=doc,
                     execution="NOT_RUN",
