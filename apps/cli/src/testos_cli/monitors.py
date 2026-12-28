@@ -31,12 +31,22 @@ class SocketProfile(Strict):
     fields: dict[str, local_api.Kind]
     bounds: dict[str, local_api.Bound] = Field(default_factory=dict)
 
+    connections: int = Field(default=1, ge=1, le=3)
+    messages_per_connection: int = Field(default=1, ge=1, le=8)
+    sequence_field: str | None = None
+
     def contract(self) -> local_api.Get:
         return local_api.Get(path=self.path, fields=self.fields, bounds=self.bounds)
 
     @model_validator(mode="after")
     def validate_event(self) -> Self:
         self.contract()
+        if self.sequence_field is not None and (
+            "." in self.sequence_field
+            or self.fields.get(self.sequence_field) != "integer"
+            or self.connections * self.messages_per_connection < 2
+        ):
+            raise ValueError("Sequence checks require a declared integer and multiple messages")
         return self
 
 
@@ -63,6 +73,14 @@ class ContainerProfile(Strict):
     running: bool
     max_restarts: int = Field(ge=0, le=10000)
     health: Literal["healthy", "unhealthy", "starting"] | None = None
+    oom_killed: bool | None = None
+    exit_code: int | None = Field(default=None, ge=0, le=255)
+
+    @model_validator(mode="after")
+    def validate_exit(self) -> Self:
+        if self.running and self.exit_code is not None:
+            raise ValueError("Exit code only applies to an exited container")
+        return self
 
 
 Config = SocketProfile | MongoProfile | ContainerProfile
@@ -144,16 +162,18 @@ def proposal(root: Path, mode: Mode) -> tuple[Row, Row]:
     ), dict(format="agent-plan/8", monitor=mode)
 
 
-def first_event(cfg: SocketProfile) -> bytes:
+def stream_events(cfg: SocketProfile, deadline: float, budget: int) -> tuple[list[bytes], int]:
     from wsproto import ConnectionType, WSConnection, events
 
     host = f"127.0.0.1:{cfg.port}"
     protocol = WSConnection(ConnectionType.CLIENT)
-    deadline = time.monotonic() + 4
+    messages = []
     payload = bytearray()
     accepted = False
-    budget = 65536
-    with socket.create_connection(("127.0.0.1", cfg.port), timeout=3) as sock:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0 or budget <= 0:
+        raise ValueError("Observation budget exhausted")
+    with socket.create_connection(("127.0.0.1", cfg.port), timeout=min(3, remaining)) as sock:
         sock.sendall(protocol.send(events.Request(host=host, target=cfg.path)))
         while budget and time.monotonic() < deadline:
             sock.settimeout(max(0.001, deadline - time.monotonic()))
@@ -168,7 +188,10 @@ def first_event(cfg: SocketProfile) -> bytes:
                 elif accepted and isinstance(event, events.TextMessage):
                     payload.extend(event.data.encode("utf8"))
                     if event.message_finished:
-                        return bytes(payload)
+                        messages.append(bytes(payload))
+                        payload.clear()
+                        if len(messages) == cfg.messages_per_connection:
+                            return messages, budget
                 elif accepted and isinstance(event, events.Ping):
                     sock.sendall(protocol.send(event.response()))
                 else:
@@ -177,16 +200,33 @@ def first_event(cfg: SocketProfile) -> bytes:
 
 
 def websocket(cfg: SocketProfile) -> tuple[Row, list[str]]:
-    payload = first_event(cfg)
-    try:
-        data = local_api.decode(payload)
-    except (ValueError, RecursionError):
-        return dict(messages=1), ["json_object"]
-    errors = local_api.mismatches(cfg.contract(), data, {})
+    deadline = time.monotonic() + 4
+    budget = 65536
     fields = sorted(cfg.fields)
-    return dict(messages=1, fields=len(fields)), [
-        f"{rule}:{fields.index(key) + 1}" for rule, key in (error.split(":", 1) for error in errors)
-    ]
+    previous = None
+    errors = []
+    count = 0
+    contract = cfg.contract()
+    for _ in range(cfg.connections):
+        messages, budget = stream_events(cfg, deadline, budget)
+        for payload in messages:
+            count += 1
+            prefix = f"event_{count}:" if cfg.connections * cfg.messages_per_connection > 1 else ""
+            try:
+                data = local_api.decode(payload)
+            except (ValueError, RecursionError):
+                errors.append(prefix + "json_object")
+                continue
+            for error in local_api.mismatches(contract, data, {}):
+                rule, key = error.split(":", 1)
+                errors.append(f"{prefix}{rule}:{fields.index(key) + 1}")
+            if cfg.sequence_field:
+                current = data.get(cfg.sequence_field)
+                if type(current) is int:
+                    if previous is not None and current != previous + 1:
+                        errors.append(prefix + "sequence")
+                    previous = current
+    return dict(messages=count, fields=len(fields), connections=cfg.connections), errors
 
 
 def mongodb(cfg: MongoProfile) -> tuple[Row, list[str]]:
@@ -239,6 +279,10 @@ def docker(cfg: ContainerProfile) -> tuple[Row, list[str]]:
             data = local_api.decode(bytes(buf))
     finally:
         client.close()
+    return container_state(cfg, data)
+
+
+def container_state(cfg: ContainerProfile, data: Row) -> tuple[Row, list[str]]:
     if data["Id"] != cfg.container:
         raise ValueError("Container changed")
     state = data["State"]
@@ -252,6 +296,20 @@ def docker(cfg: ContainerProfile) -> tuple[Row, list[str]]:
         failures.append("running")
     if restarts > cfg.max_restarts:
         failures.append("restarts")
+    if cfg.oom_killed is not None:
+        oom = state["OOMKilled"]
+        if type(oom) is not bool:
+            raise ValueError("Missing memory state")
+        observed.update(oom_killed=oom)
+        if oom != cfg.oom_killed:
+            failures.append("oom_killed")
+    if cfg.exit_code is not None:
+        code = state["ExitCode"]
+        if type(code) is not int or state.get("Status") != "exited":
+            raise ValueError("Missing exit evidence")
+        observed.update(exit_code=code)
+        if code != cfg.exit_code:
+            failures.append("exit_code")
     if cfg.health:
         health = state["Health"]["Status"]
         if health not in {"healthy", "unhealthy", "starting"}:

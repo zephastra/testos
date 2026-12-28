@@ -43,16 +43,23 @@ async function json(path: string, signal: AbortSignal) {
     new TextDecoder("utf-8", { fatal: true }).decode(buf.subarray(0, offset)),
   );
 }
+// A damaged download must not erase the last verified catalog sequence.
+async function cached(raw: string | null) {
+  if (raw === null) return;
+  ensure(raw.length > 0 && raw.length <= 1100000, "Invalid cached index");
+  const value = JSON.parse(raw);
+  const index = await directory(value.index);
+  const bundles: unknown[] = Array.isArray(value.bundles) ? value.bundles : [];
+  return { index, bundles };
+}
 export async function loadMarket(): Promise<Market | undefined> {
   try {
-    const raw = localStorage.getItem(key);
-    if (!raw || raw.length > 1100000) return;
-    const value = JSON.parse(raw);
-    const index = await directory(value.index);
+    const data = await cached(localStorage.getItem(key));
+    if (!data) return;
     const bundles = await Promise.all(
-      index.packages.map((p, i) => published(value.bundles[i], p)),
+      data.index.packages.map((p, i) => published(data.bundles[i], p)),
     );
-    return { index, bundles };
+    return { index: data.index, bundles };
   } catch {
     return;
   }
@@ -63,23 +70,28 @@ export async function refreshMarket(): Promise<Market> {
   try {
     const index = await directory(await json("index.json", abort.signal));
     // Reuse only packages whose publisher signature and catalog binding were verified.
-    const cache = await loadMarket();
+    const cache = await cached(localStorage.getItem(key));
     if (cache) catalogChanges(cache.index, index);
     const bundles = await Promise.all(
       index.packages.map(async (p) => {
-        const existing = cache?.bundles.find(
-          (b) => b.manifest.id === p.id && b.manifest.version === p.version,
-        );
-        if (existing) {
-          ensure(existing.sha256 === p.sha256, "Version changed");
-          return existing;
+        if (cache) {
+          const i = cache.index.packages.findIndex(
+            (b) => b.id === p.id && b.version === p.version,
+          );
+          if (i >= 0) {
+            try {
+              return await published(cache.bundles[i], p);
+            } catch {
+              // Fetch only the damaged package and verify against the new entry.
+            }
+          }
         }
         return published(await json(packagePath(p), abort.signal), p);
       }),
     );
     const commit = async () => {
       const raw = localStorage.getItem(key);
-      const old = await loadMarket();
+      const old = await cached(raw);
       if (old) catalogChanges(old.index, index);
       ensure(!abort.signal.aborted && raw === localStorage.getItem(key));
       const encoded = JSON.stringify({ index, bundles });

@@ -18,29 +18,48 @@ async function market() {
   const fs = require("node:fs");
   const files = name => fs.readFileSync(path.resolve(__dirname,"../../registry", name),"utf8");
   const store = new Map();
-  globalThis.localStorage={getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)};
-  let failure="";
+  Object.defineProperty(globalThis,"localStorage",{configurable:true,writable:true,value:{
+    getItem:k=>store.get(k)??null,setItem:(k,v)=>store.set(k,v)
+  }});
+  let failure="", downloads=0;
   globalThis.fetch=async (url,opts)=>{
     assert.equal(opts.credentials,"omit");
     assert.equal(opts.redirect,"error");
     const base="https://testos.zephastra.com/registry/";
     assert.ok(url.startsWith(base));
     const file=url.slice(base.length);
+    if(file!=="index.json")downloads++;
     if(failure==="offline")throw Error("offline");
     const data=files(file==="index.json"?(failure==="old"?"releases/1.json":"releases/2.json"):file);
     return Response.json(failure==="big"?"a".repeat(40000):
-      JSON.parse(failure==="changed"?data.replace("Browser Toolkit","Wrong name"):data));
+      JSON.parse(failure==="changed"?data.replace('"sequence":2','"sequence":99'):
+        failure==="package"?data.replace("Browser Toolkit","Wrong name"):data));
   };
   const release = await sdk.refreshMarket();
   const browser = release.bundles.find(p=>p.manifest.id==="testos.browser");
   const slots=sdk.update([],browser,"install");
   assert.equal((await sdk.readSlots(JSON.stringify(slots)))[0].current.sha256,browser.sha256);
   for(failure of ["offline","old","big","changed"]){
-    await assert.rejects(sdk.refreshMarket());
+    await assert.rejects(sdk.refreshMarket(),undefined,failure);
     assert.deepEqual(await sdk.loadMarket(),release);
   }
   store.set("testos.market.1",JSON.stringify(release).replace("Browser Toolkit","Corrupt"));
   assert.equal(await sdk.loadMarket(),undefined);
+  failure="package";
+  const corrupt=store.get("testos.market.1");
+  await assert.rejects(sdk.refreshMarket());
+  assert.equal(store.get("testos.market.1"),corrupt);
+  failure="old";
+  await assert.rejects(sdk.refreshMarket(),/Stale index/);
+  failure="";
+  downloads=0;
+  assert.deepEqual(await sdk.refreshMarket(),release);
+  assert.equal(downloads,1);
+  assert.deepEqual(await sdk.loadMarket(),release);
+  store.set("testos.market.1",JSON.stringify({...release,index:{...release.index,sequence:99}}));
+  await assert.rejects(sdk.refreshMarket());
+  assert.equal(await sdk.loadMarket(),undefined);
+  assert.equal((await sdk.readSlots(JSON.stringify(slots)))[0].current.sha256,browser.sha256);
   console.log("Registry cache, interrupted refresh, stale index and damaged packages OK");
 }
 async function check() {

@@ -214,7 +214,12 @@ def show_scope(review: Row, details: bool) -> None:
         cfg_monitor = monitors.configured(Path(review["project"]), mode)
         if fingerprint(cfg_monitor.model_dump()) != review["pins"][mode]["profile"]:
             raise ValueError("Monitor changed")
-        typer.echo("仅限一次本机观察。请核对目标、隔离环境及独立预期。")
+        typer.echo("仅限本次本机观察。请核对目标、隔离环境及独立预期。")
+        if isinstance(cfg_monitor, monitors.SocketProfile):
+            typer.echo(
+                f"最多连接 {cfg_monitor.connections} 次，"
+                f"每次读取 {cfg_monitor.messages_per_connection} 条，合计限 4 秒和 64 KiB。"
+            )
         typer.echo(cfg_monitor.model_dump_json(exclude_none=True))
     elif mode := spec.get("broker"):
         from . import brokers

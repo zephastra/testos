@@ -34,8 +34,9 @@ def feed():
             if body is None:
                 return
             payload = protocol.send(events.AcceptConnection())
-            payload += protocol.send(events.TextMessage(data=body[:3], message_finished=False))
-            payload += protocol.send(events.TextMessage(data=body[3:]))
+            for chunk in body if isinstance(body, list) else [body]:
+                payload += protocol.send(events.TextMessage(data=chunk[:3], message_finished=False))
+                payload += protocol.send(events.TextMessage(data=chunk[3:]))
             self.request.sendall(payload)
 
     with socketserver.TCPServer(("127.0.0.1", 0), Handler) as server:
@@ -46,6 +47,48 @@ def feed():
         finally:
             server.shutdown()
             thread.join(2)
+
+
+def test_exit_and_memory_evidence():
+    profile = monitors.ContainerProfile(
+        mode="docker",
+        container="a" * 64,
+        running=False,
+        max_restarts=0,
+        oom_killed=False,
+        exit_code=0,
+    )
+    state = dict(Running=False, Status="exited", OOMKilled=True, ExitCode=137)
+    data = dict(Id="a" * 64, State=state, RestartCount=1)
+    assert monitors.container_state(profile, data)[1] == ["restarts", "oom_killed", "exit_code"]
+    state.update(ExitCode=0, OOMKilled=False)
+    data.update(RestartCount=0)
+    assert monitors.container_state(profile, data)[1] == []
+    state.update(ExitCode=False)
+    with pytest.raises(ValueError):
+        monitors.container_state(profile, data)
+
+
+def test_reconnect_and_order():
+    with feed() as (port, queue):
+        cfg = monitors.SocketProfile(
+            mode="websocket",
+            port=port,
+            path="/events",
+            fields={"n": "integer"},
+            connections=2,
+            messages_per_connection=2,
+            sequence_field="n",
+        )
+        for number, failure in [(3, []), (2, ["event_3:sequence"]), (5, ["event_3:sequence"])]:
+            queue.extend(
+                [['{"n":1}', '{"n":2}'], [json.dumps({"n": i}) for i in (number, number + 1)]]
+            )
+            facts, errors = monitors.websocket(cfg)
+            assert errors == failure and facts["connections"] == 2 and facts["messages"] == 4
+        queue.extend([['{"n":1}', '{"n":2}'], None])
+        with pytest.raises(ValueError):
+            monitors.websocket(cfg)
 
 
 def test_websocket_agent_and_recheck(tmp_path, monkeypatch):
