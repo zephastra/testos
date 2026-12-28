@@ -104,6 +104,30 @@ def trace_findings(facts: Row) -> Row:
             if not issues["sequence"]:
                 del issues["sequence"]
         detail: Row = {}
+        summaries = {name: facts["sources"].get(name, {}) for name in SOURCES}
+        summaries.update(
+            {
+                name + "_consumer": log
+                for name, log in facts.get("consumers", {}).items()
+                if name in ("rabbitmq", "kafka")
+            }
+        )
+        for source, summary in summaries.items():
+            positions = summary.get("positions")
+            if not isinstance(positions, dict):
+                continue
+            for key in issues.get(source, []):
+                steps = positions.get(key)
+                if (
+                    key in (*VIOLATIONS, *CONSUMER_ERRORS)
+                    and key != "unexpected"
+                    and isinstance(steps, list)
+                    and steps
+                    and len(steps) <= facts["operations"]
+                    and all(type(i) is int and 1 <= i <= facts["operations"] for i in steps)
+                    and steps == sorted(set(steps))
+                ):
+                    detail.setdefault("positions", {}).setdefault(source, {})[key] = steps
         if "sequence" in issues and "edges" in facts["sequence"]:
             seq = facts["sequence"]
             detail["dependencies"] = {
@@ -124,6 +148,8 @@ def trace_findings(facts: Row) -> Row:
 
 def explain(report: Row) -> Row:
     """Only refer to approved stage and assertion positions, never raw input values."""
+    from .monitors import is_monitor
+
     if report["gate"] == "PASS":
         return dict(category="approved_checks_passed", unrun=[])
     stages = report.get("stages", [])
@@ -133,7 +159,7 @@ def explain(report: Row) -> Row:
         if stage["gate"] in ("PASS", "NOT_RUN"):
             continue
         detail: Row = dict(method=kind, category="incomplete_evidence", unrun=unrun)
-        if kind in ("websocket", "grpc", "mongodb", "docker"):
+        if is_monitor(kind):
             detail.update(reason=stage["reason"], failed_limits=stage["failed_limits"])
             if stage["gate"] == "BLOCK":
                 detail["category"] = "observation_mismatch"
@@ -470,7 +496,7 @@ class Connection:
             ),
         )
 
-    def inspect_project(self) -> Row:
+    def inspect_project(self, brief: bool = False) -> Row:
         from .agent_memory import review
 
         project = self.bound_project()
@@ -507,12 +533,14 @@ class Connection:
             regressions=memory["regressions"][-5:],
             total_regressions=len(memory["regressions"]),
         )
-        from .agent_guide import focus
+        from .agent_guide import compact, focus
 
         current = self.active()
         inventory["focus"] = focus(
             inventory, current.status()["state"] if current else "NEEDS_APPROVAL"
         )
+        if brief:
+            return compact(inventory)
         candidates = []
         if (project / "testos.json").is_file():
             candidates.append("review_local_plan")

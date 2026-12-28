@@ -129,6 +129,13 @@ def location(report: Row) -> Row:
         ]
     if "failed_checks" in report:
         output["checks"] = report["failed_checks"][:32]
+    delivery = [
+        {k: item[k] for k in ("index", "sources", "positions", "dependencies") if k in item}
+        for item in detail.get("details", [detail])
+        if item.get("method") == "delivery"
+    ]
+    if delivery:
+        output["delivery"] = delivery
     for stage in report.get("stages", []):
         if stage["gate"] != "BLOCK":
             continue

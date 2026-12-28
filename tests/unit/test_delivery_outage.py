@@ -5,7 +5,7 @@ from test_agent_review import review, suggest
 from test_check_pack import choice, invoke
 from test_check_pack import link as link
 from test_project_checks import evaluate
-from testos_cli import agent_relay, check_pack, outage_check, pack_author
+from testos_cli import agent_memory, agent_relay, check_pack, connection, outage_check, pack_author
 
 
 @pytest.mark.parametrize("source", ["database", "message", "cache", "worker"])
@@ -30,6 +30,11 @@ def test_delivery(source):
     }.items():
         gate, facts = check(events=events)
         assert gate == "BLOCK" and facts["sources"][source][name] == 1
+        positions = connection.trace_findings(facts)["positions"][source]
+        if name == "unexpected":
+            assert positions == {"lost": [1]}
+        else:
+            assert positions[name] == [1]
         assert '"value"' not in json.dumps(facts)
     assert check(events=[dict(event, at_ms=100)])[0] == "PASS"
     for params in [
@@ -52,6 +57,30 @@ def test_correlated_ids_not_totals():
         )
     gate, facts = evaluate("delivery", rule["reference"], data)
     assert gate == "BLOCK" and facts["sources"]["cache"]["mismatch"] == 2
+    assert connection.trace_findings(facts)["positions"] == {"cache": {"mismatch": [1, 2]}}
+
+
+def test_distinct_delivery_steps_are_not_recurrences():
+    rule, data = pack_author.example("delivery_trace")
+    rule["reference"]["operations"].append(dict(op=97531, value=17))
+    for stream in data.values():
+        stream["events"][0]["value"] = 17
+        stream["events"].append(dict(op=97531, value=17, at_ms=30, success=True))
+    runs = []
+    for i, (source, index) in enumerate([("cache", 0), ("cache", 1), ("worker", 0), ("cache", 0)]):
+        event = data[source]["events"][index]
+        event["value"] = 84321
+        gate, facts = evaluate("delivery", rule["reference"], data)
+        event["value"] = 17
+        report = dict(gate=gate, failed_checks=[1], pack=[dict(index=1, gate=gate, facts=facts)])
+        location = agent_memory.location(report)
+        assert location["delivery"][0]["positions"] == {source: {"mismatch": [index + 1]}}
+        assert not any(s in json.dumps(location) for s in ("97531", "84321"))
+        runs.append(dict(gate=gate, receipt=str(i), rules="fixed", location=location))
+    groups = agent_memory.failure_patterns(runs, [dict(failure="0", verified_retest="ok")])
+    assert len(groups) == 3 and groups[0]["reopened"] == 1 and groups[0]["latest"] == "3"
+    facts["sources"]["cache"].pop("positions")
+    assert "positions" not in connection.trace_findings(facts)
 
 
 def test_author_tools(link, tmp_path):
@@ -118,6 +147,7 @@ def test_approved_recovery(link, monkeypatch, tmp_path):
     assert result["failed_checks"] == [1, 2]
     details = result["diagnostic"]["details"]
     assert details[0]["sources"] == {"cache": ["mismatch"]}
+    assert details[0]["positions"] == {"cache": {"mismatch": [1]}}
     assert details[1]["duplicate"] == [2, 3] and details[1]["lost"] == []
     trials = result["pack"][1]["facts"]["trials"]
     assert [r["effects"] for r in trials] == [1, 2, 2]

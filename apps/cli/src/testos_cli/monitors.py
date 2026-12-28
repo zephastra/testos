@@ -6,7 +6,7 @@ import socket
 import time
 from importlib.metadata import version
 from pathlib import Path
-from typing import Annotated, Any, Literal, Self
+from typing import Annotated, Any, Literal, Self, TypeGuard
 from uuid import uuid4
 
 import typer
@@ -27,6 +27,10 @@ DEPENDENCIES: dict[Mode, str] = {
 }
 Row = dict[str, Any]
 Name = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")]
+
+
+def is_monitor(objective: str) -> TypeGuard[Mode]:
+    return objective in DEPENDENCIES
 
 
 class SocketProfile(Strict):

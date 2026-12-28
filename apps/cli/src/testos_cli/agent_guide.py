@@ -281,6 +281,37 @@ def focus(info: Row, state: str) -> Row:
     )
 
 
+def compact(info: Row) -> Row:
+    """Project one verified discovery into a first-turn view without re-ranking actions."""
+    guide = info["guide"]
+    history = info["history"]
+    recent = history["recent"]
+    actions = guide["actions"]
+    return dict(
+        format="agent-brief/1",
+        focus={k: v for k, v in info["focus"].items() if k != "regression_review"},
+        guide=dict(
+            actions=actions[:8],
+            total_actions=len(actions),
+            questions=guide["questions"],
+        ),
+        history=dict(
+            latest={k: recent[-1][k] for k in ("receipt", "parent", "gate")} if recent else None,
+            recurring=[
+                {
+                    k: p[k]
+                    for k in ("id", "latest", "occurrences", "reopened", "latest_verified_retest")
+                }
+                for p in history["failure_patterns"]
+                if p["reopened"]
+            ][:3],
+        ),
+        full_view="Omit brief or use assist --describe for all choices, checks and recipes.",
+        execution="NOT_RUN",
+        release="UNDECIDED",
+    )
+
+
 def reuse(link: Connection, asset: str | None) -> tuple[Row, agent_kit.Session]:
     from .agent_memory import load_entry, review
 

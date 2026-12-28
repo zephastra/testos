@@ -91,51 +91,57 @@ class Observation(Data):
     consumers: dict[Broker, Consumption] = Field(default_factory=dict)
 
 
-def measure(expected: dict[int, int], window: Window, deadline: int) -> Row:
-    seen: set[int] = set()
-    counts = dict.fromkeys(VIOLATIONS, 0)
-    for event in window.events:
-        counts["duplicate"] += int(event.op in seen)
-        seen.add(event.op)
-        if event.op not in expected:
-            counts["unexpected"] += 1
-        else:
-            counts["mismatch"] += int(event.value != expected[event.op])
-        counts["failed"] += int(not event.success)
-        counts["late"] += int(event.at_ms > deadline)
-    complete = window.closed and window.until_ms >= deadline
-    return dict(
-        complete=complete,
-        observed=len(window.events),
-        **dict(counts, lost=len(expected.keys() - seen) if complete else None),
-    )
-
-
 CONSUMER_ERRORS = ("lost", "duplicate", "unexpected", "mismatch", "out_of_order")
 
 
-def consumer_facts(expected: dict[int, int], log: Consumption, ordered: bool) -> Row:
-    # Count inversions in the first appearances of known IDs, ignoring duplicates.
-    rank = {key: i for i, key in enumerate(expected)}
+def measure(
+    expected: dict[int, int], log: Window | Consumption, deadline: int, *, ordered: bool = False
+) -> Row:
+    """Count every occurrence, but locate each affected approved operation only once."""
+    rank = {key: i for i, key in enumerate(expected, 1)}
     seen: set[int] = set()
-    high = -1
-    counts = dict.fromkeys(CONSUMER_ERRORS, 0)
+    high = 0
+    counts = dict.fromkeys(VIOLATIONS if isinstance(log, Window) else CONSUMER_ERRORS, 0)
+    positions: dict[str, set[int]] = {}
+
+    def flag(problem: str, op: int) -> None:
+        counts[problem] += 1
+        if op in rank:
+            positions.setdefault(problem, set()).add(rank[op])
+
     for e in log.events:
-        counts["duplicate"] += int(e.op in seen)
+        if e.op in seen:
+            flag("duplicate", e.op)
         if e.op not in expected:
-            counts["unexpected"] += 1
+            flag("unexpected", e.op)
         else:
-            counts["mismatch"] += int(expected[e.op] != e.value)
+            if expected[e.op] != e.value:
+                flag("mismatch", e.op)
             if ordered and e.op not in seen:
-                counts["out_of_order"] += int(rank[e.op] < high)
+                if rank[e.op] < high:
+                    flag("out_of_order", e.op)
                 high = max(high, rank[e.op])
+        if isinstance(e, Event):
+            if not e.success:
+                flag("failed", e.op)
+            if e.at_ms > deadline:
+                flag("late", e.op)
         seen.add(e.op)
+    complete = log.closed and (not isinstance(log, Window) or log.until_ms >= deadline)
+    if complete:
+        for op in expected.keys() - seen:
+            flag("lost", op)
     return dict(
-        complete=log.closed,
+        complete=complete,
         observed=len(log.events),
-        ordered=ordered,
-        **dict(counts, lost=len(expected.keys() - seen) if log.closed else None),
+        **(dict(ordered=ordered) if isinstance(log, Consumption) else {}),
+        **(dict(positions={k: sorted(v) for k, v in positions.items()}) if positions else {}),
+        **dict(counts, lost=counts["lost"] if complete else None),
     )
+
+
+def consumer_facts(expected: dict[int, int], log: Consumption, ordered: bool) -> Row:
+    return measure(expected, log, 0, ordered=ordered)
 
 
 def sequence(contract: Contract, observed: Observation) -> Row:

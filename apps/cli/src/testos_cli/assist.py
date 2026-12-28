@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -37,17 +38,24 @@ def propose(
     *,
     request: Row | None = None,
     describe: bool = False,
+    brief: bool = False,
     after_fix: str = "",
     pick: str = "",
 ) -> Row:
-    handlers = {
+    handlers: dict[str, Callable[..., Row]] = {
         "inspect_project": link.inspect_project,
         "propose_test_plan": link.propose_test_plan,
         "propose_retest": link.propose_retest,
         "test_result": link.result,
         "inspect_test": link.inspect,
     }
-    reads = Reads(link.root, handlers, schemas={"propose_test_plan": PROPOSAL})
+    reads = Reads(
+        link.root,
+        handlers,
+        schemas={"inspect_project": agent_kit.DISCOVERY, "propose_test_plan": PROPOSAL},
+    )
+    if brief:
+        return reads.read("inspect_project", {"brief": True})
     info = reads.read("inspect_project", {})
     guide = info["guide"]
     focus = info["focus"]
@@ -158,6 +166,9 @@ def assist(
     stdio: bool = False,
     plan_pin: str = "",
     describe: bool = False,
+    brief: bool = typer.Option(
+        False, "--brief", help="Show a short project summary without proposing or running tests."
+    ),
     request: bool = False,
     resume: bool = typer.Option(
         False, "--resume", help="Find a linked parent within this checkout."
@@ -172,7 +183,10 @@ def assist(
         if resume:
             project = discover(project)
         root = connection.project_link(project)
-        if sum(map(bool, (stdio, objective, plan_pin, describe, request, after_fix, pick))) > 1:
+        if (
+            sum(map(bool, (stdio, objective, plan_pin, describe, brief, request, after_fix, pick)))
+            > 1
+        ):
             raise ValueError("Use only one mode")
         if revision is not None and not plan_pin:
             raise ValueError("A Git revision requires a pinned plan")
@@ -195,6 +209,7 @@ def assist(
                         pick=pick,
                         request=read_request() if request else None,
                         describe=describe,
+                        brief=brief,
                     )
                 )
             )

@@ -372,13 +372,10 @@ def selection(
         or (step is not None and objective not in {"api", "web"})
     ):
         raise ValueError("Unrelated arguments")
-    if objective in ("websocket", "grpc", "mongodb", "docker"):
-        from typing import cast
+    from . import monitors
 
-        from .monitors import Mode
-        from .monitors import proposal as monitor_proposal
-
-        return monitor_proposal(root, cast(Mode, objective))
+    if monitors.is_monitor(objective):
+        return monitors.proposal(root, objective)
     if objective == "pack":
         from .check_pack import propose as pack_proposal
 

@@ -11,6 +11,32 @@ from test_check_pack import link as link
 from testos_cli import agent_memory, check_pack, connection, pack_author
 
 
+def test_brief_keeps_review_boundary_and_picks(link, monkeypatch):
+    monkeypatch.setattr(connection, "project_link", lambda project: link.root)
+    args = ["assist", "--project", link.project]
+    short = invoke(*args, "--brief")
+    full = invoke(*args, "--describe")
+    assert short["guide"]["actions"] == full["guide"]["actions"]
+    assert short["guide"]["total_actions"] == len(full["guide"]["actions"])
+    assert short["history"]["latest"] is None
+    assert short["execution"] == "NOT_RUN" and short["release"] == "UNDECIDED"
+    assert not link.active() and "draft" not in short
+    pick = short["guide"]["actions"][0]["pick"]
+    for arg in (["--describe"], ["--pick", pick], ["--request"]):
+        invoke(*args, "--brief", *arg, expected=2)
+    assert not link.active()
+    assert invoke(*args, "--pick", pick)["next"] == "review-next"
+    review(link, ["y", "y"])
+    assert invoke(*args, "--brief")["focus"]["action"] == "inspect_approval"
+    pin = invoke(*args)["approval"]["plan"]
+    failure = invoke(*args, "--plan-pin", pin, expected=1)["result"]
+    brief = invoke(*args, "--brief")
+    assert brief["history"]["latest"]["receipt"] == failure["receipt"]
+    assert brief["history"]["latest"]["gate"] == "BLOCK"
+    assert brief["focus"]["next_tool"] == "test_result"
+    assert brief["execution"] == "NOT_RUN"
+
+
 def test_assist_repair(link, monkeypatch):
     monkeypatch.setattr(connection, "project_link", lambda project: link.root)
     args = ["assist", "--project", link.project]

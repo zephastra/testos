@@ -35,6 +35,11 @@ PlanFormat = Literal[
 PLAN_FORMATS = get_args(PlanFormat)
 
 TOOL = "run_test"
+DISCOVERY: Row = {
+    "type": "object",
+    "properties": {"brief": {"type": "boolean"}},
+    "additionalProperties": False,
+}
 ERRORS = (*state_check.ERRORS, typer.BadParameter, RuntimeError)
 
 
@@ -309,11 +314,13 @@ async def serve(session: "Session | Connection", *, role: str = "", scope: str =
     handlers = {"inspect_test": session.inspect, "test_result": session.result}
     if not isinstance(session, Session):
         descriptions["inspect_project"] = (
-            "Start with focus for next action, history and affected checks. "
+            "Start with brief=true for focus, history and up to eight actions. "
+            "Omit brief for full options, evidence requirements and recipes. "
             "Select guide.actions by goal, prerequisites, cost and permissions. Pass the "
             "chosen arguments to propose_test_plan, supplying missing recipe details only "
             "from independent requirements. Check guide.pack for evidence. Never self-approve."
         )
+        schemas["inspect_project"] = DISCOVERY
         handlers["inspect_project"] = session.inspect_project
         handlers["list_capabilities"] = session.list_capabilities
         handlers["analyze_changes"] = session.analyze_changes

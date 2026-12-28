@@ -37,6 +37,7 @@ def test_same_count_different_contents():
     facts = delivery_check.observe(rule["reference"], data, 0)
     assert delivery_check.verdict(facts) == "BLOCK"
     assert connection.trace_findings(facts)["sources"] == {"kafka_consumer": ["mismatch"]}
+    assert connection.trace_findings(facts)["positions"] == {"kafka_consumer": {"mismatch": [1]}}
     logs["kafka"]["closed"] = False
     with pytest.raises(ValueError):
         live_delivery.join_consumers(payload, stats, exp)
@@ -52,6 +53,9 @@ def test_order_must_be_requested():
     )
     assert delivery_check.consumer_facts({1: 1, 2: 2}, records, False)["out_of_order"] == 0
     assert delivery_check.consumer_facts({1: 1, 2: 2}, records, True)["out_of_order"] == 1
+    assert delivery_check.consumer_facts({1: 1, 2: 2}, records, True)["positions"] == {
+        "out_of_order": [1]
+    }
 
 
 def test_minute_trend():

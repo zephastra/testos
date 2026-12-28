@@ -251,6 +251,12 @@ def test_review_from_real_stdio(service):
             ClientSession(*io) as client,
         ):
             await client.initialize()
+            brief = await client.call_tool("inspect_project", {"brief": True})
+            assert not brief.isError, brief.content[0].text
+            record = json.loads(brief.content[0].text)
+            assert record["format"] == "agent-brief/1" and record["execution"] == "NOT_RUN"
+            assert "journey" not in record["guide"]
+            assert (await client.call_tool("inspect_project", {"brief": "yes"})).isError
             answer = await client.call_tool(
                 "propose_test_plan", dict(objective="flow", operations=[1, 2, 3, 4])
             )

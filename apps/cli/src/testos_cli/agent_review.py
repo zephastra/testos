@@ -401,10 +401,14 @@ def review_next(
                 raise ValueError("Plan changed")
         preview = connection.publish(link, path, retry, None, False, source=source)
         verification = preview["verification"]
+        from .monitors import is_monitor
+
         if (
             not retry
-            and reply["objective"]
-            in ("eventual", "queue", "rabbitmq", "kafka", "websocket", "grpc", "mongodb", "docker")
+            and (
+                reply["objective"] in ("eventual", "queue", "rabbitmq", "kafka")
+                or is_monitor(reply["objective"])
+            )
             and verification["pins"][reply["objective"]] != reply["scope"]
         ):
             raise ValueError("Proposed observation changed")
