@@ -1,5 +1,18 @@
 # TestOS 实现状态
 
+<a id="w4-reviewed-run"></a>
+
+### 2026-12-27 · Phase 4 · 首次接入、批准后执行和复测记录
+
+Windows x64、Python 3.12。见[操作步骤](agent-kit.md#首次测试和本地报告)、[兼容与回退](adr/0098-reviewed-run.md)。本机证据位于 work/w130，未纳入公开仓库。审批输入由本机隔离试验脚本提供，不计作独立用户验收。
+
+- Colorama 0.4.6 安装包的 5 个上游测试文件，原版 4 通过，1 个含终端条件跳过。将颜色值 31 改为 32 后 1 个阻断，修复并核对源文件与上游一致后恢复原基线。control.json、negative.json、repaired.json 和 colorama.html 保留 INCONCLUSIVE，未登记为已验证修复。
+- [Roman 5.1 源码包](https://pypi.org/project/roman/5.1/#files) 校验摘要后取 src 下的 roman.py 和 tests.py。首次自动发现并起草，执行为 INCONCLUSIVE。测试改写命令行参数导致 TestOS 核对加载文件时目标变化。修复执行器后另建基线，原版通过。将 900 改为 910 得到 BLOCK，恢复原值并确认两个文件与上游逐字节一致，按原失败回执重新审批，复测 PASS。见 roman-control.json、roman-baseline.json、roman-fault.json、roman-repaired.json 和 roman.html。只计最后一对。两个故障均为注入，未声称发现上游真实业务缺陷。由当前助手和本机 CLI 完成，不计独立客户端自动修复。
+- 修复 Windows 深目录审计文件读写和 TCP 延迟 70 ms 在低精度时钟下被记录为 62–63 ms 的问题。保留原下限。core.xml 留存初次失败。core2、optional、physics、additional、more、physics2、engines 的 JUnit XML 按类和测试名去重共 187 项通过，含本机 Chromium、单用户短时 k6、MuJoCo 3.3.7。可运行 pytest tests/unit/test_continuous_flow.py tests/unit/test_runtime_review.py tests/unit/test_jmeter_pack.py 复核主要变更。使用本机 Chromium 复核两份历史报告的锚点、回执和横向溢出，浅色 1280、深色 375 像素。未修改桌面和 Web 页面。
+- 运行 scripts/package-desk.py 和 scripts/build-installer.ps1，在临时目录执行安装器验证与 --verify-upgrade，使用本机 alpha.4 发布 ZIP。安装、回退、卸载、保留额外文件及拒绝被修改的版本通过。scripts/check-portable-upgrade.py 往返 4 → 5 → 4 → 5，14 个文件与失败回执不变。见 install.txt、install-upgrade.txt、upgrade.jsonl、candidate/SHA256SUMS.txt。候选包未包含三个示例目录。便携包单独运行原版 Roman 通过。未实测在线升级、干净 Windows 和用户实际设置，未发布。
+- [外部 JMeter JTL 转换器](jmeter-pack.md) 只生成现有延迟核验包。每组 20 条合成记录，基线 100 ms，允许增加 10%。便携包对 125 ms 阻断、另一组不变，复测 110 ms 通过，原回执保留。见 jtl/verified.json。未启动 JMeter 或验证真实负载来源。
+- 待项目方提供陌生业务系统副本与独立预期后恢复首次接入计时。WorkBuddy 登录及 OpenClaw 模型可用后，再由实际客户端复核交接。
+
 <a id="w4-continuous"></a>
 
 ### 2026-12-27 · Phase 4 · 项目续测、并行分支与扩展复核

@@ -6,6 +6,10 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7 / P9 · [隔离开源包、首次草案、批准后执行、关联复测和离线报告](docs/implementation-status.md#w4-reviewed-run)。Windows 本机范围。保留跳过项、首轮执行器问题和恢复记录。
+- [x] W4.EXT · [alpha.5 本地候选与 JMeter 导出转换器](docs/implementation-status.md#w4-reviewed-run)。仅验证隔离安装、升级、回退和合成 JTL，未发布。
+- [ ] W4.P3 / P9 · 项目方提供已运行的陌生可恢复业务副本、授权范围及独立预期后，从空白配置计时。真实三端交接待使用者完成登录与可用模型配置。
+
 - [x] W4.P3 / P5 / P7 / P9 · [分支基线、子目录接入、独立配置草案、跨系统前置步骤、失败复用和 Git 选测](docs/implementation-status.md#w4-continuous)。仅验已绑定项目与本机隔离服务。
 - [x] W4.P7 / W4.EXT · [回环 TCP 故障、规则包样例、镜像审计、累计慢窗口和多路线仿真](docs/implementation-status.md#w4-continuous)。未对客户系统注入故障，未上线新包。24 小时实跑、真实三端交接与独立试用仍待验。
 
