@@ -1,5 +1,18 @@
 # TestOS 实现状态
 
+<a id="w4-local-alpha5"></a>
+
+### 2026-12-28 · Phase 4 · W4.P3 / P5 / P7 / P9 / EXT 本地验收
+
+Windows x64、Python 3.12、本地证据目录 `work/w132/`，不随版本分发。沿用现有审批、复测和回执协议。未上传 GitHub，未执行远端 CI，未发布。
+
+- **首次接入**。首次使用上游 pytimeparse 1.1.8 源码包，无专用适配、无新增测试。下载校验、发现、审批至首次 PASS 用时约 325 秒（cold-start.txt 至 cold-debug.log，源码校验见 source.sha256）。首次尝试遇到用户目录权限和审批状态错误，切换隔离目录后直接调用同一审核函数完成。另一个空白副本通过标准 assist / review-next --run 复核，见 stdreview.log。样本是已有测试的 Python 库，不能据此接受陌生业务系统的十分钟目标。
+- **真实 Codex**。在隔离副本将每分钟秒数改为 61。独立 pytest 为 27 失败、22 通过（oracle.log）。首轮被 TestOS 判为 INCONCLUSIVE，见 badreview.log。修复 doctest 示例结果不符的分类，异常退出或证据缺失仍不通过。新副本由真实 Codex 选择 project，读 BLOCK 后从提供的换算代码片段提出改回 60 并请求复测。试验脚本核对上游原文、应用补丁并在隔离范围内确认运行。原测试文件摘要相同，代码变化重新固定执行指纹。复核会话校验 PASS 回执 ea1446f5 指向原 BLOCK e7fa7138。见 v2/ 下的三份 *-events.json、badreview.log、recheck.log。保留客户端 error 事件，未证明整库自主定位或无人工边界修复。
+- **交接**。v2/profiles-verified.json 记录三份 reviewer 配置经 stdio MCP 读回同一对回执，仅暴露 inspect_test 和 test_result。WorkBuddy CLI 要求登录且无调用（v2/buddy-review.json），OpenClaw 没有可用模型。真实三端交接待使用者准备好客户端后从同一轮回执恢复，不以配置自检代替。
+- **专业观察器**。新增[主动 gRPC 只读核对](agent-kit.md#主动核对一次-grpc-响应)，验证错误响应、正确复测、超限及服务异常。Docker 兼容 API 1.44，对 400 尝试 1.41，拒绝重定向。WSL Ubuntu 的独立 Docker 29.1.3 实例在禁网只读容器运行自建程序。非特权 TestOS 通过只转发该容器两次 inspect 的本地套接字读取 exit_code=17、restarts=0、oom_killed=false，预期 17 匹配，预期 0 精确报 exit_code。见 docker.log，镜像和容器已移除，临时守护进程已停止。未验真实 OOM、Windows Docker 管道。
+- **安装与回退**。本地候选 TestOS-Setup-1798471594378437200.exe，校验见 sha.json。两台禁网 Windows Sandbox。第一台使用已校验的 alpha.4 安装器和 alpha.5 候选实际升级并回退，检查用户文件、快捷方式和注册版本。另以 alpha.4 ZIP 执行 --verify-upgrade 成功。第二台单独安装 alpha.5，确认三个样例目录未出现、CLI 可用、自带运行时执行 gRPC 正反例，启动桌面并读到导航项。见 ws-out/gui.txt、ws-out/verify.txt、fresh/gui.txt、fresh/smoke.txt、fresh/ui.txt。两台临时系统已关闭。未验证在线更新、客户项目迁移或长期使用。
+- **回归**。final.xml 中 100 项通过（含 Chromium），docker-checks.xml 另 4 项通过。types.log 覆盖 367 个源文件，ruff-final.log 覆盖 13 个 Python 改动文件。早期临时目录及格式检查失败记录保留，不把重复执行累计为新增用例。
+
 <a id="w4-observed-actions"></a>
 
 ### 2026-12-28 · Phase 4 · 项目能力选择、业务复测与专业扩展

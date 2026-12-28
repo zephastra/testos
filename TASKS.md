@@ -8,7 +8,9 @@
 
 - [x] W4.P3 / P5 / P7 / P9 · [按项目选能力、受约束草案、回执定位与历史复发](docs/implementation-status.md#w4-observed-actions)。验证本地 MCP、CLI 和隔离副本，不计真人使用。
 - [x] W4.EXT · [有界重连、退出状态、离线 gRPC 导入及市场缓存恢复](docs/implementation-status.md#w4-observed-actions)。Docker 状态仅模拟，市场未上线新包。
-- [ ] W4.EXT · 待有可用的隔离 Docker 守护进程和已授权容器后核对退出码及内存状态。alpha.5 保持待验，变更后需重建候选，并在干净 Windows 和真实客户端复核。
+- [x] W4.P3 / P5 / P7 / P9 · [首次接入 Python 库、Codex 选测与同计划复测、三份复核配置](docs/implementation-status.md#w4-local-alpha5)。陌生业务系统和真实三端交接仍按下方条件待验。
+- [x] W4.EXT · [主动 gRPC 一元只读调用及 Docker 29 本机核对](docs/implementation-status.md#w4-local-alpha5)。实测退出码 17、零重启、未触发 OOM，未主动制造内存耗尽。
+- [x] W4.EXT · [alpha.5 本地重建、两台干净 Windows 沙盒安装、升级与回退](docs/implementation-status.md#w4-local-alpha5)。仅本地验收，不上传、不发布。
 
 - [x] W4.P3 / P5 / P7 / P9 · [隔离开源包、首次草案、批准后执行、关联复测和离线报告](docs/implementation-status.md#w4-reviewed-run)。Windows 本机范围。保留跳过项、首轮执行器问题和恢复记录。
 - [x] W4.EXT · [alpha.5 本地候选与 JMeter 导出转换器](docs/implementation-status.md#w4-reviewed-run)。仅验证隔离安装、升级、回退和合成 JTL，未发布。
