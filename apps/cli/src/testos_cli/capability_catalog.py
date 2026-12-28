@@ -112,6 +112,15 @@ def registry() -> CapabilityRegistry:
             lambda root: monitors.present(root, "websocket"),
         ),
         Capability(
+            "grpc_observer",
+            "observer",
+            "1",
+            "grpc",
+            lambda: monitors.grpc_unary,
+            "grpc",  # grpcio distribution exposes the grpc module.
+            lambda root: monitors.present(root, "grpc"),
+        ),
+        Capability(
             "mongodb_observer",
             "observer",
             "1",
@@ -362,6 +371,7 @@ def suggestions(
     for objective, libraries in {
         "sequence": HINTS["mysql_live_projection"] | HINTS["postgresql_live_projection"],
         "eventual": HINTS["redis_observer"],
+        "grpc": {"grpcio", "@grpc/grpc-js"},
         "websocket": {"ws", "websockets", "wsproto"},
         "mongodb": {"pymongo", "mongodb", "mongoose"},
         "docker": {"docker"},
@@ -370,7 +380,15 @@ def suggestions(
     }.items():
         if tools & libraries and any(e.objective == objective for e in registry().entries()):
             add(objective, "manifest_hint_only")
-            if objective in ("rabbitmq", "kafka", "eventual", "websocket", "mongodb", "docker"):
+            if objective in (
+                "rabbitmq",
+                "kafka",
+                "eventual",
+                "websocket",
+                "grpc",
+                "mongodb",
+                "docker",
+            ):
                 observer = {"eventual": "redis"}.get(objective, objective) + "_observer"
                 options[objective]["installation"] = next(
                     e["installation"] for e in entries if e["id"] == observer

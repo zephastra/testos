@@ -69,6 +69,14 @@ def contract(item: Capability) -> dict[str, Any]:
             if name in {"motion_trace", "mujoco_trace", "sweep_trace", "route_trace"}
             else "no_changes",
         )
+    if name == "grpc_observer":
+        return describe(
+            "isolated_read_only_rpc synthetic_request expected_sha256 deadline_ms",
+            "invoke_reviewed_loopback_rpc",
+            "one_unary_request",
+            "response_bytes digest_match",
+            "close_connection",
+        )
     if item.kind == "observer":
         return describe(
             "observer_profile projection",

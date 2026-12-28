@@ -372,7 +372,7 @@ def selection(
         or (step is not None and objective not in {"api", "web"})
     ):
         raise ValueError("Unrelated arguments")
-    if objective in ("websocket", "mongodb", "docker"):
+    if objective in ("websocket", "grpc", "mongodb", "docker"):
         from typing import cast
 
         from .monitors import Mode

@@ -18,8 +18,13 @@ from .project_history import home
 from .project_scan import fingerprint
 from .state_check import ERRORS, Strict
 
-Mode = Literal["websocket", "mongodb", "docker"]
-DEPENDENCIES: dict[Mode, str] = {"websocket": "wsproto", "mongodb": "pymongo", "docker": "docker"}
+Mode = Literal["websocket", "mongodb", "docker", "grpc"]
+DEPENDENCIES: dict[Mode, str] = {
+    "websocket": "wsproto",
+    "mongodb": "pymongo",
+    "docker": "docker",
+    "grpc": "grpcio",
+}
 Row = dict[str, Any]
 Name = Annotated[str, Field(pattern=r"^[A-Za-z][A-Za-z0-9_]{0,47}$")]
 
@@ -47,6 +52,27 @@ class SocketProfile(Strict):
             or self.connections * self.messages_per_connection < 2
         ):
             raise ValueError("Sequence checks require a declared integer and multiple messages")
+        return self
+
+
+class GrpcProfile(Strict):
+    """One operator-reviewed unary read with a public synthetic wire payload."""
+
+    mode: Literal["grpc"]
+    port: int = Field(ge=1024, le=65535)
+    method: str = Field(
+        max_length=200,
+        pattern=r"^/[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*/[A-Za-z_][A-Za-z0-9_]*$",
+    )
+    request_hex: str = Field(max_length=8192, pattern="^([0-9a-f]{2})*$")
+    expected_sha256: str = Field(pattern="^[0-9a-f]{64}$")
+    deadline_ms: int = Field(ge=50, le=5000)
+    isolated_read_only: bool
+
+    @model_validator(mode="after")
+    def reviewed(self) -> Self:
+        if not self.isolated_read_only:
+            raise ValueError("Only approved isolated read-only RPCs are supported")
         return self
 
 
@@ -83,7 +109,7 @@ class ContainerProfile(Strict):
         return self
 
 
-Config = SocketProfile | MongoProfile | ContainerProfile
+Config = SocketProfile | MongoProfile | ContainerProfile | GrpcProfile
 PROFILE: TypeAdapter[Config] = TypeAdapter(Annotated[Config, Field(discriminator="mode")])
 
 
@@ -113,7 +139,7 @@ def present(root: Path, mode: Mode) -> bool:
 
 
 def setup_monitor(profile: Path, connection: Path | None = None) -> None:
-    """Bind a public loopback socket, disposable MongoDB or local container observation."""
+    """Bind a loopback WebSocket or unary gRPC read, disposable MongoDB or local container."""
     from .connection import operator
 
     try:
@@ -229,6 +255,29 @@ def websocket(cfg: SocketProfile) -> tuple[Row, list[str]]:
     return dict(messages=count, fields=len(fields), connections=cfg.connections), errors
 
 
+def grpc_unary(cfg: GrpcProfile) -> tuple[Row, list[str]]:
+    import grpc
+
+    with grpc.insecure_channel(
+        f"127.0.0.1:{cfg.port}",
+        options=(
+            ("grpc.enable_http_proxy", 0),
+            ("grpc.enable_retries", 0),
+            ("grpc.max_send_message_length", 4096),
+            ("grpc.max_receive_message_length", 65536),
+        ),
+    ) as channel:
+        response = channel.unary_unary(cfg.method)(
+            bytes.fromhex(cfg.request_hex), timeout=cfg.deadline_ms / 1000
+        )
+    if not isinstance(response, bytes):
+        raise ValueError("Missing unary response")
+    matched = hashlib.sha256(response).hexdigest() == cfg.expected_sha256
+    return dict(response_bytes=len(response), matched=matched), [] if matched else [
+        "response_digest"
+    ]
+
+
 def mongodb(cfg: MongoProfile) -> tuple[Row, list[str]]:
     from pymongo import MongoClient, timeout
 
@@ -264,22 +313,30 @@ def docker(cfg: ContainerProfile) -> tuple[Row, list[str]]:
     endpoint = (
         "npipe:////./pipe/docker_engine" if os.name == "nt" else "unix:///var/run/docker.sock"
     )
-    client = APIClient(base_url=endpoint, version="1.41", timeout=4)
+    client = APIClient(base_url=endpoint, version="1.44", timeout=4)
     try:
         client.trust_env = False
-        url = f"{client.base_url}/v1.41/containers/{cfg.container}/json"
-        with client.get(url, stream=True, allow_redirects=False, timeout=4) as response:
-            if response.status_code != 200:
-                raise ValueError("Inspection unavailable")
-            buf = bytearray()
-            for chunk in response.iter_content(16384):
-                buf.extend(chunk)
-                if len(buf) > 1048576:
-                    raise ValueError("Oversized container response")
-            data = local_api.decode(bytes(buf))
+        # Recent engines reject API 1.41. Retry only this read on older engines.
+        deadline = time.monotonic() + 4
+        for api in ("1.44", "1.41"):
+            url = f"{client.base_url}/v{api}/containers/{cfg.container}/json"
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ValueError("Inspection budget exhausted")
+            with client.get(url, stream=True, allow_redirects=False, timeout=remaining) as response:
+                if api == "1.44" and response.status_code == 400:
+                    continue
+                if response.status_code != 200:
+                    raise ValueError("Inspection unavailable")
+                buf = bytearray()
+                for chunk in response.iter_content(16384):
+                    buf.extend(chunk)
+                    if len(buf) > 1048576 or time.monotonic() > deadline:
+                        raise ValueError("Container inspection exceeded its limits")
+                return container_state(cfg, local_api.decode(bytes(buf)))
+        raise ValueError("Inspection unavailable")
     finally:
         client.close()
-    return container_state(cfg, data)
 
 
 def container_state(cfg: ContainerProfile, data: Row) -> tuple[Row, list[str]]:

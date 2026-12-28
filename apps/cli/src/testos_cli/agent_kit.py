@@ -335,7 +335,7 @@ async def serve(session: "Session | Connection", *, role: str = "", scope: str =
             "boundary inputs without test files. Use reuse with a verified template asset. "
             "Use changes for affected tests or requirement with a 1-based local rule index. "
             "Use flow to inspect an API catalog, then choose ordered operation numbers. "
-            "Use websocket, mongodb or docker for one approved local observation. "
+            "Use websocket, grpc, mongodb or docker for one approved local observation. "
             "Use rabbitmq for queue counters or kafka for one partition and optional lag. "
             "For guide.pack choose observed checks by index with objective pack, asset and "
             "operations. Required checks are always included. Refresh stale evidence first. "

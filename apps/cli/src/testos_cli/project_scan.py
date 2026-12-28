@@ -330,6 +330,8 @@ def scan(
                     "ws",
                     "websockets",
                     "wsproto",
+                    "grpcio",
+                    "@grpc/grpc-js",
                     "pymongo",
                     "mongodb",
                     "mongoose",

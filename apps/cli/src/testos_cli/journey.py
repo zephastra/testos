@@ -113,7 +113,7 @@ def guide(root: Path) -> Row:
         "with complete key and expected columns. For {id} add source (earlier step "
         "number), id_field, allowed_id. "
         "Optional sources: project-relative public code paths relevant to future reruns. "
-        "Optional observe: mongodb/websocket/docker uses a preconfigured independent "
+        "Optional observe: mongodb/websocket/grpc/docker uses a preconfigured independent "
         "read-only observer. "
         "Repeat writes only with workers (2..4), conflicts (HTTP 409 count, even zero) and "
         "one net effect per key. Up to 12 requests. Use an independent concurrency rule. "

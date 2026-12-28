@@ -500,6 +500,32 @@ testos plugins doctor websocket_observer --connection $link
 - MongoDB 仅限本机隔离、无认证副本。核对已存在的普通集合总数，期望上限 10000，达到 10001 后只表示超限。无任意查询、无文档内容比对，不提供事务快照。
 - Docker 只从本地默认管道或套接字读取指定容器的运行、重启次数及可选健康状态。可加 oom_killed 核对内存耗尽状态，exit_code 只用于已退出的容器。进程需已有守护进程访问权限。仅保留状态摘要，不采集日志。外部服务不可达、集合缺失或所需状态缺失均不通过。
 
+### 主动核对一次 gRPC 响应
+
+Windows 本地候选已包含 grpcio。源码环境可启用 CLI 的 grpc 可选依赖。操作员先确认目标是本机隔离副本、方法只读、请求为公开合成数据。TestOS 无法从方法名推断是否写入，也不会还原外部服务。禁止将凭据或业务记录编码进请求。
+
+将以下示意配置放在项目外。示例发送空请求，独立协议预期为十六进制 `0801`。从已审核的规范或基准样本取得预期值，不能用被测服务当次返回生成判据。
+
+```json
+{
+  "mode": "grpc",
+  "isolated_read_only": true,
+  "port": 50051,
+  "method": "/check.Service/Read",
+  "request_hex": "",
+  "expected_sha256": "fb8da7eb5b1b399e7321179dac9e9f65773d7331e1e30554e3911e4325e1ef19",
+  "deadline_ms": 2000
+}
+```
+
+```powershell
+testos plugins install grpc_observer --version 1 --connection $link
+testos setup-monitor $profile --connection $link
+testos plugins doctor grpc_observer --connection $link
+```
+
+助手用 `propose_test_plan` 提议 `objective=grpc`，操作员通过 `review-next --run` 核对后执行。使用现有 agent-plan/8 和项目外配置指纹，变动需重审。仅向 127.0.0.1 的 1024–65535 端口发一次明文 unary 调用，禁用代理和重试。每次调用限 50–5000 毫秒，发送最多 4096 字节，接收最多 65536 字节。按原始字节核验，等价但编码顺序不同也会不匹配。响应不符为 BLOCK，超时、缺证、超限或 RPC 异常为 INCONCLUSIVE。回执只保存长度、匹配结果及失败类别。停用时执行 `testos plugins disable grpc_observer --connection $link`。旧版不能执行新观察器，原始回执仍可留存。
+
 ### 导入 gRPC 和 JMeter 的实测结果
 
 使用已审核的负载摘要、各方法的准确样本数及允许的 P95 增长百分比。以下命令使用现有转换入口，输出到尚不存在的目录。

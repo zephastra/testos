@@ -133,7 +133,7 @@ def explain(report: Row) -> Row:
         if stage["gate"] in ("PASS", "NOT_RUN"):
             continue
         detail: Row = dict(method=kind, category="incomplete_evidence", unrun=unrun)
-        if kind in ("websocket", "mongodb", "docker"):
+        if kind in ("websocket", "grpc", "mongodb", "docker"):
             detail.update(reason=stage["reason"], failed_limits=stage["failed_limits"])
             if stage["gate"] == "BLOCK":
                 detail["category"] = "observation_mismatch"

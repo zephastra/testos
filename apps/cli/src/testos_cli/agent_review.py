@@ -215,6 +215,8 @@ def show_scope(review: Row, details: bool) -> None:
         if fingerprint(cfg_monitor.model_dump()) != review["pins"][mode]["profile"]:
             raise ValueError("Monitor changed")
         typer.echo("仅限本次本机观察。请核对目标、隔离环境及独立预期。")
+        if isinstance(cfg_monitor, monitors.GrpcProfile):
+            typer.echo("本机 RPC 调用一次。请确认方法只读、仅含公开合成数据，不自动复位。")
         if isinstance(cfg_monitor, monitors.SocketProfile):
             typer.echo(
                 f"最多连接 {cfg_monitor.connections} 次，"
@@ -379,6 +381,7 @@ def review_next(
                 "rabbitmq",
                 "kafka",
                 "websocket",
+                "grpc",
                 "mongodb",
                 "docker",
             }:
@@ -401,7 +404,7 @@ def review_next(
         if (
             not retry
             and reply["objective"]
-            in ("eventual", "queue", "rabbitmq", "kafka", "websocket", "mongodb", "docker")
+            in ("eventual", "queue", "rabbitmq", "kafka", "websocket", "grpc", "mongodb", "docker")
             and verification["pins"][reply["objective"]] != reply["scope"]
         ):
             raise ValueError("Proposed observation changed")

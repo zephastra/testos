@@ -176,3 +176,125 @@ def test_no_mixed_approval(mode):
         agent_plan.Plan(format="agent-plan/8", monitor=mode, project=True).order()
     with pytest.raises(ValueError):
         agent_plan.Plan(format="agent-plan/1", monitor=mode).order()
+
+
+def test_grpc_agent_and_recheck(tmp_path, monkeypatch):
+    import hashlib
+    from concurrent.futures import ThreadPoolExecutor
+
+    grpc = pytest.importorskip("grpc")
+    monkeypatch.setenv("TESTOS_PROJECT_HOME", str(tmp_path / "home"))
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "requirements.txt").write_text("grpcio")
+    connection.start(tmp_path / "connection", project)
+    link = connection.operator(tmp_path / "connection")
+    assert link.propose_test_plan("grpc")["status"] == "NEEDS_INPUT"
+    assert any(x["objective"] == "grpc" for x in link.inspect_project()["recommended_checks"])
+    observer_plugins.manage(project, "install", "grpc_observer")
+    requests = []
+    expected = b"\x08\x01"
+    responses = [b"\x08\x02", expected, b"x" * 65537, None]
+
+    def observe(request, context):
+        requests.append(request)
+        response = responses.pop(0)
+        if response is None:
+            context.abort(grpc.StatusCode.UNAVAILABLE, "private")
+        return response
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        server = grpc.server(pool)
+        server.add_generic_rpc_handlers(
+            (
+                grpc.method_handlers_generic_handler(
+                    "app.Service", {"Read": grpc.unary_unary_rpc_method_handler(observe)}
+                ),
+            )
+        )
+        port = server.add_insecure_port("127.0.0.1:0")
+        cfg = dict(
+            mode="grpc",
+            port=port,
+            method="/app.Service/Read",
+            request_hex="0807",
+            isolated_read_only=True,
+            deadline_ms=2000,
+            expected_sha256=hashlib.sha256(expected).hexdigest(),
+        )
+        for invalid in (
+            dict(method="/../Read"),
+            dict(host="remote"),
+            dict(request_hex="f"),
+            dict(isolated_read_only=False),
+            dict(deadline_ms=5001),
+            dict(request_hex="00" * 4097),
+        ):
+            with pytest.raises(ValueError):
+                monitors.PROFILE.validate_python(cfg | invalid)
+        path = tmp_path / "rpc.json"
+        write(path, cfg)
+        cli = CliRunner()
+        out = cli.invoke(
+            app, ["setup-monitor", str(path), "--connection", str(link.root)], input="y\n"
+        )
+        assert out.exit_code == 0, out.output
+        server.start()
+        try:
+            for i, gate in enumerate(("BLOCK", "PASS", "INCONCLUSIVE", "INCONCLUSIVE")):
+                tool = "propose_test_plan" if not i else "propose_retest"
+                args = {"objective": "grpc"} if not i else {}
+                reader = Reads(
+                    link.root,
+                    {tool: getattr(link, tool)},
+                    schemas={"propose_test_plan": agent_proposal.PROPOSAL},
+                )
+                reply = reader.read(tool, args)
+                agent_review.remember(link, tool, args, reply, reader.last_audit)
+                review = cli.invoke(
+                    app, ["review-next", "--connection", str(link.root)], input="y\ny\n"
+                )
+                assert review.exit_code == 0, (review.output, review.exception)
+                assert len(requests) == i
+                assert link.inspect()["state"] == "AVAILABLE", (i, review.output)
+                report = link.run()
+                assert report.get("gate") == gate, (i, report)
+                assert requests == [b"\x08\x07"] * (i + 1)
+                if not i:
+                    assert report["stages"][0]["failed_limits"] == ["response_digest"]
+                for message in ("/app.Service/Read", "request_hex", "private", "expected_sha256"):
+                    assert message not in json.dumps([reply, report])
+        finally:
+            server.stop(0).wait()
+
+
+@pytest.mark.parametrize("first,expected_calls", [(200, 1), (400, 2), (403, 1), (302, 1)])
+def test_local_docker_read_versions(monkeypatch, first, expected_calls):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+
+    docker = pytest.importorskip("docker")
+    cfg = monitors.ContainerProfile(mode="docker", container="b" * 64, running=True, max_restarts=0)
+    calls = []
+    raw = json.dumps(dict(Id=cfg.container, RestartCount=0, State={"Running": True})).encode()
+
+    def get(url, *, stream, allow_redirects, timeout):
+        calls.append(url)
+        assert stream and not allow_redirects and 0 < timeout <= 4
+        assert not client.trust_env
+        status = first if len(calls) == 1 else 200
+        return nullcontext(SimpleNamespace(status_code=status, iter_content=lambda size: [raw]))
+
+    client = SimpleNamespace(base_url="local", get=get, close=lambda: None, trust_env=True)
+    monkeypatch.setattr(docker, "APIClient", lambda **kwargs: client)
+    if first in (302, 403):
+        with pytest.raises(ValueError, match="unavailable"):
+            monitors.docker(cfg)
+    else:
+        assert monitors.docker(cfg) == ({"running": True, "restarts": 0}, [])
+    assert (
+        calls
+        == [f"local/v{version}/containers/{cfg.container}/json" for version in ("1.44", "1.41")][
+            :expected_calls
+        ]
+    )
