@@ -70,6 +70,8 @@ def test_database_same_total_foreign_keys_tree_changes_and_retest(case, tmp_path
     db = report["facts"]["database"]
     assert db["foreign_key_violations"] == 1
     assert db["tables"]["totals"]["changed"] == 2
+    assert db["tables"]["totals"]["equal_count_mismatch"]
+    assert db["tables"]["log"]["unchanged"] == 1
     diff = report["facts"]["files"]
     assert diff["added"] == ["more/"] and diff["removed"] == ["missing"]
     assert diff["changed"] == ["secret.txt"] and "private-marker" not in json.dumps(report)

@@ -5,6 +5,23 @@ from testos_cli import agent_plan, local_api, state_check
 from testos_cli.local_retest import write
 
 
+def test_possible_moves_never_cancel_changes(tmp_path):
+    from testos_cli.agent_kit import public
+
+    for tree, name in [("before", "secret-old"), ("after", "secret-new")]:
+        folder = tmp_path / tree
+        folder.mkdir()
+        (folder / name).write_bytes(b"abc")
+    plan = tmp_path / "plan.json"
+    write(plan, dict(format="state-check/1", reference="before", candidate="after"))
+    proof = tmp_path / "proof"
+    report = state_check.perform(plan, proof, state_check.perform(plan, proof)["digest"])
+    summary = public(report)
+    assert summary["possible_moves"] == 1 and report["gate"] == "BLOCK"
+    assert "secret" not in json.dumps(summary)
+    assert summary["files"]["removed"] == summary["files"]["added"] == 1
+
+
 def test_required_paths_and_bounds():
     inner = dict(
         type="object",

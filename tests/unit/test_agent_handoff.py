@@ -97,7 +97,13 @@ def test_roles(service, tmp_path):
         )
 
     scope = agent_handoff.binding(link, "planner")
-    assert run("planner", "inspect_project", "propose_test_plan")[-1]["status"] == "DRAFT"
+    info, proposal = run("planner", "inspect_project", "propose_test_plan")
+    assert proposal["status"] == "DRAFT"
+    choice = next(
+        row for row in info["guide"]["actions"] if row["arguments"]["objective"] == "journey"
+    )
+    assert choice["arguments"]["asset"] == args["asset"] and choice["requires_review"]
+    assert "write_fixture" in choice["permissions"] and "row_diff" in choice["evidence"]
     assert not state["log"] and not (link.project / "testos-journey.json").exists()
     review(link, ["-", "y", "y", "y"])
     with pytest.raises(ValueError):

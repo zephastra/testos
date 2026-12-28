@@ -197,6 +197,14 @@ def state_counts(facts: Row) -> Row:
     counts: Row = {}
     if "files" in facts:
         counts["files"] = {k: len(facts["files"][k]) for k in ("added", "removed", "changed")}
+    if "possible_moves" in facts:
+        counts["possible_moves"] = len(facts["possible_moves"])
+    if "file_details" in facts:
+        counts["file_changes"] = {
+            kind: sum(row["change"] == kind for row in facts["file_details"])
+            for kind in ("modified", "appended", "truncated")
+        }
+        counts["omitted_file_details"] = facts["omitted_file_details"]
     if "database" in facts:
         db = facts["database"]
         counts["database"] = dict(
@@ -302,7 +310,9 @@ async def serve(session: "Session | Connection", *, role: str = "", scope: str =
     if not isinstance(session, Session):
         descriptions["inspect_project"] = (
             "Start with focus for next action, history and affected checks. "
-            "Use guide.pack for evidence and reasons. No file contents returned."
+            "Select guide.actions by goal, prerequisites, cost and permissions. Pass the "
+            "chosen arguments to propose_test_plan, supplying missing recipe details only "
+            "from independent requirements. Check guide.pack for evidence. Never self-approve."
         )
         handlers["inspect_project"] = session.inspect_project
         handlers["list_capabilities"] = session.list_capabilities

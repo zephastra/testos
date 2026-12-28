@@ -46,9 +46,17 @@ def guide(link: Connection, inventory: Row, memory: Row) -> Row:
         args: Row = dict(objective=obj)
         if obj == "regression":
             items = memory["regressions"]
-            args["asset"] = next(
-                (r["id"] for r in reversed(items) if r.get("reopened")), items[-1]["id"]
+            asset = next((r for r in reversed(items) if r.get("reopened")), items[-1])
+            args["asset"] = asset["id"]
+            candidates.append(
+                dict(
+                    arguments=args,
+                    methods=asset["methods"],
+                    basis=option["basis"],
+                    needs=option["needs"],
+                )
             )
+            continue
         if obj == "examples" and len(targets) == 1:
             args["target"] = targets[0]["target"]
         candidates.append(dict(arguments=args, basis=option["basis"], needs=option["needs"]))

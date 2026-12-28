@@ -153,6 +153,7 @@ def explain(report: Row) -> Row:
                     detail.update(step=step["step"], reason=step.get("reason", "incomplete"))
                     if "correlation" in step:
                         detail.update(action=step["action"], observations=step["correlation"])
+                    if "calls" in step or "correlation" in step:
                         detail["checks"] = dict(
                             http_statuses=[
                                 c["http_status"]
@@ -161,7 +162,9 @@ def explain(report: Row) -> Row:
                             ],
                             database_matched=bool(step.get("tables"))
                             and all(table["matched"] for table in step["tables"]),
-                            files_unchanged=not any(step["files"].values()),
+                            files_unchanged=not any(step["files"].values())
+                            if "files" in step
+                            else None,
                         )
                     if "observer" in step:
                         detail.update(
@@ -308,6 +311,20 @@ def guidance(report: Row) -> Row:
             action = "Compare rows by key. Fix the producer and preserve the reference."
         elif "database" in report or "files" in report:
             action = "Inspect local state and integrity changes. Preserve the baseline."
+            states = [report, report.get("replay", {})]
+            if any(
+                t.get("equal_count_mismatch")
+                for s in states
+                for t in s.get("database", {}).get("tables", [])
+            ):
+                action += (
+                    " Row counts match but keys or values differ."
+                    " Check migration mapping and replay by key."
+                )
+            if any(s.get("possible_moves") for s in states):
+                action += (
+                    " Compare removed and added paths with identical content in the local receipt."
+                )
         else:
             action = "Review failed checks and execution status. Preserve the criteria."
         action += " Then ask the operator to run testos recheck --confirm."
@@ -363,6 +380,12 @@ def guidance(report: Row) -> Row:
                 "Check the failed step and table positions. Preserve the independent checks, "
                 "then use propose_retest and wait for the operator to open TestOS-Review."
             )
+    if diagnostic.get("category") == "independent_check_failed" and diagnostic.get("differences"):
+        action = (
+            "Compare the failed step's persisted effects against its approved rows. "
+            "Check transaction and mapping logic even if HTTP succeeded. Preserve the "
+            "expected effects. After a fix call propose_retest and wait for approval."
+        )
     return dict(report, diagnostic=diagnostic, next_step=action)
 
 
@@ -452,7 +475,7 @@ class Connection:
 
         project = self.bound_project()
         inventory = professional.inspect(project, include_signals=True)
-        from .capability_catalog import describe, suggestions
+        from .capability_catalog import actions, describe, suggestions
         from .delivery_setup import readiness
 
         memory, _ = review(self)
@@ -461,6 +484,7 @@ class Connection:
         from .agent_guide import guide
 
         inventory["guide"] = guide(self, inventory, memory)
+        inventory["guide"]["actions"] = actions(inventory["guide"], entries, self.pin)
         inventory["guide"]["delivery_setup"] = readiness(
             project,
             inventory["signals"]["tools"],
@@ -479,6 +503,7 @@ class Connection:
             unverified=memory["unverified"],
             recent=memory["runs"][-5:],
             trends=memory["trends"][-6:],
+            rising_costs=memory["rising_costs"][:6],
             regressions=memory["regressions"][-5:],
             total_regressions=len(memory["regressions"]),
         )

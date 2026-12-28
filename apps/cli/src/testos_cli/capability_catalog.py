@@ -242,6 +242,68 @@ def describe(root: Path) -> list[dict[str, Any]]:
     ]
 
 
+def actions(
+    guide: dict[str, Any], entries: list[dict[str, Any]], binding: str
+) -> list[dict[str, Any]]:
+    """Describe observed choices. Only the caller interprets the user's goal."""
+    from .project_scan import fingerprint
+
+    result = []
+    for choice in guide["choices"]:
+        args = choice["arguments"]
+        goal = args["objective"]
+        methods = set(choice.get("methods", []))
+        if goal in ("reuse", "regression"):
+            # Recorded plan stages and registry IDs are distinct for some methods.
+            by_stage = {
+                "flow": "managed_api_flow",
+                "contract": "documented_rule",
+                "examples": "expression_examples",
+            }
+            methods = {by_stage.get(name, name) for name in methods}
+        if goal == "pack":
+            methods = {
+                c["method"]
+                for c in guide["pack"]["checks"]
+                if c["required"] or c["index"] in args["operations"]
+            }
+        if goal == "trace":
+            methods = set(choice["basis"])
+        matches = [
+            entry
+            for entry in entries
+            if (entry["id"] in methods if methods else entry["objective"] == goal)
+        ]
+        needs = set(choice["needs"])
+        contracts = [item["contract"] for item in matches]
+        resources = sorted({effect for contract in contracts for effect in contract["effects"]})
+        for entry in matches:
+            if entry["installation"] not in ("builtin", "active"):
+                needs.add("install_compatible_observer")
+            if entry["dependency_present"] is False or entry.get("compatible") is False:
+                needs.add("verify_runtime_dependency")
+        if not matches or methods - {item["id"] for item in matches}:
+            needs.add("review_specific_plan")
+            resources.append("plan_dependent")
+        option = dict(
+            arguments=args,
+            basis=choice["basis"],
+            prerequisites=sorted(needs),
+            methods=[item["id"] for item in matches],
+            inputs=sorted({v for contract in contracts for v in contract["inputs"]}),
+            permissions=sorted({v for contract in contracts for v in contract["permissions"]}),
+            evidence=sorted({v for contract in contracts for v in contract["evidence"]}),
+            contracts_resolved=bool(matches)
+            and not bool(methods - {item["id"] for item in matches}),
+            cost=dict(attempts_per_approval=1, resources=resources, estimate="plan_dependent"),
+            recovery=sorted({contract["recovery"] for contract in contracts}),
+            execution="NOT_RUN",
+            requires_review=True,
+        )
+        result.append(dict(option, pick=fingerprint([binding, option])))
+    return result
+
+
 def suggestions(
     root: Path,
     inventory: dict[str, Any],

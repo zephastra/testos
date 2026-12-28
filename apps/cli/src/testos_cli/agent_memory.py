@@ -164,7 +164,38 @@ def defect_history(runs: list[Row], assets: list[Row]) -> list[Row]:
             )
             if fix:
                 item.update(asset=fix["id"], verified_fixes=item["verified_fixes"] + 1)
+            else:
+                item.pop("asset", None)
     return sorted(groups.values(), key=lambda r: (r["state"] != "needs_review", -r["occurrences"]))
+
+
+def rising_costs(runs: list[Row]) -> list[Row]:
+    """Only the latest three comparable receipts. Never bridge incomplete evidence."""
+    windows: dict[str, list[Row]] = {}
+    for run in runs:
+        window = windows.setdefault(run["rules"], [])
+        if "measurements" not in run or run["gate"] not in ("PASS", "BLOCK"):
+            window.clear()
+            continue
+        window.append(run)
+        del window[:-3]
+    findings = []
+    for rules, window in windows.items():
+        if len(window) != 3:
+            continue
+        for metric in ("p95_ms", "p95_us", "peak_p95_us", "peak_rss_bytes", "rss_growth_bytes"):
+            values = [r["measurements"]["metrics"].get(metric) for r in window]
+            if all(v is not None for v in values) and values[0] < values[1] < values[2]:
+                findings.append(
+                    dict(
+                        rules=rules,
+                        metric=metric,
+                        values=values,
+                        receipts=[r["receipt"] for r in window],
+                        evaluation="OBSERVATION_ONLY",
+                    )
+                )
+    return findings
 
 
 def quality(runs: list[Row], unverified: int, not_run: int) -> Row:
@@ -273,6 +304,9 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
             journeys[report["receipt"]] = point
         if report["gate"] == "BLOCK":
             item_report["location"] = location(report)
+            detail = explain(report)
+            if isinstance(detail.get("checks"), dict):
+                item_report["independent_checks"] = detail["checks"]
             if record["format"] == "agent-plan/5":
                 tests = record["pins"]["project"]["suite"]["test_hashes"]
                 names = sorted(tests)
@@ -390,6 +424,7 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
         ].get("location")
     return dict(
         quality=quality(runs, skipped, missing),
+        rising_costs=[] if skipped else rising_costs(runs),
         trends=[dict(rules=r["rules"], **r["measurements"]) for r in runs if "measurements" in r],
         runs=runs,
         behavior_baselines=[
@@ -551,8 +586,19 @@ def history_html(report: Row) -> str:
             trail += " · 同规则复测通过 " + reference(fixes[receipt])
         elif gate == "BLOCK":
             trail += " · 未核实修复"
-        cases = r.get("location", {}).get("cases", [])
+        loc = r.get("location", {})
+        cases = loc.get("cases", [])
         diagnostic = label(r["category"])
+        if loc.get("step"):
+            diagnostic += " · 第 " + label(loc["step"]) + " 步"
+        checks = r.get("independent_checks", {})
+        if checks.get("http_statuses"):
+            diagnostic += " · HTTP " + label(", ".join(map(str, checks["http_statuses"])))
+        if r["category"] == "recovery_required":
+            diagnostic += " · 请先恢复测试环境并核对初始状态"
+        elif loc.get("failed_tables"):
+            diagnostic += " · 数据不符，表序号 " + label(", ".join(map(str, loc["failed_tables"])))
+            diagnostic += " · 请核对事务提交和字段映射，保留原预期后复测"
         if cases:
             diagnostic += " · 用例 " + label(", ".join(map(str, cases)))
         return (
@@ -575,6 +621,17 @@ def history_html(report: Row) -> str:
         + "</li>"
         for p in patterns
     )
+    trends = "".join(
+        f"<li>{label(t['metric'])} · {label(' → '.join(map(str, t['values'])))} · "
+        + " / ".join(reference(ref) for ref in t["receipts"])
+        + "</li>"
+        for t in report.get("rising_costs", [])
+    )
+    alerts = (
+        ("<h2>同规则最近三次连续上升</h2><p>仅供排查，不改变测试结论。</p><ul>" + trends + "</ul>")
+        if trends
+        else ""
+    )
     timeline = "".join(row(r) for r in reversed(runs))
     return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -596,7 +653,7 @@ border-top:1px solid var(--line);padding:1.3em 0}}article:target{{outline:2px so
 </style><body><header>TestOS / 本地报告</header><h1>测试历史</h1>
 已核验 {len(runs)} · 未核验 {report["unverified"]} · 未执行 {report["not_run"]}
 <p>仅展示已核验的运行。时间为批准时间。历史统计不决定发布。</p>
-<h2>历史失败 · {len(patterns)} 组</h2>
+{alerts}<h2>历史失败 · {len(patterns)} 组</h2>
 <ul>{issues or "<li>已核验记录中暂无阻断。</li>"}</ul>
 <h2>运行与复测</h2>{timeline or "<p>暂无可展示的回执。</p>"}</body></html>"""
 

@@ -171,6 +171,20 @@ def analyze(root: Path, link: "Connection | None" = None, *, base: str = "") -> 
     priority = set(impact["history_first"])
     observed = set(impact["observed_tests"])
     selected = set(impact["selected"])
+    defects = []
+    if link and root.resolve() == link.bound_project().resolve():
+        from .agent_memory import review
+
+        memory, _ = review(link)
+        indexes = {
+            fingerprint([link.pin, name, hashlib.sha256(files[name]).hexdigest()]): (index, name)
+            for index, name in enumerate(sorted(data["tests"]), 1)
+            if name in files
+        }
+        for record in memory["project_defects"]:
+            if record["id"] in indexes:
+                index, name = indexes[record["id"]]
+                defects.append(dict(record, test=index, selected=name in selected))
     rows = []
     for index, name in enumerate(sorted(data["tests"]), 1):
         if name not in selected:
@@ -197,6 +211,8 @@ def analyze(root: Path, link: "Connection | None" = None, *, base: str = "") -> 
         review_required=len(impact["review_required"]),
         unresolved=len(impact["unknown"]),
         selected_tests=rows[:64],
+        defect_review=defects[:64],
+        omitted_defects=max(0, len(defects) - 64),
         omitted=max(0, len(rows) - 64),
         execution="NOT_RUN",
         release="UNDECIDED",

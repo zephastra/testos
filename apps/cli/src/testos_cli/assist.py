@@ -38,6 +38,7 @@ def propose(
     request: Row | None = None,
     describe: bool = False,
     after_fix: str = "",
+    pick: str = "",
 ) -> Row:
     handlers = {
         "inspect_project": link.inspect_project,
@@ -60,6 +61,11 @@ def propose(
         release="UNDECIDED",
     )
     state = focus["state"]
+    if pick:
+        matches = [item for item in guide["actions"] if item["pick"] == pick]
+        if len(matches) != 1 or objective or request or describe or after_fix:
+            raise ValueError("Rediscover the project options")
+        request = matches[0]["arguments"]
     if after_fix:
         if state != "COMPLETED" or objective != "retest":
             raise ValueError("Expected a completed failure")
@@ -110,7 +116,7 @@ def propose(
     else:
         return dict(response, next=focus["action"])
     if (
-        not request
+        (not request or pick)
         and args.get("objective") == "journey"
         and "asset" in args
         and "recipe" not in args
@@ -158,6 +164,7 @@ def assist(
     ),
     after_fix: str = typer.Option("", help="Draft a retest for this specific BLOCK receipt."),
     revision: str | None = None,
+    pick: str = "",
 ) -> None:
     """Use --describe to discover options and --request to draft from JSON on stdin."""
     try:
@@ -165,11 +172,11 @@ def assist(
         if resume:
             project = discover(project)
         root = connection.project_link(project)
-        if sum(map(bool, (stdio, objective, plan_pin, describe, request, after_fix))) > 1:
+        if sum(map(bool, (stdio, objective, plan_pin, describe, request, after_fix, pick))) > 1:
             raise ValueError("Use only one mode")
         if revision is not None and not plan_pin:
             raise ValueError("A Git revision requires a pinned plan")
-        if not root.exists() and not (plan_pin or resume or after_fix):
+        if not root.exists() and not (plan_pin or resume or after_fix or pick):
             connection.start(root, project)
         link = connection.selected(None, project)
         if stdio:
@@ -185,6 +192,7 @@ def assist(
                         link,
                         "retest" if after_fix else objective,
                         after_fix=after_fix,
+                        pick=pick,
                         request=read_request() if request else None,
                         describe=describe,
                     )

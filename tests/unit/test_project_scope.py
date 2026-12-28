@@ -107,7 +107,13 @@ def test_reuse_across_scopes_and_reject_changed_tests(project):
     memory = link.inspect_project()["history"]["project_defects"]
     assert memory[0]["first"] == original["receipt"] and memory[0]["reopened"] == 1
     assert memory[0]["state"] == "needs_review"
+    from testos_cli.project_center import analyze
+
+    row = analyze(link.project, link)["defect_review"][0]
+    assert row["verified_fixes"] == 1 and row["reopened"] == 1 and "asset" not in row
+    assert row["selected"] and row["test"] in (1, 2)
     (link.project / "test_credit.py").write_text("def test_total():\n    assert True\n")
+    assert analyze(link.project, link)["defect_review"] == []
     assert link.propose_test_plan("changes")["status"] == "NEEDS_INPUT"
     import typer
 

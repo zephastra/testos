@@ -208,12 +208,17 @@ def database(path: Path, sha: str, keys: Fields) -> tuple[str, int, dict[str, Ke
 
 
 def differences(before: Keys, after: Keys) -> Row:
+    shared = before.keys() & after.keys()
+    changed = sum(before[k] != after[k] for k in shared)
     return dict(
+        unchanged=len(shared) - changed,
+        equal_count_mismatch=len(before) == len(after)
+        and (changed > 0 or len(shared) != len(before)),
         expected=len(before),
         observed=len(after),
         added=len(after.keys() - before.keys()),
         removed=len(before.keys() - after.keys()),
-        changed=sum(before[k] != after[k] for k in before.keys() & after.keys()),
+        changed=changed,
     )
 
 
@@ -280,6 +285,24 @@ def inspect_trees(root: Path, plan: Plan, before: Tree, after: Tree) -> Row:
         expected=len(before),
         observed=len(after),
     )
+
+    # A move is only a hint: keep both original changes in the verdict.
+    def by_content(tree: Tree, paths: list[str]) -> dict[str, list[str]]:
+        groups: dict[str, list[str]] = {}
+        for path in paths:
+            if not path.endswith("/"):
+                groups.setdefault(tree[path], []).append(path)
+        return groups
+
+    removed = by_content(before, facts["files"]["removed"])
+    added = by_content(after, facts["files"]["added"])
+    hints = [
+        dict(previous=removed[key][0], current=added[key][0])
+        for key in sorted(removed.keys() & added.keys())
+        if len(removed[key]) == len(added[key]) == 1
+    ]
+    if hints:
+        facts["possible_moves"] = hints
     changed = facts["files"]["changed"]
     if changed:
         facts["file_details"] = file_details(root, plan, changed, before, after)
