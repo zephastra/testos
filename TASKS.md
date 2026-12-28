@@ -6,6 +6,10 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7 / P9 · [按项目选能力、受约束草案、回执定位与历史复发](docs/implementation-status.md#w4-observed-actions)。验证本地 MCP、CLI 和隔离副本，不计真人使用。
+- [x] W4.EXT · [有界重连、退出状态、离线 gRPC 导入及市场缓存恢复](docs/implementation-status.md#w4-observed-actions)。Docker 状态仅模拟，市场未上线新包。
+- [ ] W4.EXT · 待有可用的隔离 Docker 守护进程和已授权容器后核对退出码及内存状态。alpha.5 保持待验，变更后需重建候选，并在干净 Windows 和真实客户端复核。
+
 - [x] W4.P3 / P5 / P7 / P9 · [隔离开源包、首次草案、批准后执行、关联复测和离线报告](docs/implementation-status.md#w4-reviewed-run)。Windows 本机范围。保留跳过项、首轮执行器问题和恢复记录。
 - [x] W4.EXT · [alpha.5 本地候选与 JMeter 导出转换器](docs/implementation-status.md#w4-reviewed-run)。仅验证隔离安装、升级、回退和合成 JTL，未发布。
 - [ ] W4.P3 / P9 · 项目方提供已运行的陌生可恢复业务副本、授权范围及独立预期后，从空白配置计时。真实三端交接待使用者完成登录与可用模型配置。

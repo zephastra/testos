@@ -1,5 +1,14 @@
 # 用 Codex、WorkBuddy 或 OpenClaw 调用 TestOS
 
+## 从项目中选择能力
+
+在项目目录执行 `testos assist --project . --describe`，或通过 MCP 调用 `inspect_project`。由调用方模型根据用户目标选择 `guide.actions` 一项。先阅读依据、前置条件、所需输入、权限、资源、证据和恢复方式。成本描述的是资源类别和单次授权上限，实际时长和请求预算以审批预览为准。缺失方法说明时先核对具体计划。
+
+- CLI 传 `testos assist --project . --pick <该项的 pick>`。选择令牌绑定当前连接和选项描述，选项变化后重新发现。MCP 将相同选项的 arguments 交给 `propose_test_plan`。两者都不能签发授权。
+- 收到 `supply_recipe` 时，查阅 `guide.journey.inline` 的公开操作序号、类型、约束和候选顺序。候选链可能包含删除，按实际授权选择子集。仍需提供独立来源 spec.md 行号、预期与允许的数据库效果。CLI 的 `--request` 接收 JSON，MCP 的 recipe 为 JSON 字符串。
+- 单步可以用 `values` 按 input_slots 顺序给值，或用 `sample_index`（1–1000）按约束生成整数和布尔输入。枚举、字符串或语义不清的字段需明确给出支持的值，不能猜测。输入顺序取自请求 schema 的 required，结果按字段名排序。用 `expect_at` 提供已确认的结果位置和预期，`source` 与 `id_slot` 引用先前已经断言的结果。位置从 1 开始。不能把样本或实际响应当成预期。仍支持按字段名提交。
+- `analyze_changes` 的 defect_review 标出当前测试与既往失败、复发和选测范围的关系。测试内容变动后不再自动关联。历史报告按相同规则标出最近三次连续上升的延迟或内存指标，不自动决定放行。文件改名提示保留原增删差异，数据库行数相同仍核对键和值。
+
 ## 首次测试和本地报告
 
 在已获准运行测试的项目根目录执行 `testos assist --project .`。首次只发现全量测试和按变更测试两种选择且无历史时，默认起草全量计划。仍可用 `--objective changes` 指定变更范围。其他选项由助手或用户按需求选择。仅需查看时使用 `--describe`。
@@ -487,9 +496,20 @@ testos plugins doctor websocket_observer --connection $link
 
 将 `$link` 设为私有连接目录，`$profile` 设为项目外的配置文件。其余两个观察器为 mongodb_observer 和 docker_observer。由助手选择同名 mode 提案，走 review-next。配置、插件版本、依赖或执行器变化后要重新核对，不会自动扩权。源码版需要相应的 testos-cli 可选依赖。项目级 install 只激活已提供的受信代码，不联网下载。
 
-- WebSocket 限 127.0.0.1 明文公开事件流。接收首个文本 JSON 对象，预算 4 秒和 64 KiB，含握手。无业务消息发送，不跟随跳转。握手及协议级 Pong 仍会触及服务。
+- WebSocket 限 127.0.0.1 明文公开事件流。默认一次连接读取一个文本 JSON 对象。配置 connections 为 1–3，每次读取 messages_per_connection 为 1–8，可用 sequence_field 指定已登记的顶层整数列，要求跨连接逐条递增 1。合计预算 4 秒和 64 KiB，含握手。只核对收取到的有限窗口，缺帧时不给通过。无业务消息发送，不跟随跳转。握手及协议级 Pong 仍会触及服务。
 - MongoDB 仅限本机隔离、无认证副本。核对已存在的普通集合总数，期望上限 10000，达到 10001 后只表示超限。无任意查询、无文档内容比对，不提供事务快照。
-- Docker 只从本地默认管道或套接字读取指定容器的运行、重启次数及可选健康状态。进程需已有守护进程访问权限。仅保留状态摘要，不采集日志。外部服务不可达、集合缺失或所需状态缺失均不通过。
+- Docker 只从本地默认管道或套接字读取指定容器的运行、重启次数及可选健康状态。可加 oom_killed 核对内存耗尽状态，exit_code 只用于已退出的容器。进程需已有守护进程访问权限。仅保留状态摘要，不采集日志。外部服务不可达、集合缺失或所需状态缺失均不通过。
+
+### 导入 gRPC 和 JMeter 的实测结果
+
+使用已审核的负载摘要、各方法的准确样本数及允许的 P95 增长百分比。以下命令使用现有转换入口，输出到尚不存在的目录。
+
+```powershell
+python scripts/jmeter_pack.py --source grpc-client --profile profile.json --baseline before.json --candidate after.json --output checks
+testos assist --project checks --describe
+```
+
+profile.json 只含 workload（64 位小写十六进制摘要）、counts（按方法名或 JTL 标签登记的数量）和 growth_percent（0–100）。默认 jtl 为 CSV，每行必须对应一个样本。grpc-client 或 grpc-server 仅接受单一角色、单个 [OTLP/JSON](https://opentelemetry.io/docs/specs/otlp/) 导出对象，带十六进制标识、纳秒字符串、[gRPC 属性](https://opentelemetry.io/docs/specs/semconv/rpc/grpc/) rpc.method、rpc.system.name、rpc.status_code。请先在本机选择该范围，混合角色、重复标识、不足量、缺失状态和失败基线均拒绝导入。失败调用计入候选，不导出请求体或原始标识。输出是待审核的离线检查包，不能证明原始负载相同或服务端数据正确。
 
 
 ## alpha.4 清理版 · 从需求或改动选择测试

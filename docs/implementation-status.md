@@ -1,5 +1,18 @@
 # TestOS 实现状态
 
+<a id="w4-observed-actions"></a>
+
+### 2026-12-28 · Phase 4 · 项目能力选择、业务复测与专业扩展
+
+Windows x64、Python 3.12。此前积压改动已分两批推送到 dev/next，[基线 07e9133 的 CI](https://github.com/zephastra/testos/actions/runs/52259321740) 七项成功。下列新增范围见[使用说明](agent-kit.md#从项目中选择能力)和[兼容与回退](adr/0099-observed-choices.md)。本机 work/w131 未推送。
+
+- CLI 和 MCP 展示项目选项、输入、资源、权限、证据和恢复要求。模型可按已发现选项提案，无自然语言关键词分流。内联草案从 OpenAPI 获取候选顺序、字段位置和部分合成输入。业务效果、独立预期和写入权限仍由项目方确认。
+- tests/unit/test_guided_choices.py 在本机 HTTP 和 SQLite 副本中复现第 2 步 HTTP 200 但落库不符。先 BLOCK，切换测试服务的受控故障开关，再按原回执审批复测，新增、修改、查询、删除完成且恢复。保留 results.html。tests/unit/test_agent_handoff.py 验证 MCP 分角色交接。未用真实客户端自主编写补丁。
+- 变更分析关联精确测试版本的历史失败、修复及复发。不同内容不复用。HTML 报告显示步骤及数据库排查方向，趋势只作观察。Chromium 检查 1280 深色及 390 浅色无横向溢出，四处引用均存在，见 report-check.json。
+- WebSocket 回环重连与漏号、重复、消息不足，Docker 退出及 OOM 状态解析，文件移动提示、等行数数据差异、JTL 汇总行拒绝均有检查。gRPC 回环从 OK 到 UNAVAILABLE，输出经转换后由原 latency_trace 阻断。closing.xml 保留首次导出器误用普通 Protobuf 字节编码的问题，改用 OTLP 十六进制标识后见 current.xml。未连真实 Docker 守护进程，未启动 JMeter，未验证第三方采集器。
+- 扩展市场使用本地已签名目录和模拟网络。修复测试缓存命中导致错误包未实际下载的问题，验证拒绝旧索引、坏包、单包补取及保留安装记录。共享 UI 检查、桌面前端构建、Web 类型检查及构建、check_web_models.py 通过。未部署官网或发布新包。
+- 相关测试按类和测试名对 regression、physics、schema、last、current 的 XML 去重，合计 290 项通过。主环境缺失的七项 MuJoCo 和一项 Schemathesis 已在可选环境补跑。Ruff 和 mypy 通过。未核验陌生项目十分钟接入、真人使用或三端真实交接。上一候选早于本轮改动，不能沿用其打包验收。
+
 <a id="w4-reviewed-run"></a>
 
 ### 2026-12-27 · Phase 4 · 首次接入、批准后执行和复测记录
