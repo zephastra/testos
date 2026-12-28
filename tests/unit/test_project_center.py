@@ -31,6 +31,34 @@ def repo(tmp_path, monkeypatch):
     return root.resolve()
 
 
+@pytest.mark.parametrize("failures", [1, 5])
+def test_center_sharing_violation(repo, monkeypatch, failures):
+    from testos_cli import project_center
+
+    inspect(repo)
+    replace = project_center.os.replace
+    attempts = []
+
+    def locked(src, dest):
+        if str(dest).endswith("center.json"):
+            attempts.append(src)
+            if len(attempts) <= failures:
+                error = PermissionError()
+                error.winerror = 32
+                raise error
+        return replace(src, dest)
+
+    monkeypatch.setattr(project_center.os, "replace", locked)
+    if failures == 1:
+        assert inspect(repo)["status"] == "REVIEW_ONLY"
+        assert len(attempts) == 2
+    else:
+        with pytest.raises(PermissionError):
+            inspect(repo)
+        assert len(attempts) == 5
+    assert len(set(attempts)) == 1 and recent()[0]["root"] == str(repo)
+
+
 def test_center_regression(repo):
     source = repo / "stock.py"
     source.write_text("def count(): return 2\n")

@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import re
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -273,7 +274,16 @@ def inspect(
     tmp = folder / f"center-{uuid4().hex}.tmp"
     with tmp.open("x", encoding="utf8") as stream:
         json.dump(report, stream, ensure_ascii=False, indent=2)
-    os.replace(tmp, folder / "center.json")
+    # Windows readers can briefly deny replacement. Retry only this atomic rename,
+    # never the scan, the grant or a test. A persistent failure remains visible.
+    for delay in (0.02, 0.05, 0.1, 0.2, 0):
+        try:
+            os.replace(tmp, folder / "center.json")
+            break
+        except PermissionError as exc:
+            if not delay or getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
     return report
 
 

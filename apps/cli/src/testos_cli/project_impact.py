@@ -94,6 +94,7 @@ def changes(root: Path, files: dict[str, bytes], base: str) -> tuple[str, list[s
     def git(*args: str) -> str:
         return subprocess.run(
             [exe, "--no-optional-locks", "-c", "core.fsmonitor=false", "-C", str(root), *args],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=12,
             check=True,
