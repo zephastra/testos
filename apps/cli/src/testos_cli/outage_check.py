@@ -9,7 +9,7 @@ from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Barrier, Event
-from time import monotonic_ns, sleep
+from time import monotonic_ns, perf_counter_ns, sleep
 from typing import Any, Literal
 
 from pydantic import Field, model_validator
@@ -71,7 +71,7 @@ def exchange(
                 if peer.recv(1) != bytes([job]):
                     raise ValueError("Missing request")
                 serve(path, job, candidate.deduplicate)
-                start = monotonic_ns()
+                start = perf_counter_ns()
                 if fault == "tcp_drop":
                     peer.shutdown(socket.SHUT_WR)
                     if client.recv(1) != b"":
@@ -85,12 +85,15 @@ def exchange(
                         pass
                     else:
                         raise ValueError("Timeout not observed")
-                    sleep(max(0, scenario.delay_ms / 1000 - (monotonic_ns() - start) / 1e9))
+                    # Recheck the full delay on a high resolution clock before releasing the ACK.
+                    deadline = start + scenario.delay_ms * 1_000_000
+                    while (remaining := deadline - perf_counter_ns()) > 0:
+                        sleep(remaining / 1e9)
                     client.settimeout(2)
                 peer.sendall(b"K")
                 if client.recv(1) != b"K":
                     raise ValueError("Failed ACK")
-                return ("late" if fault else "ok"), (monotonic_ns() - start) // 1_000_000
+                return ("late" if fault else "ok"), (perf_counter_ns() - start) // 1_000_000
 
 
 def network_trial(path: Path, scenario: Scenario, candidate: Strategy, fault: Fault) -> Row:

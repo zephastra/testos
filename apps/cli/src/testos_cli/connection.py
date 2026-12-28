@@ -584,6 +584,16 @@ class Connection:
                         result[key] = entry[key]
                 if entry.get("external_recovery_confirmed"):
                     result["next_step"] = "Recovery verified. Call propose_retest after a fix."
+        if result.get("gate") == "BLOCK" and result.get("receipt"):
+            if result["diagnostic"]["category"] != "recovery_required" or result.get(
+                "external_recovery_confirmed"
+            ):
+                result["after_fix"] = dict(
+                    tool="propose_retest",
+                    receipt=result["receipt"],
+                    requires_new_approval=True,
+                    execution="NOT_RUN",
+                )
         return result
 
     def result(self) -> Row:

@@ -525,12 +525,97 @@ def recommend(link: Connection, changes: Row) -> Row:
     )
 
 
-def history(connection: Path | None = None) -> None:
-    """Read verified project history, original failures and reusable regression IDs."""
-    from .connection import operator
+def history_html(report: Row) -> str:
+    """Static local view. Only show selected metadata from verified receipts."""
+    from html import escape
+
+    def label(value: object) -> str:
+        return escape(str(value))
+
+    runs = report["runs"]
+    known = {r["receipt"] for r in runs}
+    fixes = {a["failure"]: a["verified_retest"] for a in report["regressions"]}
+
+    def reference(digest: str) -> str:
+        if digest not in known:
+            return "原始记录未核验"
+        return f'<a href="#r-{label(digest)}">{label(digest[:12])}</a>'
+
+    def row(r: Row) -> str:
+        gate = r["gate"]
+        theme = {"PASS": "ok", "BLOCK": "bad"}.get(gate, "warn")
+        receipt = r["receipt"]
+        origin = r.get("parent")
+        trail = f"复测自 {reference(origin)}" if origin else "首次执行"
+        if receipt in fixes:
+            trail += " · 同规则复测通过 " + reference(fixes[receipt])
+        elif gate == "BLOCK":
+            trail += " · 未核实修复"
+        cases = r.get("location", {}).get("cases", [])
+        diagnostic = label(r["category"])
+        if cases:
+            diagnostic += " · 用例 " + label(", ".join(map(str, cases)))
+        return (
+            f'<article id="r-{label(receipt)}"><strong class="{theme}">{label(gate)}</strong>'
+            f"<div><b>{label(' / '.join(r['methods']))}</b> · {diagnostic}<p>{trail}</p>"
+            f"<details><summary>回执 {label(receipt[:12])}</summary>"
+            f"<code>{label(receipt)}</code><p>规则指纹</p><code>{label(r['rules'])}</code>"
+            f"</details></div><time>{label(r['approved'])}</time></article>"
+        )
+
+    patterns = report["failure_patterns"]
+    issues = "".join(
+        f"<li>{label(p['location'].get('category', 'unknown'))} · 出现 {p['occurrences']} 次"
+        f" · 再次出现 {p['reopened']} 次 · 最近失败 {reference(p['latest'])} · "
+        + (
+            "关联复测 " + reference(p["latest_verified_retest"])
+            if p["latest_verified_retest"]
+            else "未核实修复"
+        )
+        + "</li>"
+        for p in patterns
+    )
+    timeline = "".join(row(r) for r in reversed(runs))
+    return f"""<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline'">
+<title>TestOS · 测试历史</title><style>
+:root{{color-scheme:light dark;--bg:#f5f7fb;--ink:#17243b;--sub:#53637c;--line:#cdd8eb;
+--accent:#4244bf;--ok:#007650;--bad:#ab233c;--warn:#945500}}
+@media(prefers-color-scheme:dark){{:root{{--bg:#101520;--ink:#eef3ff;--sub:#a5b5d1;
+--line:#364158;--accent:#acb5ff;--ok:#64dfb8;--bad:#ff92a0;--warn:#ffca7d}}}}
+body{{max-width:1060px;margin:auto;padding:4vw;color:var(--ink);background:var(--bg);
+font:16px/1.65 system-ui,sans-serif;overflow-wrap:anywhere}}
+header,a,summary{{color:var(--accent)}}header{{font-weight:700;letter-spacing:.13em}}
+h2{{font-size:1.15rem;margin-top:2em}}p,time{{color:var(--sub);margin:.3em 0}}
+time,details{{font-size:.87rem}}summary{{cursor:pointer}}ul{{padding-left:1.3em}}
+article{{display:grid;grid-template-columns:10em 1fr auto;gap:1em;
+border-top:1px solid var(--line);padding:1.3em 0}}article:target{{outline:2px solid var(--accent)}}
+.ok{{color:var(--ok)}}.bad{{color:var(--bad)}}.warn{{color:var(--warn)}}
+@media(max-width:800px){{article{{grid-template-columns:minmax(0,1fr);gap:.3em}}}}
+</style><body><header>TestOS / 本地报告</header><h1>测试历史</h1>
+已核验 {len(runs)} · 未核验 {report["unverified"]} · 未执行 {report["not_run"]}
+<p>仅展示已核验的运行。时间为批准时间。历史统计不决定发布。</p>
+<h2>历史失败 · {len(patterns)} 组</h2>
+<ul>{issues or "<li>已核验记录中暂无阻断。</li>"}</ul>
+<h2>运行与复测</h2>{timeline or "<p>暂无可展示的回执。</p>"}</body></html>"""
+
+
+def history(
+    connection: Path | None = None, project: Path | None = None, html: Path | None = None
+) -> None:
+    """Read verified history. Optionally create a new, offline HTML file."""
+    from .connection import selected
 
     try:
-        report, _ = review(operator(connection))
+        report, _ = review(selected(connection, project))
+        if html is not None:
+            path = html.absolute()
+            if path.suffix.lower() != ".html" or path.resolve() != path:
+                raise ValueError("Use a new HTML file without redirects")
+            page = history_html(report)
+            with path.open("x", encoding="utf8") as stream:
+                stream.write(page)
         typer.echo(json.dumps(report))
     except agent_kit.ERRORS as exc:
         raise typer.BadParameter("Check the local connection and its receipts.") from exc

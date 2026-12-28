@@ -220,6 +220,8 @@ PYTEST = r"""
 import sys,json
 from pathlib import Path
 import pytest
+# Tests may replace argv while exercising a CLI. Pin the original target first.
+_source_path=Path(sys.argv[1]).resolve()
 sys.path.insert(0,str(Path.cwd()))
 class Evidence:
     def __init__(self):
@@ -248,7 +250,7 @@ class Evidence:
                 self.errors+=1
 e=Evidence()
 rc=pytest.main(["-q","--tb=short","-p","no:cacheprovider","--noconftest",*sys.argv[2:]],plugins=[e])
-seen=any(getattr(m,"__file__",None) and Path(m.__file__).resolve()==Path(sys.argv[1]).resolve()
+seen=any(getattr(m,"__file__",None) and Path(m.__file__).resolve()==_source_path
          for m in list(sys.modules.values()))
 Path(".proof").write_text(json.dumps([seen,e.ran,e.failed,e.errors,e.collection_failed]))
 raise SystemExit(rc)

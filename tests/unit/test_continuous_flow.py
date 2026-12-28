@@ -56,6 +56,64 @@ def test_resume_after_fix_and_history(link, monkeypatch):
     invoke(*args, expected=2)
 
 
+def test_review_and_run_once(link, monkeypatch, tmp_path):
+    from testos_cli.main import app
+    from typer.testing import CliRunner
+
+    root = link.bound_project()
+    nested = root / "sub"
+    nested.mkdir()
+    monkeypatch.setattr(
+        connection,
+        "project_link",
+        lambda path: link.root if path == root else tmp_path / "absent",
+    )
+    args = ["assist", "--project", nested, "--resume"]
+    review_args = ["review-next", "--project", str(nested), "--resume", "--run"]
+    assert invoke(*args)["next"] == "review-next"
+    runner = CliRunner()
+    declined = runner.invoke(app, review_args, input="n\n")
+    assert declined.exit_code != 0 and link.active() is None
+    run = runner.invoke(app, review_args, input="y\ny\n")
+    assert run.exit_code == 1, run.output[-300:]
+    failed = invoke(*args)["result"]
+    assert failed["gate"] == "BLOCK" and failed["receipt"] in run.output
+    assert failed["after_fix"]["requires_new_approval"]
+    assert runner.invoke(app, review_args, input="y\ny\n").exit_code != 0
+    assert invoke(*args)["result"]["receipt"] == failed["receipt"]
+    check_pack.file(root, 1).write_text(json.dumps(GOOD))
+    assert invoke(*args, "--after-fix", failed["after_fix"]["receipt"])["next"] == "review-next"
+    retry = runner.invoke(app, review_args, input="y\n")
+    assert retry.exit_code == 0, retry.output[-300:]
+    fixed = invoke(*args)["result"]
+    assert fixed["parent"] == failed["receipt"] and fixed["gate"] == "PASS"
+    report = tmp_path / "timeline.html"
+    command = ["project-history", "--project", root, "--html", report]
+    info = invoke(*command)
+    assert len(info["runs"]) == 2 and len(info["regressions"]) == 1
+    page = report.read_text(encoding="utf8")
+    assert "同规则复测通过" in page and f"#r-{failed['receipt']}" in page
+    assert f"#r-{fixed['receipt']}" in page and str(root) not in page
+    invoke(*command, expected=2)
+    assert page == report.read_text(encoding="utf8")
+    invoke("project-history", "--project", root, "--connection", link.root, expected=2)
+
+
+def test_initial_suite_is_draft_only(tmp_path, monkeypatch):
+    from pathlib import Path
+
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path / "private"))
+    root = tmp_path / "fresh"
+    root.mkdir()
+    (root / "test_first.py").write_text("def test_value(): assert True")
+    info = invoke("assist", "--project", root)
+    assert info["next"] == "review-next" and info["draft"]["objective"] == "project"
+    assert info["execution"] == "NOT_RUN" and connection.selected(None, root).active() is None
+    from testos_cli.agent_review import current_request
+
+    assert current_request(connection.selected(None, root))[1] == info["draft"]
+
+
 def test_compose_hint_draft(link, monkeypatch):
     from testos_cli import delivery_setup
 

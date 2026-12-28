@@ -1,5 +1,14 @@
 # 用 Codex、WorkBuddy 或 OpenClaw 调用 TestOS
 
+## 首次测试和本地报告
+
+在已获准运行测试的项目根目录执行 `testos assist --project .`。首次只发现全量测试和按变更测试两种选择且无历史时，默认起草全量计划。仍可用 `--objective changes` 指定变更范围。其他选项由助手或用户按需求选择。仅需查看时使用 `--describe`。
+
+1. 操作员在独立终端用 `testos review-next --resume --run` 核对计划、执行范围和风险，确认后立即运行一次。省略 `--run` 保持原有的仅授权流程。两种方式选一种，避免与其他客户端争用同一次授权。
+2. 助手执行 `testos assist --resume` 或调用 `test_result` 取回结果。完成运行的返回码为 0（通过）、1（阻断）或 2（证据不足）。取消或参数错误也可能非零，须核对完成状态、判定和回执。未完成时先查本地状态，不自动重放。
+3. 修复实现后依据当前 BLOCK 的 `after_fix.receipt` 运行 `testos assist --resume --after-fix <原失败回执>`，再由操作员重复第 1 步。恢复要求优先。不能用另一次无关联的通过关闭历史失败。
+4. 在项目根目录运行 `testos project-history --project . --html ../history.html`，用浏览器离线查看失败分组与复测关系。文件名需未使用，输出 JSON 保持可用。报告含回执及批准时间，仅供本地查看。复核时重新读取原始记录。
+
 ## 从工作目录继续测试
 
 首次在可信项目根目录执行 `testos assist --project . --describe` 建立本机连接。之后在同一仓库的项目子目录运行以下命令。助手仅在操作员另行批准后使用计划摘要执行。每次执行消耗一次授权。

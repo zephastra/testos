@@ -2,6 +2,7 @@
 
 import ast
 import json
+import os
 from collections.abc import Callable
 from importlib.util import find_spec
 from pathlib import Path
@@ -28,6 +29,19 @@ from testos_policy import AgentBudget, ToolExecutor
 Row = dict[str, Any]
 
 
+def audit_path(path: Path) -> Path:
+    """Keep portable relative audit IDs even on Windows with long profile names."""
+    if (
+        os.name == "nt"
+        and path.is_absolute()
+        and len(path.drive) == 2
+        and ".." not in path.parts
+        and len(str(path)) >= 240
+    ):
+        return Path("\\\\?\\" + str(path))
+    return path
+
+
 class Reads:
     def __init__(
         self,
@@ -40,7 +54,7 @@ class Reads:
     ) -> None:
         self.id = uuid4().hex
         self.folder = root / "agent-audit" / self.id
-        self.folder.mkdir(parents=True)
+        audit_path(self.folder).mkdir(parents=True)
         self.trace: list[str] = []
         self.executor = ToolExecutor(AgentBudget(ExecutionBudget(max_tool_calls=limit)))
         self.resource = ResourceRef(kind=ResourceKind.SCENARIO, id=self.id, tenant_id="local")
@@ -110,7 +124,7 @@ class Reads:
             self.context,
         )
         audit = self.executor.audit_event(record)
-        with (self.folder / (ident + ".json")).open("x", encoding="utf8") as output:
+        with audit_path(self.folder / (ident + ".json")).open("x", encoding="utf8") as output:
             json.dump(
                 {"record": record.model_dump(mode="json"), "audit": audit.model_dump(mode="json")},
                 output,

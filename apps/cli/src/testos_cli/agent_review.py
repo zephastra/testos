@@ -71,7 +71,9 @@ def current_request(link: connection.Connection, *, delivery: bool = False) -> t
     ):
         raise ValueError("Stale suggestion")
     plan: Row
-    record = read(link.root / item["audit"])["record"]
+    from .guided import audit_path
+
+    record = read(audit_path(link.root / item["audit"]))["record"]
     if item["tool"] == "propose_retest" and not item["args"]:
         reply, plan = link.propose_retest(), {}
     elif item["tool"] == "propose_test_plan":
@@ -327,9 +329,15 @@ def review_next(
     connection_path: Path | None = typer.Option(None, "--connection"),
     details: bool = False,
     project: Path | None = None,
+    run: bool = False,
+    resume: bool = False,
 ) -> None:
-    """Review the latest assistant request locally, without pasting a selection or approval ID."""
+    """Review the latest request. --run consumes only the grant issued here."""
     try:
+        if resume:
+            from .assist import discover
+
+            project = discover((project or Path.cwd()).resolve(strict=True))
         link = connection.selected(connection_path, project)
         item, reply, plan = current_request(link)
         typer.echo(f"项目  {link.project}")
@@ -434,12 +442,31 @@ def review_next(
         if verification.get("spec", {}).get("contract") and not retry:
             typer.confirm("已对照独立需求核实上述规则和全部样本预期？", default=False, abort=True)
         typer.echo("助手可读取检查状态、差异位置和凭据摘要。")
-        typer.confirm("仅批准本次执行，十分钟内有效？", default=False, abort=True)
+        question = "按以上范围批准并立即执行一次？" if run else "仅批准本次执行，十分钟内有效？"
+        typer.confirm(question, default=False, abort=True)
         if current_request(link)[0] != item or (
             path and fingerprint(read(path)) != fingerprint(plan)
         ):
             raise ValueError("Proposal changed during review")
-        connection.publish(link, path, retry, preview["approval_digest"], False, source=source)
+        grant = connection.publish(
+            link, path, retry, preview["approval_digest"], False, source=source
+        )
+        if run:
+            current = link.active()
+            if (
+                current is None
+                or current.root != Path(grant["evidence"])
+                or current.ticket["plan_pin"] != verification["digest"]
+                or current.inspect()["state"] != "AVAILABLE"
+            ):
+                raise ValueError("The reviewed grant is no longer available")
+            result = current.run(require_fresh=True)
+            if result["state"] != "COMPLETED" or not result.get("receipt"):
+                raise ValueError("Missing result")
+            typer.echo(json.dumps(link.feedback(current, result)))
+            if result["gate"] != "PASS":
+                raise typer.Exit(1 if result["gate"] == "BLOCK" else 2)
+            return
         typer.echo("已批准一次。请让助手重新检查授权并运行测试。")
     except (typer.Exit, typer.BadParameter):
         raise

@@ -93,6 +93,18 @@ def propose(
         args = matching[0]
     elif focus["proposal"]:
         args = focus["proposal"]
+    elif (
+        state == "NEEDS_APPROVAL"
+        and focus["action"] == "choose_scope"
+        and focus["verified"] == 0
+        and focus["unverified"] == 0
+        and len(choices) == 2
+        and {"objective": "project"} in choices
+        and {"objective": "changes"} in choices
+    ):
+        # Without a baseline, offer the detected suite for local review.
+        args = {"objective": "project"}
+        response["basis"] = "initial_suite_without_baseline"
     elif focus["action"] == "choose_scope" and len(choices) == 1:
         args = choices[0]
     else:

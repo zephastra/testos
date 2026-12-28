@@ -107,6 +107,8 @@ def test_node_requires_completed_cases(body, status, count):
         ("pytest.skip('not available')", "UNVERIFIED"),
         ("raise RuntimeError('environment')", "UNVERIFIED"),
         ("pytest.fail('no data')", "UNVERIFIED"),
+        ("import sys; sys.argv = []", "PASS"),
+        ("import sys; sys.argv = ['cli', '42']; assert False", "ASSERTION"),
     ],
 )
 def test_expected_exception_evidence(body, status):
