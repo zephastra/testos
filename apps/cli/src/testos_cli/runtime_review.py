@@ -217,6 +217,7 @@ export default async function* report(events) {
 
 
 PYTEST = r"""
+import doctest
 import sys,json
 from pathlib import Path
 import pytest
@@ -239,7 +240,9 @@ class Evidence:
         # A missing expected exception is reported as pytest.Failed, not AssertionError.
         missing_exception = (call.excinfo.type is pytest.fail.Exception and
                              str(call.excinfo.value).startswith("DID NOT RAISE "))
-        if call.excinfo.errisinstance(AssertionError) or missing_exception:
+        # A doctest output mismatch is a failed check. UnexpectedException remains an error.
+        mismatch = call.excinfo.errisinstance((AssertionError, doctest.DocTestFailure))
+        if mismatch or missing_exception:
             self.failed.append(item.nodeid)
     def pytest_runtest_logreport(self,report):
         if report.when=="call" and not report.skipped:

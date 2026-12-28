@@ -107,6 +107,16 @@ def test_node_requires_completed_cases(body, status, count):
         ("pytest.skip('not available')", "UNVERIFIED"),
         ("raise RuntimeError('environment')", "UNVERIFIED"),
         ("pytest.fail('no data')", "UNVERIFIED"),
+        (
+            "import doctest; doctest.DebugRunner().run("
+            "doctest.DocTestParser().get_doctest('>>> 1/0\\n2\\n',{},'probe','x',0))",
+            "UNVERIFIED",
+        ),
+        (
+            "import doctest; doctest.DebugRunner().run("
+            "doctest.DocTestParser().get_doctest('>>> 1\\n2\\n',{},'probe','x',0))",
+            "ASSERTION",
+        ),
         ("import sys; sys.argv = []", "PASS"),
         ("import sys; sys.argv = ['cli', '42']; assert False", "ASSERTION"),
     ],
