@@ -6,6 +6,9 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P5 / P7 / P9 · [三组受控对照、助手简报、跨系统定位与同规则复发检查](docs/implementation-status.md#w4-compare-local)。本机公开项目植入故障，保留工具超时和 TestOS 组一次未完成。未验证自然缺陷检出优势。
+- [ ] W4.P3 / P9 · 项目方提供可恢复的已运行副本和独立业务预期后，用未参与接入的开发者复核首次配置、人工介入、漏报、误报与二次使用成本。缺少上述条件时不把本机编制检查的时间当成首次接入结果。
+
 - [x] W4.P3 / P5 / P7 / P9 · [按项目选能力、受约束草案、回执定位与历史复发](docs/implementation-status.md#w4-observed-actions)。验证本地 MCP、CLI 和隔离副本，不计真人使用。
 - [x] W4.EXT · [有界重连、退出状态、离线 gRPC 导入及市场缓存恢复](docs/implementation-status.md#w4-observed-actions)。Docker 状态仅模拟，市场未上线新包。
 - [x] W4.P3 / P5 / P7 / P9 · [首次接入 Python 库、Codex 选测与同计划复测、三份复核配置](docs/implementation-status.md#w4-local-alpha5)。陌生业务系统和真实三端交接仍按下方条件待验。

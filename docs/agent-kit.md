@@ -1,5 +1,21 @@
 # 用 Codex、WorkBuddy 或 OpenClaw 调用 TestOS
 
+## 第一次使用
+
+在已安装 TestOS 的本机，进入获准检查的项目目录。先用简报查看当前状态和可选操作。
+
+```sh
+testos assist --project . --brief
+```
+
+首次调用会创建本机连接并记录审计信息，不提出计划、不执行测试。使用 MCP 的助手可调用 `inspect_project` 并传入 `{"brief":true}`。已有连接也可在同一仓库子目录用 `testos assist --resume --brief`。
+
+1. 先看 `focus.state`、`focus.action` 和 `focus.recovery`。上次执行状态未知时先核对副作用和恢复情况。已完成时先读 `test_result`。简报里的 `history.latest` 仅代表最近一份可核验的历史记录，`history.recurring` 最多列三项曾复发的故障，是否已修复要查对应回执。
+2. 需要选测时，让助手按需求核对 `guide.actions` 的权限、成本、证据和恢复条件。简报最多给八项。`total_actions` 更大、需要填写步骤或缺少依据时，请用 `--describe` 或不带参数的 `inspect_project` 展开，不要猜。
+3. 让助手用选项的 `pick` 申请草案。看到 `review-next` 后，由你执行 `testos review-next --resume --run`，核对范围后决定是否批准。修复后按下文使用原失败回执复测。简报、历史成功和助手建议都不会授权执行。
+
+联合核验失败时，诊断中的 `sources` 指明出错环节，`positions` 按原因列出已批准操作在清单中的序号，从 1 开始。例如 `{"cache":{"mismatch":[2]}}` 表示缓存里第 2 项的结果不符。重复出现时序号只列一次，次数以原始计数为准。未知操作不分配序号，观测窗口不完整时不能推断丢失。旧回执可能只有分类，不据此推断具体位置。
+
 ## 从项目中选择能力
 
 在项目目录执行 `testos assist --project . --describe`，或通过 MCP 调用 `inspect_project`。由调用方模型根据用户目标选择 `guide.actions` 一项。先阅读依据、前置条件、所需输入、权限、资源、证据和恢复方式。成本描述的是资源类别和单次授权上限，实际时长和请求预算以审批预览为准。缺失方法说明时先核对具体计划。
