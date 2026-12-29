@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from graphlib import CycleError, TopologicalSorter
 from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
@@ -34,6 +35,15 @@ class Consumption(Data):
     events: list[Expected] = Field(max_length=512)
 
 
+Source = Literal["database", "message", "cache", "worker"]
+
+
+class Handoff(Data):
+    source: Source
+    target: Source
+    max_lag_ms: int = Field(ge=1, le=86_400_000)
+
+
 class Contract(Data):
     operations: list[Expected] = Field(min_length=1, max_length=128)
     deadline_ms: int = Field(ge=1, le=86_400_000)
@@ -42,9 +52,22 @@ class Contract(Data):
     ordered: bool = False
     sequential: bool = False
     precedence: list[list[int]] = Field(default_factory=list, max_length=128)
+    handoffs: list[Handoff] = Field(default_factory=list, max_length=6)
 
     @model_validator(mode="after")
     def distinct(self) -> Contract:
+        graph: TopologicalSorter[str] = TopologicalSorter()
+        pairs = set()
+        for edge in self.handoffs:
+            pair = (edge.source, edge.target)
+            if pair in pairs or edge.max_lag_ms > self.deadline_ms:
+                raise ValueError("Use distinct handoffs within the observation deadline")
+            graph.add(edge.target, edge.source)
+            pairs.add(pair)
+        try:
+            graph.prepare()
+        except CycleError as exc:
+            raise ValueError("Cyclic source ordering") from exc
         if len(set(self.consumers)) != len(self.consumers) or (self.ordered and not self.consumers):
             raise ValueError("Invalid consumer contract")
         if self.precedence and (
@@ -173,6 +196,39 @@ def sequence(contract: Contract, observed: Observation) -> Row:
     )
 
 
+def handoffs(contract: Contract, observed: Observation) -> list[Row]:
+    """First visibility on a common clock. Never infer order within one poll."""
+    times: dict[str, dict[int, int]] = {}
+    for name in SOURCES:
+        times[name] = {}
+        for e in getattr(observed, name).events:
+            times[name][e.op] = min(times[name].get(e.op, e.at_ms), e.at_ms)
+    rows = []
+    for edge in contract.handoffs:
+        start, end = times[edge.source], times[edge.target]
+        lag = [
+            end[o.op] - start[o.op] if o.op in start and o.op in end else None
+            for o in contract.operations
+        ]
+        rows.append(dict(**edge.model_dump(), lag_ms=lag))
+    return rows
+
+
+def handoff_issues(row: Row) -> Row:
+    issues: dict[str, list[int]] = {}
+    for index, lag in enumerate(row["lag_ms"], 1):
+        if lag is None or lag == 0:
+            reason = "unresolved"
+        elif lag < 0:
+            reason = "early"
+        elif lag > row["max_lag_ms"]:
+            reason = "late"
+        else:
+            continue
+        issues.setdefault(reason, []).append(index)
+    return issues
+
+
 def observe(reference: Row, candidate: Row, limit: int) -> Row:
     if limit:
         raise ValueError("Use exact checks")
@@ -193,6 +249,7 @@ def observe(reference: Row, candidate: Row, limit: int) -> Row:
     }
     counters = {k: v.model_dump() for k, v in observed.retained.items()}
     return dict(
+        **(dict(handoffs=handoffs(contract, observed)) if contract.handoffs else {}),
         **(
             dict(sequence=sequence(contract, observed))
             if contract.sequential or contract.precedence
@@ -207,9 +264,19 @@ def observe(reference: Row, candidate: Row, limit: int) -> Row:
     )
 
 
-def verdict(facts: Row) -> str:
+def verdict(facts: Row, rules: Row | None = None) -> str:
     sources = facts.get("sources", {})
     count = facts.get("operations")
+    if rules and "handoffs" in rules:
+        measured = facts.get("handoffs")
+        if (
+            not isinstance(measured, list)
+            or rules["operations"] != count
+            or any(not isinstance(item, dict) for item in measured)
+            or [{k: row.get(k) for k in ("source", "target", "max_lag_ms")} for row in measured]
+            != rules["handoffs"]
+        ):
+            return "INCONCLUSIVE"
     if (
         type(count) is not int
         or not 1 <= count <= 128
@@ -256,6 +323,30 @@ def verdict(facts: Row) -> str:
         return "BLOCK"
     if any(any(s[k] for k in VIOLATIONS) for s in sources.values()):
         return "BLOCK"
+    unresolved = False
+    if "handoffs" in facts:
+        rows = facts["handoffs"]
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 6:
+            return "INCONCLUSIVE"
+        for row in rows:
+            if not isinstance(row, dict):
+                return "INCONCLUSIVE"
+            lag = row.get("lag_ms")
+            if (
+                row.get("source") not in SOURCES
+                or row.get("target") not in SOURCES
+                or row["source"] == row["target"]
+                or type(row.get("max_lag_ms")) is not int
+                or not 1 <= row["max_lag_ms"] <= 86_400_000
+                or not isinstance(lag, list)
+                or len(lag) != count
+                or any(type(v) is not int or abs(v) > 86_400_000 for v in lag)
+            ):
+                return "INCONCLUSIVE"
+        issues = [handoff_issues(row) for row in rows]
+        if any("early" in item or "late" in item for item in issues):
+            return "BLOCK"
+        unresolved = any("unresolved" in item for item in issues)
     if "sequence" in facts:
         seq = facts["sequence"]
         first, last = 2, count
@@ -291,4 +382,8 @@ def verdict(facts: Row) -> str:
             return "BLOCK"
         if seq["unresolved"]:
             return "INCONCLUSIVE"
-    return "PASS" if all(s["observed"] == count for s in sources.values()) else "INCONCLUSIVE"
+    return (
+        "PASS"
+        if not unresolved and all(s["observed"] == count for s in sources.values())
+        else "INCONCLUSIVE"
+    )

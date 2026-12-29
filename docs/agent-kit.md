@@ -16,6 +16,28 @@ testos assist --project . --brief
 
 联合核验失败时，诊断中的 `sources` 指明出错环节，`positions` 按原因列出已批准操作在清单中的序号，从 1 开始。例如 `{"cache":{"mismatch":[2]}}` 表示缓存里第 2 项的结果不符。重复出现时序号只列一次，次数以原始计数为准。未知操作不分配序号，观测窗口不完整时不能推断丢失。旧回执可能只有分类，不据此推断具体位置。
 
+### 少一次往返的复测
+
+如果用户已经明确要跑默认项目测试，可直接调用 `propose_test_plan`，参数为 `{"objective":"project"}`。仍须检查本次实际选择和遗漏的范围。目标不明确时先用 `inspect_project`。本机审核并执行后，助手要读结果且有复测意图时可调用 `propose_retest`，传入 `{"include_result":true}`。
+
+- `result` 是已核实的结果。只有 `BLOCK` 才附带原失败和复测建议。出现 `RECOVERY_REQUIRED` 要先核实恢复。助手无权批准、执行第二轮或代替用户授权。
+- 修复后由操作人另行审核复测。用 `test_result` 核对 `parent` 和原始 `receipt`。只读复核始终使用 `test_result`。原来的无参调用仍可用。
+- `analyze_changes` 中，`changed_failed_test` 表示有历史失败的同一份测试文件通过静态依赖或已记录的运行依赖关联到本次变更。`matched_tests` 使用本次清单中从 1 开始的序号。测试文件内容变化后原定位失效。未知依赖和无效历史仍需保守检查。
+
+### 跨系统时序和事务重试
+
+经确认，同一笔操作应当先写入数据库，再进入后台任务记录，且两次首次可见的间隔应不超过 1 秒时，可用以下命令预览新规则。示例使用 PowerShell 和虚构输入。
+
+```powershell
+testos delivery-plan --project . --operations '[[1,17],[2,23]]' --deadline-ms 5000 --handoffs '[{"source":"database","target":"worker","max_lag_ms":1000}]'
+```
+
+确认预期和预览后，原命令追加 `--approve <digest>` 只会新建规则包。执行和采集须单独批准。可选来源为 `database`、`message`、`cache`、`worker`。最多 6 条不同的有向规则，不允许循环，单条时限不能超过整体观察窗口。若还要限定不同操作的先后，使用 `--precedence '[[1,2]]'`。每路必须使用同一个相对时钟。无法区分先后时保留 `INCONCLUSIVE`，不得把轮询间隔作为真实服务延迟。
+
+实时采集返回 `observation_gap` 时，`sample` 是出现过长间隔的采样序号，`gap_ms` 和 `limit_ms` 分别是实际间隔与原上限。先查观察器和本机负载。原窗口不能补点，需重新审核并采集完整的新窗口。
+
+在 `recovery_trace` 的 `reference` 中设置 `"retry_workers":4`，并使用启用 `retry` 的候选策略，可在一次性 SQLite 副本上对每个断点重放同一笔事务。未指定时保持原有单次重试行为。先核对断点状态，再核对重试完成数、尝试重叠、余额、流水和清理。并发不足或证据缺失不能判为通过。
+
 ## 从项目中选择能力
 
 在项目目录执行 `testos assist --project . --describe`，或通过 MCP 调用 `inspect_project`。由调用方模型根据用户目标选择 `guide.actions` 一项。先阅读依据、前置条件、所需输入、权限、资源、证据和恢复方式。成本描述的是资源类别和单次授权上限，实际时长和请求预算以审批预览为准。缺失方法说明时先核对具体计划。

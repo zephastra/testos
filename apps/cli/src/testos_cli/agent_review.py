@@ -74,8 +74,13 @@ def current_request(link: connection.Connection, *, delivery: bool = False) -> t
     from .guided import audit_path
 
     record = read(audit_path(link.root / item["audit"]))["record"]
-    if item["tool"] == "propose_retest" and not item["args"]:
-        reply, plan = link.propose_retest(), {}
+    if item["tool"] == "propose_retest" and (
+        item["args"] == {}
+        or (
+            set(item["args"]) == {"include_result"} and type(item["args"]["include_result"]) is bool
+        )
+    ):
+        reply, plan = link.propose_retest(**item["args"]), {}
     elif item["tool"] == "propose_test_plan":
         reply, plan = agent_proposal.selection(link, **item["args"])
     else:

@@ -48,6 +48,49 @@ def test_delivery(source):
     assert evaluate("delivery", reference, data)[0] == "INCONCLUSIVE"
 
 
+def test_expected_first_visibility_and_delay():
+    from testos_cli import delivery_check, trace_check
+
+    rule, data = pack_author.example("delivery_trace")
+    edge = dict(source="database", target="cache", max_lag_ms=20)
+    ref = dict(rule["reference"], handoffs=[edge])
+    event = data["cache"]["events"][0]
+    event["value"] = 17
+    requirements = trace_check.evidence_requirements("delivery", ref)
+    for t, expected, issue in [
+        (19, "BLOCK", "early"),
+        (20, "INCONCLUSIVE", "unresolved"),
+        (41, "BLOCK", "late"),
+        (40, "PASS", ""),
+    ]:
+        event["at_ms"] = t
+        gate, facts = evaluate("delivery", ref, data)
+        assert gate == expected
+        assert delivery_check.verdict(facts, requirements) == expected
+        if issue:
+            assert connection.trace_findings(facts)["handoffs"] == [
+                dict(index=1, source="database", target="cache", **{issue: [1]})
+            ]
+        if issue == "unresolved":
+            info = connection.explain(dict(gate=gate, trace=facts))
+            assert info["category"] == "incomplete_evidence"
+            assert info["details"][0]["handoffs"][0]["unresolved"] == [1]
+        assert '"op"' not in json.dumps(facts) and '"value"' not in json.dumps(facts)
+    facts["handoffs"][0]["max_lag_ms"] = 21
+    assert delivery_check.verdict(facts, requirements) == "INCONCLUSIVE"
+    del facts["handoffs"]
+    assert delivery_check.verdict(facts, requirements) == "INCONCLUSIVE"
+    for invalid in (
+        edge,
+        dict(edge, source="cache", target="database"),
+        dict(edge, max_lag_ms=101, target="worker"),
+    ):
+        with pytest.raises(ValueError):
+            delivery_check.Contract.model_validate(dict(ref, handoffs=[edge, invalid]))
+    data["cache"]["closed"] = False
+    assert evaluate("delivery", ref, data)[0] == "INCONCLUSIVE"
+
+
 def test_correlated_ids_not_totals():
     rule, data = pack_author.example("delivery_trace")
     rule["reference"]["operations"].append(dict(op=2, value=16))

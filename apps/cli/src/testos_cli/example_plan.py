@@ -61,9 +61,10 @@ def probes(target: Row, expr: ast.expr) -> list[list[int]]:
     return result[:12]
 
 
-def inventory(root: Path) -> list[tuple[Row, ast.expr, str]]:
-    files: dict[str, bytes] = {}
-    scan(root, inventory=files)
+def inventory(root: Path, files: dict[str, bytes] | None = None) -> list[tuple[Row, ast.expr, str]]:
+    if files is None:
+        files = {}
+        scan(root, inventory=files)
     return [
         (target, expr, hashlib.sha256(files[target["source"]]).hexdigest())
         for target, expr in example_logic.inventory(files, PRIVATE)
@@ -71,7 +72,7 @@ def inventory(root: Path) -> list[tuple[Row, ast.expr, str]]:
     ]
 
 
-def options(root: Path) -> list[Row]:
+def options(root: Path, files: dict[str, bytes] | None = None) -> list[Row]:
     return [
         dict(
             target=i,
@@ -81,7 +82,7 @@ def options(root: Path) -> list[Row]:
             comparisons=sum(isinstance(n, ast.Compare) for n in ast.walk(e)),
             revision=fingerprint([t, sha]),
         )
-        for i, (t, e, sha) in enumerate(inventory(root), 1)
+        for i, (t, e, sha) in enumerate(inventory(root, files), 1)
     ]
 
 

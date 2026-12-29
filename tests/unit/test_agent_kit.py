@@ -346,6 +346,12 @@ def test_one_connection_spans_retest_without_reusing_grant(tmp_path):
             before = await call("run_test")
             assert before["gate"] == "BLOCK" and before == await call("test_result")
             assert before["difference"]["changed"] == 2
+            response = await client.call_tool("propose_retest", {"include_result": True})
+            combined = json.loads(response.content[0].text)
+            assert combined["result"] == before and combined["original"] == before["receipt"]
+            assert combined["state"] == "NEEDS_APPROVAL" and combined["execution"] == "NOT_RUN"
+            suggestion = read(link / "suggestion.json")
+            assert suggestion["args"] == {"include_result": True}
             (link / "sample" / "actual.csv").write_text("region,total\nB,30\nA,15\n")
             retry = cli("recheck", *args)
             assert retry["verification"]["parent"] == before["receipt"]
@@ -354,6 +360,10 @@ def test_one_connection_spans_retest_without_reusing_grant(tmp_path):
             assert (await call("inspect_test"))["previous"] == before["receipt"]
             after = await call("run_test")
             assert after["gate"] == "PASS" and after == await call("test_result")
+            response = await client.call_tool("propose_retest", {"include_result": True})
+            passed = json.loads(response.content[0].text)
+            assert passed["result"] == after and "original" not in passed
+            assert read(link / "suggestion.json") == suggestion
             assert "actual.csv" not in json.dumps(after)
             original = read(Path(grant["evidence"]) / "result" / "receipt.json")
             assert fingerprint(original) == before["receipt"]

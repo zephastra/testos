@@ -255,7 +255,9 @@ def method_pin(plan: Limits) -> str:
     if plan.kind in ("transfer", "recovery"):
         paths.append(business_check.__file__)
     if plan.kind == "recovery":
-        paths.append(transfer_check.__file__)
+        from . import state_check
+
+        paths.extend([transfer_check.__file__, state_check.__file__])
     if plan.kind == "sweep":
         paths.append(physics_trace.__file__)
     if plan.kind == "endurance":
@@ -368,14 +370,24 @@ def observe(plan: Limits, reference: Row, candidate: Row) -> Row:
     )
 
 
-def verdict(plan: Limits, facts: Row) -> str:
+def evidence_requirements(kind: str, reference: Row) -> Row:
+    """Keep required observations available when replaying a sealed receipt."""
+    if kind == "delivery" and reference.get("handoffs"):
+        return dict(handoffs=reference["handoffs"], operations=len(reference["operations"]))
+    if kind == "recovery" and reference.get("retry_workers", 1) > 1:
+        return dict(retry_workers=reference["retry_workers"], cuts=reference["cuts"])
+    return {}
+
+
+def verdict(plan: Limits, facts: Row, requirements: Row | None = None) -> str:
     if facts["complete"] is not True:
         return "INCONCLUSIVE"
+    rules = requirements or {}
     if plan.kind in ("delivery", "outage"):
         from . import delivery_check, outage_check
 
         if plan.kind == "delivery":
-            return delivery_check.verdict(facts)
+            return delivery_check.verdict(facts, rules)
         return outage_check.verdict(facts)
     if plan.kind == "transfer":
         from .transfer_check import consistent
@@ -384,7 +396,7 @@ def verdict(plan: Limits, facts: Row) -> str:
     if plan.kind == "recovery":
         from .recovery_check import verdict as recovery_verdict
 
-        return recovery_verdict(facts)
+        return recovery_verdict(facts, rules)
     if plan.kind == "reconcile":
         return (
             "PASS"
@@ -483,7 +495,7 @@ def verified(folder: Path, pin: str) -> Row:
         or fingerprint(report) != pin
         or report["approval"] != fingerprint(record)
         or report["release"] != "UNDECIDED"
-        or verdict(policy, report["facts"]["trace"]) != report["gate"]
+        or verdict(policy, report["facts"]["trace"], record["criteria"]) != report["gate"]
     ):
         raise ValueError("Trace evidence changed")
     return record
@@ -505,7 +517,10 @@ def perform(
     if (root / scope.reference).samefile(root / scope.candidate):
         raise ValueError("Independent baseline required")
     criteria = dict(
-        root=fingerprint(str(root)), plan=scope.model_dump(), reference=fingerprint(reference)
+        root=fingerprint(str(root)),
+        plan=scope.model_dump(),
+        reference=fingerprint(reference),
+        **evidence_requirements(scope.kind, reference),
     )
     if scope.kind in (
         "route",
@@ -559,7 +574,10 @@ def perform(
     except ValueError:
         facts = {"complete": False}
     report = dict(
-        approval=digest, gate=verdict(scope, facts), release="UNDECIDED", facts=dict(trace=facts)
+        approval=digest,
+        gate=verdict(scope, facts, criteria),
+        release="UNDECIDED",
+        facts=dict(trace=facts),
     )
     write(folder / "receipt.json", report)
     return dict(digest=fingerprint(report), **report)

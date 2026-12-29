@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import Field
 from testos_driver_sdk import check_pack as contract
@@ -13,6 +13,9 @@ from testos_driver_sdk.check_pack import Check, CheckPack, Data
 from . import trace_check
 from .local_retest import read, write
 from .project_scan import fingerprint, scan
+
+if TYPE_CHECKING:
+    from .local_plan import Discovery
 
 Row = dict[str, Any]
 FORMAT = "check-pack/1"
@@ -179,12 +182,17 @@ def related_failures(history: Row, asset: str, key: str) -> list[Row]:
     return found
 
 
-def catalog(root: Path, history: Row) -> Row:
+def catalog(root: Path, history: Row, capture: Discovery | None = None) -> Row:
     if not (root / NAME).exists():
         return {}
     try:
         pack = manifest(root)
-        files = inventory(root, pack)
+        if capture is None:
+            files = inventory(root, pack)
+        else:
+            snapshot = Inventory(capture.files)
+            snapshot.truncated = capture.truncated
+            files = snapshot
     except (ValueError, KeyError, OSError, TypeError, RecursionError, OverflowError):
         return dict(missing=["check_manifest_invalid"])
     asset = revision(pack)
@@ -258,6 +266,7 @@ def scope(root: Path, plan: Plan) -> tuple[Row, dict[int, Row]]:
                 method=check.method,
                 limit=check.limit,
                 pin=trace_check.method_pin(lim),
+                **trace_check.evidence_requirements(lim.kind, check.reference),
                 **(
                     dict(total_permitted=check.reference["max_slow_windows"])
                     if check.method == "sustained_trace"
@@ -336,7 +345,7 @@ def judge(rules: list[Row], rows: list[Row]) -> str:
             and row["facts"].get("total_permitted") != rule["total_permitted"]
         ):
             raise ValueError("Changed cumulative budget")
-        status = trace_check.verdict(lim, row["facts"])
+        status = trace_check.verdict(lim, row["facts"], rule)
         if row["index"] != rule["index"] or status != row["gate"]:
             raise ValueError("Invalid measurement")
         outcomes.append(status)
@@ -390,7 +399,7 @@ def perform(
         raise ValueError("Scope changed")
     folder.mkdir(mode=0o700)
     write(folder / "approval.json", binding)
-    rows = []
+    rows: list[Row] = []
     for i, sample in samples.items():
         check = pack.checks[i - 1]
         lim = capability(check)
@@ -398,7 +407,8 @@ def perform(
             facts = trace_check.observe(lim, check.reference, sample)
         except (ValueError, TypeError, KeyError, OverflowError, RuntimeError):
             facts = {"complete": False}
-        rows.append(dict(index=i, gate=trace_check.verdict(lim, facts), facts=facts))
+        rule = criteria["rules"][len(rows)]
+        rows.append(dict(index=i, gate=trace_check.verdict(lim, facts, rule), facts=facts))
     result = dict(
         approval=digest,
         gate=judge(criteria["rules"], rows),

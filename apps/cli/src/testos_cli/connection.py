@@ -76,7 +76,7 @@ def start(root: Path, project: Path | None) -> None:
 
 def trace_findings(facts: Row) -> Row:
     """Expose only known measurement categories, never operation IDs or payloads."""
-    from .delivery_check import CONSUMER_ERRORS, SOURCES, VIOLATIONS
+    from .delivery_check import CONSUMER_ERRORS, SOURCES, VIOLATIONS, handoff_issues
 
     if "sources" in facts and "operations" in facts:
         issues = {}
@@ -104,6 +104,14 @@ def trace_findings(facts: Row) -> Row:
             if not issues["sequence"]:
                 del issues["sequence"]
         detail: Row = {}
+        if "handoffs" in facts:
+            detail["handoffs"] = [
+                dict(index=index, source=row["source"], target=row["target"], **problems_by_step)
+                for index, row in enumerate(facts["handoffs"], 1)
+                if row["source"] in SOURCES
+                and row["target"] in SOURCES
+                and (problems_by_step := handoff_issues(row))
+            ]
         summaries = {name: facts["sources"].get(name, {}) for name in SOURCES}
         summaries.update(
             {
@@ -135,6 +143,15 @@ def trace_findings(facts: Row) -> Row:
             }
         return dict(method="delivery", category="delivery_mismatch", sources=issues, **detail)
     trials = facts.get("trials", [])
+    if trials and "checkpoint" in trials[0]:
+        return dict(
+            method="recovery",
+            category="transaction_recovery_mismatch",
+            checkpoints=[i for i, t in enumerate(trials, 1) if not t["checkpoint"]],
+            extra=[i for i, t in enumerate(trials, 1) if t["final"].get("extra_legs")],
+            missing=[i for i, t in enumerate(trials, 1) if t["final"].get("missing_legs")],
+            balances=[i for i, t in enumerate(trials, 1) if t["final"].get("after_mismatches")],
+        )
     if trials and "injected" in trials[0]:
         return dict(
             method="outage",
@@ -258,6 +275,21 @@ def explain(report: Row) -> Row:
             detail["category"] = "independent_check_failed"
         return detail
     category = "incomplete_evidence"
+    if report["gate"] == "INCONCLUSIVE":
+        rows = report.get(
+            "pack", [{"index": 1, "gate": "INCONCLUSIVE", "facts": report.get("trace", {})}]
+        )
+        unresolved = []
+        for row in rows:
+            if row["gate"] != "INCONCLUSIVE":
+                continue
+            facts = row["facts"]
+            if facts.get("complete") and facts.get("handoffs"):
+                gaps = trace_findings(facts).get("handoffs", [])
+                if gaps:
+                    unresolved.append(dict(index=row["index"], handoffs=gaps))
+        if unresolved:
+            return dict(category="incomplete_evidence", unrun=unrun, details=unresolved)
     if report["gate"] == "BLOCK":
         if "pack" in report:
             details = [
@@ -451,12 +483,9 @@ class Connection:
         )[0]
 
     def analyze_changes(self) -> Row:
-        from .agent_memory import recommend
         from .project_center import analyze
 
-        changes = analyze(self.bound_project(), self)
-        changes["regression_review"] = recommend(self, changes)
-        return changes
+        return analyze(self.bound_project(), self, regressions=True)
 
     def list_capabilities(self) -> Row:
         from .capability_catalog import describe
@@ -498,9 +527,11 @@ class Connection:
 
     def inspect_project(self, brief: bool = False) -> Row:
         from .agent_memory import review
+        from .local_plan import Discovery
 
         project = self.bound_project()
-        inventory = professional.inspect(project, include_signals=True)
+        capture = Discovery()
+        inventory = professional.inspect(project, include_signals=True, capture=capture)
         from .capability_catalog import actions, describe, suggestions
         from .delivery_setup import readiness
 
@@ -509,7 +540,7 @@ class Connection:
         inventory["recommended_checks"] = suggestions(project, inventory, memory, entries)
         from .agent_guide import guide
 
-        inventory["guide"] = guide(self, inventory, memory)
+        inventory["guide"] = guide(self, inventory, memory, capture)
         inventory["guide"]["actions"] = actions(inventory["guide"], entries, self.pin)
         inventory["guide"]["delivery_setup"] = readiness(
             project,
@@ -554,13 +585,19 @@ class Connection:
             next_step="Review the proposed scope, then call inspect_test before running.",
         )
 
-    def propose_retest(self) -> Row:
+    def propose_retest(self, include_result: bool = False) -> Row:
         current = self.active()
         if not current:
             return dict(state="NEEDS_APPROVAL", execution="NOT_RUN")
         report = current.result()
         if report["state"] != "COMPLETED":
             return dict(state=report["state"], execution="NOT_RUN")
+        # A combined read only drafts a retry for a verified failure.
+        feedback = self.feedback(current, report) if include_result else None
+        if include_result and report["gate"] != "BLOCK":
+            return dict(
+                state="COMPLETED", result=feedback, execution="NOT_RUN", release="UNDECIDED"
+            )
         diagnostic = explain(report)
         recovery = diagnostic["category"] == "recovery_required"
         if recovery and current.ticket["format"] in ("agent-plan/3", "agent-plan/10"):
@@ -577,6 +614,7 @@ class Connection:
             execution="NOT_RUN",
             release="UNDECIDED",
             original=report["receipt"],
+            **({"result": feedback} if include_result else {}),
             prior_gate=report["gate"],
             plan=current.ticket["plan_pin"],
             diagnostic=diagnostic,

@@ -314,7 +314,7 @@ async def serve(session: "Session | Connection", *, role: str = "", scope: str =
     handlers = {"inspect_test": session.inspect, "test_result": session.result}
     if not isinstance(session, Session):
         descriptions["inspect_project"] = (
-            "Start with brief=true for focus, history and up to eight actions. "
+            "For open requests use brief=true for focus, history and up to eight actions. "
             "Omit brief for full options, evidence requirements and recipes. "
             "Select guide.actions by goal, prerequisites, cost and permissions. Pass the "
             "chosen arguments to propose_test_plan, supplying missing recipe details only "
@@ -329,11 +329,19 @@ async def serve(session: "Session | Connection", *, role: str = "", scope: str =
         schemas["propose_test_plan"] = PROPOSAL
         handlers["propose_test_plan"] = session.propose_test_plan
         handlers["propose_retest"] = session.propose_retest
+        if not role or "test_result" in agent_handoff.TOOLS[role]:
+            schemas["propose_retest"] = {
+                "type": "object",
+                "properties": {"include_result": {"type": "boolean"}},
+                "additionalProperties": False,
+            }
         descriptions["propose_retest"] = (
-            "Read original evidence and next steps for a separate operator-approved retest."
+            "Use include_result=true to read the verified result and request a retest draft "
+            "on BLOCK in one call. No approval or execution. Read-only review uses test_result."
         )
         descriptions["propose_test_plan"] = (
-            "Choose an objective and optionally an observed GET number from the user's goal. "
+            "If the user requests the default project suite, propose objective project "
+            "directly. For an unknown scope discover options with inspect_project first. "
             "For multi-step API writes follow inspect_project.guide.journey. Prefer its inline "
             "recipe with a catalog asset for numeric examples without a draft file. "
             "For a documented behavior use inspect_project.guide.contract to draft public "

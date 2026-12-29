@@ -13,14 +13,17 @@ from .project_scan import fingerprint
 
 if TYPE_CHECKING:
     from .connection import Connection
+    from .local_plan import Discovery
 
 Row = dict[str, Any]
 
 
-def guide(link: Connection, inventory: Row, memory: Row) -> Row:
+def guide(link: Connection, inventory: Row, memory: Row, capture: Discovery) -> Row:
     candidates = []
     questions = []
-    targets = example_plan.options(link.bound_project()) if not inventory["tests"] else []
+    targets = (
+        example_plan.options(link.bound_project(), capture.files) if not inventory["tests"] else []
+    )
     options = list(inventory["recommended_checks"])
     if targets:
         entry = dict(
@@ -65,7 +68,7 @@ def guide(link: Connection, inventory: Row, memory: Row) -> Row:
     from .rule_check import guide as contract_guide
 
     journey = journey_guide(link.bound_project())
-    journey["inline"] = catalog(link.bound_project())
+    journey["inline"] = catalog(link.bound_project(), capture.specs)
     contract = contract_guide(link.bound_project())
     inline = journey["inline"]
     if inline["operations"] and not journey["draft_present"]:
@@ -108,7 +111,7 @@ def guide(link: Connection, inventory: Row, memory: Row) -> Row:
     from .check_pack import catalog as pack_catalog
     from .delivery_draft import catalog as delivery_catalog
 
-    pack = pack_catalog(link.bound_project(), memory)
+    pack = pack_catalog(link.bound_project(), memory, capture)
     if pack.get("missing"):
         questions.append("Validate testos-checks.json and review the available methods.")
     if pack.get("checks"):

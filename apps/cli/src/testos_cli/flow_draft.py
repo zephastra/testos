@@ -94,9 +94,10 @@ def operation(path: str, item: Row, verb: str, details: Row, doc: Row) -> Row:
     )
 
 
-def contract(root: Path) -> tuple[str, list[Row]]:
-    paths: list[Path] = []
-    scan(root, openapi=paths)
+def contract(root: Path, paths: list[Path] | None = None) -> tuple[str, list[Row]]:
+    if paths is None:
+        paths = []
+        scan(root, openapi=paths)
     if len(paths) != 1:
         raise ValueError("Select one public OpenAPI schema")
     doc = local_plan.document(paths[0])
@@ -212,8 +213,9 @@ def proposal(
         descriptor = ""
         if flow_observer.registered(link.project):
             from .observer_plugins import require
+
             cfg = flow_observer.configured(link.project, origin or None)
-            require(link.project,cfg.engine+"_live_projection")
+            require(link.project, cfg.engine + "_live_projection")
             descriptor = fingerprint(cfg.model_dump())
             engine = cfg.engine
         return dict(

@@ -130,12 +130,23 @@ def location(report: Row) -> Row:
     if "failed_checks" in report:
         output["checks"] = report["failed_checks"][:32]
     delivery = [
-        {k: item[k] for k in ("index", "sources", "positions", "dependencies") if k in item}
+        {
+            k: item[k]
+            for k in ("index", "sources", "positions", "dependencies", "handoffs")
+            if k in item
+        }
         for item in detail.get("details", [detail])
         if item.get("method") == "delivery"
     ]
     if delivery:
         output["delivery"] = delivery
+    recovery = [
+        {k: item[k] for k in ("index", "checkpoints", "extra", "missing", "balances") if k in item}
+        for item in detail.get("details", [detail])
+        if item.get("method") == "recovery"
+    ]
+    if recovery:
+        output["recovery"] = recovery
     for stage in report.get("stages", []):
         if stage["gate"] != "BLOCK":
             continue
@@ -240,9 +251,12 @@ def quality(runs: list[Row], unverified: int, not_run: int) -> Row:
     )
 
 
-def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
-    from .connection import explain
+Entries = tuple[list[tuple[agent_kit.Session, Row, Row]], int, int]
+History = tuple[Row, dict[str, agent_kit.Session]]
 
+
+def entries(link: Connection) -> Entries:
+    """Each request verifies each receipt once, including unrecognized or missing records."""
     link.bound_project()
     skipped = 0
     missing = 0
@@ -261,6 +275,13 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
         except agent_kit.ERRORS:
             skipped += 1
     completed.sort(key=lambda item: str(item[0].auth.approved_at))
+    return completed, skipped, missing
+
+
+def review(link: Connection, snapshot: Entries | None = None) -> History:
+    from .connection import explain
+
+    completed, skipped, missing = snapshot or entries(link)
     runs = []
     assets = {}
     regressions: dict[str, agent_kit.Session] = {}
@@ -324,6 +345,10 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
                         for i in failure["test_indices"]
                     }
                 )
+                if item_report["failed_test_ids"]:
+                    item_report["location"]["failed_tests"] = fingerprint(
+                        item_report["failed_test_ids"]
+                    )
         if (
             record["format"] in ("agent-plan/3", "agent-plan/10")
             and item_report["category"] == "recovery_required"
@@ -448,19 +473,41 @@ def review(link: Connection) -> tuple[Row, dict[str, agent_kit.Session]]:
     ), regressions
 
 
-def recommend(link: Connection, changes: Row) -> Row:
+def recommend(
+    link: Connection,
+    changes: Row,
+    history: History | None = None,
+    current_tests: dict[str, tuple[int, bool]] | None = None,
+) -> Row:
     """Prioritize historical regressions. Missing dependency data never excludes a check."""
-    memory, sources = review(link)
-    seen: set[str] = set()
+    memory, sources = history or review(link)
+    failures = {r["receipt"]: r.get("failed_test_ids", []) for r in memory["runs"]}
+    seen: set[tuple[str, tuple[str, ...]]] = set()
     ranked = []
     journey_inventory: dict[str, bytes] | None = None
     for asset in reversed(memory["regressions"]):
-        if asset["rules"] in seen:
+        failed = failures[asset["failure"]]
+        key = (asset["rules"], tuple(failed))
+        if key in seen:
             continue
-        seen.add(asset["rules"])
+        seen.add(key)
         methods = asset["methods"]
         src = sources[asset["id"]]
-        if src.ticket["format"] == "agent-plan/10":
+        matched: list[int] = []
+        if failed and current_tests is not None:
+            # Never reuse a test by position alone. Positions can move across commits.
+            matched = sorted(
+                current_tests[k][0] for k in failed if k in current_tests and current_tests[k][1]
+            )
+            if any(k not in current_tests for k in failed):
+                reason = "scope_changed"
+            elif matched:
+                reason = "changed_failed_test"
+            elif changes["mode"] == "full" or changes["unresolved"] or changes["invalid_history"]:
+                reason = "uncertain_impact"
+            else:
+                reason = "no_proven_dependency"
+        elif src.ticket["format"] == "agent-plan/10":
             import hashlib
 
             from .flow_draft import contract
@@ -544,10 +591,12 @@ def recommend(link: Connection, changes: Row) -> Row:
                 methods=methods,
                 reason=reason,
                 reopened=asset["reopened"],
+                **(dict(matched_tests=matched) if matched else {}),
                 plan_present=Path(src.ticket["plan"]).is_file(),
             )
         )
     priority = [
+        "changed_failed_test",
         "changed_check_inputs",
         "changed_journey_source",
         "changed_rule_target",
@@ -558,7 +607,13 @@ def recommend(link: Connection, changes: Row) -> Row:
         "uncertain_impact",
         "no_proven_dependency",
     ]
-    ranked.sort(key=lambda x: (not x["reopened"], priority.index(x["reason"])))
+    ranked.sort(
+        key=lambda x: (
+            x["reason"] != "changed_failed_test",
+            not x["reopened"],
+            priority.index(x["reason"]),
+        )
+    )
     return dict(
         candidates=ranked[:32],
         omitted=max(0, len(ranked) - 32),

@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import os
 import re
-from contextlib import closing
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -177,15 +178,27 @@ class Image:
         return fingerprint([self.schema, {k: sorted(v.values()) for k, v in self.rows.items()}])
 
 
-def capture(cfg: Observer) -> Image:
+@contextmanager
+def capture_window(cfg: Observer) -> Iterator[Callable[[], Image]]:
+    """One approved connection, a fresh read-only transaction for every sample."""
     query = cfg.query()
     try:
         plugin = reader(cfg)
-        with closing(plugin.connect(cfg, password(cfg))) as db, db.cursor() as cur:
-            version = plugin.transaction(cur)
-            keys, types = metadata(cur, cfg)
-            cur.execute(plugin.projection(query))
-            raw = cur.fetchone()[0]
+        secret = password(cfg)
+        db = plugin.connect(cfg, secret)
+    except Exception:
+        raise ValueError("Cannot open the local read-only projection") from None
+
+    def sample() -> Image:
+        try:
+            if reader(cfg) is not plugin or password(cfg) != secret:
+                raise ValueError("Changed observer")
+            with db.cursor() as cur:
+                version = plugin.transaction(cur)
+                keys, types = metadata(cur, cfg)
+                cur.execute(plugin.projection(query))
+                raw = cur.fetchone()[0]
+                cur.execute("ROLLBACK")
             if not isinstance(raw, str) or len(raw.encode()) > LIMIT:
                 raise ValueError("Invalid result")
             values: dict[str, dict[tuple[object, ...], Row]] = {}
@@ -195,10 +208,21 @@ def capture(cfg: Observer) -> Image:
             return Image(
                 fingerprint([schema, keys, types, version]), rows, values, keys, types, version
             )
-    except Exception:
-        # Do not attach driver diagnostics, server messages or credentials to receipts.
-        pass
-    raise ValueError("Cannot verify the local read-only projection")
+        except Exception:
+            raise ValueError("Cannot verify the local read-only projection") from None
+
+    try:
+        yield sample
+    finally:
+        try:
+            db.close()
+        except Exception:
+            raise ValueError("Cannot close the local read-only projection") from None
+
+
+def capture(cfg: Observer) -> Image:
+    with capture_window(cfg) as sample:
+        return sample()
 
 
 def location(root: Path) -> Path:

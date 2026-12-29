@@ -69,6 +69,59 @@ def test_no_guess_or_autorun(project):
     assert not project.active()
 
 
+def test_discovery_is_one_walk_per_request(project):
+    import os
+    from pathlib import Path
+    from unittest.mock import patch
+
+    from testos_cli import check_pack, pack_author
+
+    rule, _ = pack_author.example("delivery_trace")
+    rule["sources"] = ["credit.py"]
+    write(project.project / check_pack.NAME, dict(format="testos-checks/1", checks=[rule]))
+    with patch.object(os, "walk", wraps=os.walk) as walk:
+        first = project.inspect_project()
+        (project.project / "test_other.py").write_text("def test_other(): pass\n")
+        second = project.inspect_project()
+    assert sum(Path(call.args[0]).resolve() == project.project for call in walk.call_args_list) == 2
+    assert first["tests"] == 2 and second["tests"] == 3
+    assert first["guide"]["pack"]["checks"][0]["dependency_count"] == 1
+
+
+def test_changed_dependencies_prioritize_the_matching_repaired_test(project):
+    from unittest.mock import patch
+
+    root = project.project
+    for name in ("credit", "invoice"):
+        source = root / f"{name}.py"
+        source.write_text("def total():\n    return 9\n")
+        # Reuse the same full suite. A later independent failure cannot reopen the first.
+        _, plan = project_scope.draft(project, "requirement", goal="credit invoice")
+        path = root / f"testos-{name}.json"
+        write(path, plan)
+        assert attempt(project, path)["gate"] == "BLOCK"
+        if name == "invoice":
+            assert not agent_memory.review(project)[0]["regressions"][0]["reopened"]
+        source.write_text("def total():\n    return 5\n")
+        assert attempt(project, None, True)["gate"] == "PASS"
+    (root / "credit.py").write_text("def total():\n    return 0\n")
+    with patch.object(agent_memory, "load_entry", wraps=agent_memory.load_entry) as loader:
+        info = project.analyze_changes()
+    assert loader.call_count == 4
+    candidates = info["regression_review"]["candidates"]
+    assert len(candidates) == 2
+    assert candidates[0]["reason"] == "changed_failed_test" and candidates[0]["matched_tests"] == [
+        1
+    ]
+    assert candidates[1]["reason"] == "no_proven_dependency"
+    assert info["defect_review"][0]["affected"] and not info["defect_review"][1]["affected"]
+    assert "credit" not in json.dumps(info)
+    (root / "test_credit.py").write_text("def test_edited(): pass\n")
+    revised = project.analyze_changes()
+    assert "scope_changed" in {c["reason"] for c in revised["regression_review"]["candidates"]}
+    assert not any(c.get("matched_tests") for c in revised["regression_review"]["candidates"])
+
+
 def test_incremental_from_verified_baseline(project):
     link = project
     root = link.project

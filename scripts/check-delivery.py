@@ -15,6 +15,8 @@ def worker() -> None:
     import psycopg
     import redis
 
+    if os.getenv("TESTOS_TEST_STANDBY") == "1":
+        print("READY", flush=True)
     data = json.load(sys.stdin)
     with redis.Redis(
         host="127.0.0.1",
@@ -98,6 +100,9 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
         write(folder / "reader.json", cfg.model_dump())
         profile = private / "sources.json"
         sequence = os.getenv("TESTOS_TEST_SEQUENCE", "")
+        handoffs = []
+        if lag := os.getenv("TESTOS_TEST_HANDOFF_MS"):
+            handoffs.append(dict(source="database", target="worker", max_lag_ms=int(lag)))
         join = sequence in ("join", "early", "swapped")
         if not join and sequence not in ("", "ordered", "reversed"):
             raise ValueError("Unexpected sequence")
@@ -144,6 +149,7 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
             limit=0,
             reference=dict(
                 operations=[dict(op=i, value=v) for i, v in pairs],
+                **(dict(handoffs=handoffs) if handoffs else {}),
                 **(dict(precedence=edges) if join else dict(sequential=True) if sequence else {}),
                 deadline_ms=10000 if retained or sequence else 5500,
                 **(dict(retained=retained) if retained else {}),
@@ -165,6 +171,8 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
                 "--from-profiles",
                 *(["--precedence", json.dumps(edges)] if join else ["--sequential"]),
             ]
+            if handoffs:
+                generate.extend(["--handoffs", json.dumps(handoffs)])
             if retained:
                 generate.extend(["--retained", ",".join(retained)])
             if consumers:
@@ -232,6 +240,52 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
         if preview["status"] != "PREVIEW" or preview["execution"] != "NOT_RUN":
             raise RuntimeError("No capture preview")
 
+        worker_cmd = [sys.executable, "-I", __file__, "worker"]
+        standby = os.getenv("TESTOS_TEST_STANDBY") == "1"
+        workers = []
+        producer = None
+        if handoffs or standby:
+            # Keep container CLI startup outside the measured path in both worker modes.
+            # Use the application role for fixture writes, never the observer.
+            import psycopg
+
+            producer = services.enter_context(
+                psycopg.connect(
+                    host="127.0.0.1",
+                    port=cfg.port,
+                    dbname="testos_lab",
+                    user="app_test",
+                    password=writer,
+                    autocommit=True,
+                    connect_timeout=3,
+                )
+            )
+        if standby:
+            # A warm worker receives no task or connection details before READY.
+            for _ in range(len(pairs) + 1):
+                child = services.enter_context(
+                    subprocess.Popen(
+                        worker_cmd,
+                        stdin=subprocess.PIPE,
+                        stdout=subprocess.PIPE,
+                        stderr=subprocess.DEVNULL,
+                    )
+                )
+                services.callback(child.kill)
+                workers.append(child)
+            with ThreadPoolExecutor(max_workers=len(workers)) as preflight:
+                try:
+                    for child in workers:
+                        assert child.stdout is not None
+                        if (
+                            preflight.submit(child.stdout.readline).result(timeout=30).strip()
+                            != b"READY"
+                        ):
+                            raise RuntimeError("Standby worker unavailable")
+                except TimeoutError:
+                    child.kill()
+                    raise
+
         def execute(attempt: int, crash: bool, delay: int) -> int:
             request = dict(
                 port=port,
@@ -244,16 +298,21 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
                 policy=policy,
                 index=max(0, attempt - 2),
             )
-            proc = subprocess.run(
-                [sys.executable, "-I", __file__, "worker"],
-                input=json.dumps(request),
-                capture_output=True,
-                text=True,
-                timeout=10,
-            )
-            if proc.returncode != (47 if crash else 0):
-                raise RuntimeError(f"Unexpected worker exit {proc.returncode}")
-            return proc.returncode
+            if standby:
+                child = workers[attempt - 1]
+                child.communicate(json.dumps(request).encode(), timeout=10)
+                code = child.returncode
+            else:
+                code = subprocess.run(
+                    worker_cmd,
+                    input=json.dumps(request),
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                ).returncode
+            if code != (47 if crash else 0):
+                raise RuntimeError(f"Unexpected worker exit {code}")
+            return code
 
         def produce() -> list[int]:
             exits = []
@@ -264,7 +323,10 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
                 order = [pairs[1], pairs[0], pairs[2]]
             batch = []
             for index, (job, qty) in enumerate(order):
-                sql(f"INSERT INTO stock (id,qty) VALUES ({job},{qty})")
+                if producer is not None:
+                    producer.execute("INSERT INTO stock (id,qty) VALUES (%s,%s)", (job, qty))
+                else:
+                    sql(f"INSERT INTO stock (id,qty) VALUES ({job},{qty})")
                 queue.rpush("testos:jobs", json.dumps([job, qty]))
                 body = json.dumps([job, qty if not consumers or policy[1][1] else 0])
                 if "rabbitmq" in publishers:
@@ -389,6 +451,7 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
                 if stats["sample"] != fingerprint(payload):
                     raise ValueError("Joined observation changed")
             if any(not payload[s]["events"] for s in ("database", "message", "worker", "cache")):
+                write(dest / "incomplete-observation.json", payload)
                 raise ValueError("Required service did not deliver during observation")
         finally:
             sql("TRUNCATE events,stock")
@@ -411,10 +474,13 @@ def exercise(dest: Path, pg_image: str, redis_image: str, policy: list[list[bool
         dict(
             stats,
             config_verified=True,
+            producer="application_connection" if producer is not None else "container_cli",
             generated_from_profiles=bool(sequence),
             exits=exits,
             recovered=recovered,
-            restart_delay_ms=150,
+            **(
+                dict(standby=True, failover_delay_ms=150) if standby else dict(restart_delay_ms=150)
+            ),
             reply_delay_ms=250,
             policy=fingerprint(policy),
         ),

@@ -153,7 +153,8 @@ def test_cross_account():
     assert evaluate("transfer", ref, dict(data, closed=False))[0] == "INCONCLUSIVE"
 
 
-def test_fault_plan(link, tmp_path, monkeypatch):
+@pytest.mark.parametrize("workers", [1, 4])
+def test_fault_plan(link, tmp_path, monkeypatch, workers):
     from testos_cli import recovery_check
 
     calls = []
@@ -165,6 +166,8 @@ def test_fault_plan(link, tmp_path, monkeypatch):
 
     monkeypatch.setattr(recovery_check, "trial", count)
     rule, data = pack_author.example("recovery_trace")
+    if workers > 1:
+        rule["reference"]["retry_workers"] = workers
     (link.project / check_pack.NAME).write_text(
         json.dumps(dict(format="testos-checks/1", checks=[rule]))
     )
@@ -178,7 +181,13 @@ def test_fault_plan(link, tmp_path, monkeypatch):
     assert failed["gate"] == "BLOCK"
     rows = link.result()["pack"][0]["facts"]["trials"]
     assert [r["checkpoint"] for r in rows] == [False, False, True]
-    assert rows[2]["final"]["extra_legs"] == 2
+    assert rows[2]["final"]["extra_legs"] == 2 * workers
+    detail = connection.trace_findings(link.result()["pack"][0]["facts"])
+    assert detail["checkpoints"] == [1, 2] and 3 in detail["extra"]
+    if workers > 1:
+        assert all(
+            r["replay"]["completed"] == workers and r["replay"]["overlap_ns"] > 0 for r in rows
+        )
     assert len(calls) == 3 and all(not p.parent.exists() for p in calls)
     trace.write_text(json.dumps(dict(data, atomic=True, deduplicate=True)))
     suggest(link, tool="propose_retest")
@@ -186,12 +195,20 @@ def test_fault_plan(link, tmp_path, monkeypatch):
     passed = agent_relay.advance(link, True)
     assert passed["parent"] == failed["receipt"] and passed["gate"] == "PASS"
     assert len(calls) == 6 and all(not p.parent.exists() for p in calls)
-    assert (
-        evaluate(
-            "recovery", rule["reference"], dict(data, atomic=True, deduplicate=True, retry=False)
-        )[0]
-        == "BLOCK"
-    )
+    if workers > 1:
+        facts = link.result()["pack"][0]["facts"]
+        rules = trace_check.evidence_requirements("recovery", rule["reference"])
+        assert recovery_check.verdict(facts, rules) == "PASS"
+        for bad in (dict(overlap_ns=0), dict(workers=2, completed=2), dict(completed=workers - 1)):
+            batch = facts["trials"][0]["replay"]
+            facts["trials"][0]["replay"] = dict(batch, **bad)
+            assert recovery_check.verdict(facts, rules) == "INCONCLUSIVE"
+            facts["trials"][0]["replay"] = batch
+        del facts["trials"][0]["replay"]
+        assert recovery_check.verdict(facts, rules) == "INCONCLUSIVE"
+    assert evaluate(
+        "recovery", rule["reference"], dict(data, atomic=True, deduplicate=True, retry=False)
+    )[0] == ("BLOCK" if workers == 1 else "INCONCLUSIVE")
 
 
 def test_local_market(link, tmp_path):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -17,6 +18,15 @@ from .ui_map import reversible
 from .ui_report import validate_replay
 
 Record = dict[str, Any]
+
+
+@dataclass
+class Discovery:
+    """Private outputs of one inventory pass. Never a cache across requests or approvals."""
+
+    files: dict[str, bytes] = field(default_factory=dict, repr=False)
+    specs: list[Path] = field(default_factory=list, repr=False)
+    truncated: bool = False
 
 
 def document(path: Path) -> Record:
@@ -67,7 +77,7 @@ def propose_ui(folder: Path, sha: str, origin: str) -> tuple[Tour, Record]:
         actions=len(actions),
         eligible=eligible,
         omitted=eligible - len(actions),
-        kinds=sorted({item['kind'] for item in actions}),
+        kinds=sorted({item["kind"] for item in actions}),
         suggested_assets=sorted(assets),
         dynamic_candidates=dynamic,
         gaps=len(old["gaps"]),
@@ -85,6 +95,7 @@ def prepare(
     checks: Path | None = None,
     spec: Path | None = None,
     api_file: Path | None = None,
+    capture: Discovery | None = None,
 ) -> Record:
     if bool(tour) != bool(sha) or (not origin and (tour or page != "/" or checks)):
         raise ValueError("Supply an explicit origin and both discovery pins")
@@ -96,8 +107,14 @@ def prepare(
         raise ValueError("Discovery already fixes the page list")
     if api_file and (not origin or spec):
         raise ValueError("Provide a reviewed API plan and one explicit local origin")
-    specs: list[Path] = []
-    signals = scan(root, openapi=None if api_file or spec else specs)
+    specs: list[Path] = capture.specs if capture else []
+    signals = scan(
+        root,
+        inventory=capture.files if capture else None,
+        openapi=None if api_file or spec else specs,
+    )
+    if capture is not None:
+        capture.truncated = bool(signals["truncated"])
     gaps = []
     if signals["truncated"] or signals["skipped"]:
         gaps.append("partial_inventory")

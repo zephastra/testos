@@ -155,12 +155,18 @@ def selection(
     return impact, records, errors
 
 
-def analyze(root: Path, link: "Connection | None" = None, *, base: str = "") -> Record:
+def analyze(
+    root: Path, link: "Connection | None" = None, *, base: str = "", regressions: bool = False
+) -> Record:
     files: dict[str, bytes] = {}
     data = scan(root, inventory=files)
+    from .agent_memory import entries, recommend, review
     from .project_scope import since_pass
 
-    revision, invalid = since_pass(link, files) if link and not base else (None, 0)
+    if link and root.resolve() != link.bound_project().resolve():
+        raise ValueError("Project binding changed")
+    snapshot = entries(link) if link else None
+    revision, invalid = since_pass(link, files, snapshot) if link and not base else (None, 0)
     impact, _, errors = selection(root, files, data, base or "HEAD", revision=revision)
     if base and impact["base"] != base:
         raise ValueError("Fetch the requested Git baseline before review")
@@ -173,10 +179,10 @@ def analyze(root: Path, link: "Connection | None" = None, *, base: str = "") -> 
     observed = set(impact["observed_tests"])
     selected = set(impact["selected"])
     defects = []
-    if link and root.resolve() == link.bound_project().resolve():
-        from .agent_memory import review
-
-        memory, _ = review(link)
+    current_tests: dict[str, tuple[int, bool]] = {}
+    history = review(link, snapshot) if link else None
+    if link and history:
+        memory, _ = history
         indexes = {
             fingerprint([link.pin, name, hashlib.sha256(files[name]).hexdigest()]): (index, name)
             for index, name in enumerate(sorted(data["tests"]), 1)
@@ -185,7 +191,12 @@ def analyze(root: Path, link: "Connection | None" = None, *, base: str = "") -> 
         for record in memory["project_defects"]:
             if record["id"] in indexes:
                 index, name = indexes[record["id"]]
-                defects.append(dict(record, test=index, selected=name in selected))
+                affected = name in impact["chains"] or name in observed
+                current_tests[record["id"]] = (index, affected)
+                defects.append(
+                    dict(record, test=index, selected=name in selected, affected=affected)
+                )
+        defects.sort(key=lambda d: not d["affected"])
     rows = []
     for index, name in enumerate(sorted(data["tests"]), 1):
         if name not in selected:
@@ -199,7 +210,7 @@ def analyze(root: Path, link: "Connection | None" = None, *, base: str = "") -> 
                 runtime_dependency=name in observed,
             )
         )
-    return dict(
+    result = dict(
         baseline=base or ("verified_full_pass" if revision else "git_or_full"),
         mode=impact["mode"],
         reasons=impact["reasons"],
@@ -218,6 +229,9 @@ def analyze(root: Path, link: "Connection | None" = None, *, base: str = "") -> 
         execution="NOT_RUN",
         release="UNDECIDED",
     )
+    if regressions and link and history:
+        result["regression_review"] = recommend(link, result, history, current_tests)
+    return result
 
 
 def inspect(

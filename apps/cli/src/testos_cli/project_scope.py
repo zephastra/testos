@@ -16,6 +16,7 @@ from .project_impact import dependencies
 from .project_scan import PRIVATE, fingerprint, scan
 
 if TYPE_CHECKING:
+    from .agent_memory import Entries
     from .connection import Connection
 
 Row = dict[str, Any]
@@ -85,21 +86,18 @@ def build(root: Path, focus: Focus, files: dict[str, bytes], data: Row | None = 
 
 
 def since_pass(
-    link: Connection, files: dict[str, bytes]
+    link: Connection, files: dict[str, bytes], snapshot: Entries | None = None
 ) -> tuple[tuple[str, list[str], bool] | None, int]:
     """Compare against the most recent verified complete run even after a new commit."""
     from .agent_kit import ERRORS
-    from .agent_memory import load_entry
+    from .agent_memory import entries
 
     latest = ""
     revision = None
-    invalid = 0
+    completed, invalid, _ = snapshot or entries(link)
     now = hashes(files)
-    for folder in link.root.iterdir():
-        if not re.fullmatch("[0-9a-f]{64}", folder.name):
-            continue
+    for session, result, record in completed:
         try:
-            session, result, record = load_entry(link, folder)
             if result.get("gate") != "PASS" or record.get("format") != "agent-plan/5":
                 continue
             suite = record["pins"]["project"]["suite"]

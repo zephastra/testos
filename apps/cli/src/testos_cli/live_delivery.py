@@ -23,6 +23,16 @@ from .state_check import ERRORS, Strict
 Row = dict[str, Any]
 
 
+class ObservationGap(ValueError):
+    """Only timing and sample numbers can leave the collector on this failure."""
+
+    def __init__(self, sample: int, gap_ms: int, limit_ms: int) -> None:
+        super().__init__("Observation gap")
+        self.sample = sample
+        self.gap_ms = gap_ms
+        self.limit_ms = limit_ms
+
+
 class Projection(Strict):
     table: str
     op: str
@@ -150,8 +160,10 @@ def monitor(
         gap = max(gap, elapsed - previous)
         previous = elapsed
         n += 1
-        if set(snapshot) != set(SOURCES) or gap > max(750, interval * 3):
-            raise ValueError("Observation gap")
+        if set(snapshot) != set(SOURCES):
+            raise ValueError("Missing observation source")
+        if gap > max(750, interval * 3):
+            raise ObservationGap(n, gap, max(750, interval * 3))
         for name, rows in snapshot.items():
             if len(rows) > 512:
                 raise ValueError("Too many events")
@@ -201,6 +213,8 @@ def retained_count(root: Path, mode: brokers.Mode, pin: Row) -> int:
 def collect(
     root: Path, profile: Path, index: int, pin: str, ready: Callable[[], None]
 ) -> tuple[Row, Row]:
+    from contextlib import ExitStack
+
     cfg, db, ref, binding = scope(root, profile, index)
     if fingerprint(binding) != pin:
         raise ValueError("Review the current sources first")
@@ -209,14 +223,16 @@ def collect(
         flow_observer.exclusive(root),
         connect(root, cfg.message) as queue,
         connect(root, cfg.cache) as cache,
+        ExitStack() as window,
     ):
         if (flow_observer.location(root) / "pending.json").exists():
             raise ValueError("Pending recovery")
+        read_image = window.enter_context(flow_observer.capture_window(db))
         schema = None
 
         def sample() -> dict[str, list[Expected]]:
             nonlocal schema
-            image = flow_observer.capture(db)
+            image = read_image()
             if schema is not None and schema != image.schema:
                 raise ValueError("Projection changed")
             schema = image.schema
@@ -368,6 +384,20 @@ def capture_delivery(
                 )
             )
         )
+    except ObservationGap as gap:
+        typer.echo(
+            json.dumps(
+                dict(
+                    status="INCONCLUSIVE",
+                    execution="NOT_RUN",
+                    reason="observation_gap",
+                    sample=gap.sample,
+                    gap_ms=gap.gap_ms,
+                    limit_ms=gap.limit_ms,
+                )
+            )
+        )
+        raise typer.Exit(2) from None
     except (*ERRORS, ImportError, RuntimeError):
         typer.echo(
             json.dumps(

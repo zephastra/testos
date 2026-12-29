@@ -19,9 +19,11 @@ from .project_scan import fingerprint
 Record = dict[str, Any]
 
 
-def inspect(root: Path, *, include_signals: bool = False) -> Record:
+def inspect(
+    root: Path, *, include_signals: bool = False, capture: local_plan.Discovery | None = None
+) -> Record:
     """Return counts and optional stack hints. Paths, values and source text stay local."""
-    proposal = local_plan.prepare(root)
+    proposal = local_plan.prepare(root, capture=capture)
     inventory = proposal["inventory"]
     signals = dict(
         languages=inventory["languages"],
@@ -48,10 +50,12 @@ def evidence(root: Path, kind: str, rid: str, sha: str) -> Record:
         raise ValueError("Invalid evidence reference")
     if kind == "browser":
         from .browser_workflow import summary as browser_summary
+
         return browser_summary(root, rid, sha)
-    if kind=="form":
+    if kind == "form":
         from .form_workflow import summary
-        return summary(root,rid,sha)
+
+        return summary(root, rid, sha)
     if kind == "verification":
         return local_verification.summary(root, rid, sha)
     if kind == "load":
@@ -209,6 +213,7 @@ def dispatch(base: Path, req: Record, model: Record | None = None) -> Record:
     root = Path(path).resolve(strict=True)
     if action in ("text_sources", "text_propose") or str(req.get("ref", "")).startswith("text:"):
         from .browser_workflow import dispatch as browser_dispatch
+
         return browser_dispatch(root, req, model)
     if action in ("form_sources", "form_compile", "form_generate"):
         from testos_contracts.form_shape import Move
@@ -221,26 +226,42 @@ def dispatch(base: Path, req: Record, model: Record | None = None) -> Record:
             return catalog(root)
         if action == "form_generate":
             if set(req) - {
-                "action", "op", "root", "profile", "generate", "records", "updates",
-                "expected", "page_rows", "api_rows", "rule_revision",
+                "action",
+                "op",
+                "root",
+                "profile",
+                "generate",
+                "records",
+                "updates",
+                "expected",
+                "page_rows",
+                "api_rows",
+                "rule_revision",
             }:
                 raise ValueError("Unexpected draft parameter")
             return generate_plan(
-                root, req["profile"], req["generate"], req["records"], req["updates"],
-                req.get("expected", ""), req.get("page_rows", ""), req.get("api_rows", ""),
+                root,
+                req["profile"],
+                req["generate"],
+                req["records"],
+                req["updates"],
+                req.get("expected", ""),
+                req.get("page_rows", ""),
+                req.get("api_rows", ""),
                 req.get("rule_revision", 1),
             )[0]
         moves = req["moves"]
-        if not isinstance(moves, list) or not 1<=len(moves)<=6:
+        if not isinstance(moves, list) or not 1 <= len(moves) <= 6:
             raise ValueError("Choose 1 to 6 actions")
-        return prepare(root,req["profile"],[Move.model_validate(m) for m in moves], bind=True)
-    if str(req.get("ref","")).startswith("form:"):
+        return prepare(root, req["profile"], [Move.model_validate(m) for m in moves], bind=True)
+    if str(req.get("ref", "")).startswith("form:"):
         from .form_workflow import measure as form_measure
         from .form_workflow import opened
-        if action=="open":
-            registered=opened(root,req["ref"])
-            return dict(plan=registered["plan"],fixture=registered["fixture"]["id"])
-        return form_measure(root,req)
+
+        if action == "open":
+            registered = opened(root, req["ref"])
+            return dict(plan=registered["plan"], fixture=registered["fixture"]["id"])
+        return form_measure(root, req)
     if action == "scan":
         draft = local_plan.prepare(root, req["origin"], req["page"])
         return dict(inventory=draft["inventory"], gaps=draft["gaps"], api=draft["plans"].get("api"))

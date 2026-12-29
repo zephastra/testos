@@ -169,7 +169,10 @@ def readiness(
                     row = table.get(broker + "_observer", {})
                     if row.get("installation") != "active" or not row.get("configured"):
                         gaps.append("setup-broker:" + broker)
-                rules.append(dict(index=index, missing=gaps, exports=ref.consumers))
+                rule = dict(index=index, missing=gaps, exports=ref.consumers)
+                if ref.handoffs:
+                    rule["handoffs"] = [edge.model_dump() for edge in ref.handoffs]
+                rules.append(rule)
         except (IndexError, *ERRORS):
             missing.append("review_existing_pack")
     return dict(
@@ -194,6 +197,9 @@ def delivery_plan(
     from_profiles: bool = False,
     sequential: bool = False,
     precedence: str = typer.Option("", help="JSON pairs of 1-based step positions"),
+    handoffs: str = typer.Option(
+        "", help="JSON array of source, target and max_lag_ms rules on one clock"
+    ),
     retained: str = "",
     consumers: str = "",
     ordered: bool = False,
@@ -213,6 +219,7 @@ def delivery_plan(
             or target.is_symlink()
             or len(operations) > 1024
             or len(precedence) > 4096
+            or len(handoffs) > 1024
         ):
             raise ValueError("Use a fresh pack")
         source = None
@@ -234,6 +241,7 @@ def delivery_plan(
                 deadline_ms=deadline_ms,
                 sequential=sequential,
                 precedence=json.loads(precedence) if precedence else [],
+                handoffs=json.loads(handoffs) if handoffs else [],
                 retained=retained.split(",") if retained else [],
                 consumers=consumers.split(",") if consumers else [],
                 ordered=ordered,
@@ -263,5 +271,5 @@ def delivery_plan(
         )
     except ERRORS:
         raise typer.BadParameter(
-            "Review public pairs, deadline, sources and new pack path"
+            "Review public pairs, deadline, handoffs, sources and new pack path"
         ) from None

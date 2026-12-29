@@ -14,9 +14,9 @@ from .state_check import ERRORS
 Row = dict[str, Any]
 
 
-def catalog(root: Path) -> Row:
+def catalog(root: Path, specs: list[Path] | None = None) -> Row:
     try:
-        digest, ops = flow_draft.contract(root)
+        digest, ops = flow_draft.contract(root, specs)
     except (*ERRORS, AttributeError, IndexError):
         return dict(operations=[], missing=["inline_openapi_3"])
     routes: list[str] = []

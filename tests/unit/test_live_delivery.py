@@ -49,8 +49,9 @@ def test_no_complete_sample_on_gap(monkeypatch):
     for frames in ([sample(1)], [sample(), {}], [sample(), sample(1), sample()]):
         with pytest.raises(ValueError):
             run(monkeypatch, frames)
-    with pytest.raises(ValueError, match="gap"):
+    with pytest.raises(live.ObservationGap, match="gap") as exc:
         run(monkeypatch, [sample(), sample(17)], (0, 800))
+    assert (exc.value.sample, exc.value.gap_ms, exc.value.limit_ms) == (1, 800, 750)
 
 
 def test_pair_shapes():
@@ -60,6 +61,35 @@ def test_pair_shapes():
     for queue, cache in [(b"", b""), ([], []), ([b"[true,2]"], b""), ([], b"[1,17]"), ([], b"{}")]:
         with pytest.raises(ValueError):
             live.redis_rows(queue, cache)
+
+
+def test_observation_window_rechecks_every_snapshot_and_closes(monkeypatch):
+    from contextlib import nullcontext
+
+    events = []
+    cfg = SimpleNamespace(query=lambda: "projection", engine="postgresql", tables={"a": ["id"]})
+    cursor = SimpleNamespace(execute=events.append, fetchone=lambda: ("{}",))
+    db = SimpleNamespace(cursor=lambda: nullcontext(cursor), close=lambda: events.append("close"))
+
+    def connect(*args):
+        events.append("connect")
+        return db
+
+    reader = SimpleNamespace(
+        connect=connect, transaction=lambda cur: cur.execute("read_only"), projection=lambda q: q
+    )
+    monkeypatch.setattr(flow_observer, "reader", lambda _: reader)
+    monkeypatch.setattr(flow_observer, "password", lambda _: "first")
+    monkeypatch.setattr(flow_observer, "metadata", lambda *args: ({}, {}))
+    schema = flow_observer.fingerprint([cfg.engine, cfg.tables])
+    monkeypatch.setattr(flow_observer.sql, "parse", lambda *args: (schema, None, []))
+    with flow_observer.capture_window(cfg) as sample:
+        sample()
+        sample()
+        monkeypatch.setattr(flow_observer, "password", lambda _: "different")
+        with pytest.raises(ValueError, match="Cannot verify"):
+            sample()
+    assert events == ["connect", *(["read_only", "projection", "ROLLBACK"] * 2), "close"]
 
 
 def test_last_read_must_start_after_deadline(monkeypatch):

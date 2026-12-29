@@ -35,6 +35,11 @@ def test_setup_and_plan(link):
         "--consumers",
         "rabbitmq",
     ]
+    edge = dict(source="database", target="message", max_lag_ms=500)
+    plain = invoke(*args)
+    invoke(*args, "--handoffs", json.dumps([edge, edge]), expected=2)
+    args.extend(["--handoffs", json.dumps([edge])])
+    invoke(*args, "--approve", plain["digest"], expected=2)
     preview = invoke(*args)
     assert not (root / check_pack.NAME).exists() and preview["execution"] == "NOT_RUN"
     invoke(*args, "--approve", "0" * 64, expected=2)
@@ -43,6 +48,7 @@ def test_setup_and_plan(link):
     assert json.loads(path.read_text()) == preview["plan"]
     assert check_pack.manifest(root).checks[0].reference["sequential"]
     step = link.inspect_project()["guide"]["delivery_setup"]["checks"][0]
+    assert step["handoffs"] == [edge]
     assert step["missing"] == ["setup-broker:kafka"] and step["exports"] == ["rabbitmq"]
     invoke(*args, "--approve", preview["digest"], expected=2)
 
