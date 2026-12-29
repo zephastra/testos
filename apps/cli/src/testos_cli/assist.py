@@ -70,10 +70,11 @@ def propose(
     )
     state = focus["state"]
     if pick:
-        matches = [item for item in guide["actions"] if item["pick"] == pick]
-        if len(matches) != 1 or objective or request or describe or after_fix:
+        from .agent_proposal import resolve_pick
+
+        if objective or request or describe or after_fix:
             raise ValueError("Rediscover the project options")
-        request = matches[0]["arguments"]
+        request = resolve_pick(guide, pick)
     if after_fix:
         if state != "COMPLETED" or objective != "retest":
             raise ValueError("Expected a completed failure")

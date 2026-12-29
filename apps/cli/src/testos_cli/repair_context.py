@@ -175,11 +175,9 @@ def evidence(link: connection.Connection, receipt: str = "") -> Row:
         )
     if "project" in session.ticket.get("methods", []):
         record = agent_plan.verified(session.folder, report["receipt"])
-        raw = read(session.folder / "receipt.json")
-        plan = agent_plan.Plan.model_validate(record["spec"])
-        data = agent_plan.observed(
-            link.bound_project(), session.folder, "project", plan, record, raw["sources"]["project"]
-        )
+        if not any(s["kind"] == "project" and s["gate"] == "BLOCK" for s in report["stages"]):
+            return output
+        data = agent_plan.project_result(session.folder, report["receipt"], record)
         if data["gate"] != "BLOCK":
             return output
         files: dict[str, bytes] = {}

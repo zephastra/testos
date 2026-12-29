@@ -32,6 +32,7 @@ PROPOSAL = dict(
     type="object",
     additionalProperties=False,
     properties=dict(
+        pick=dict(type="string", pattern="^[0-9a-f]{64}$", minLength=64, maxLength=64),
         objective=dict(
             type="string",
             enum=[
@@ -335,6 +336,13 @@ def draft_plan(
         raise typer.Exit(2)
 
 
+def resolve_pick(guide: Row, pick: str) -> Row:
+    matches = [item["arguments"] for item in guide["actions"] if item["pick"] == pick]
+    if len(matches) != 1:
+        raise ValueError("Rediscover the project options")
+    return dict(matches[0])
+
+
 def selection(
     link: connection.Connection,
     objective: str = "auto",
@@ -345,8 +353,19 @@ def selection(
     rule: int | None = None,
     target: int | None = None,
     recipe: str | None = None,
+    pick: str | None = None,
 ) -> tuple[Row, Row]:
     """Resolve only the local operator's reviewed origin. Never expose routes over stdio."""
+    if pick is not None:
+        if objective != "auto" or any(
+            v is not None
+            for v in (get_step, operations, asset, parallel_step, rule, target, recipe)
+        ):
+            raise ValueError("Use a discovered pick alone")
+        args = resolve_pick(link.inspect_project()["guide"], pick)
+        if args.get("objective") == "journey" and "asset" in args:
+            raise ValueError("Review the inline recipe before proposing a journey")
+        return selection(link, **args)
     root = link.bound_project()
     step = get_step
     if objective == "delivery_sources":

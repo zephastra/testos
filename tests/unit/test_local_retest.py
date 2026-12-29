@@ -91,6 +91,16 @@ def test_reject_without_using_grant(tmp_path, context, monkeypatch, fault):
     assert not calls and not (folder / "claimed.json").exists()
 
 
+def test_missing_claim_does_not_reopen_existing_receipt(tmp_path, context):
+    grant, folder, calls = context
+    assert rt.repeat(tmp_path, RID, SHA, grant)["gate"] == "PASS"
+    (folder / "claimed.json").rename(folder / "lost")
+    state = rt.status(tmp_path, RID, SHA, grant)
+    assert state["state"] == "CLAIMED_UNKNOWN" and state["checkpoint"] == "missing_claim"
+    assert rt.repeat(tmp_path, RID, SHA, grant)["gate"] == "INCONCLUSIVE"
+    assert calls == [1]
+
+
 def test_consumption_survives_failure(tmp_path, context, monkeypatch):
     grant, folder, calls = context
 

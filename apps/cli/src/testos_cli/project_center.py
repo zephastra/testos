@@ -2,15 +2,13 @@
 
 import hashlib
 import json
-import os
 import re
-import time
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from uuid import uuid4
 
-from .project_history import home
+from .project_history import home, publish_pointer
 from .project_impact import changes, dependencies, select
 from .project_insights import agents, capabilities
 from .project_scan import fingerprint, scan
@@ -234,6 +232,31 @@ def analyze(
     return result
 
 
+def suite_inputs(root: Path, data: Record, impact: Record, python: str | None) -> Record:
+    """Inputs shared by the catalog view and the execution-time plan rebuild."""
+    return dict(
+        python_override=python,
+        root=str(root),
+        snapshot=data["snapshot"],
+        limits=data.get("limits", []),
+        incomplete=bool(data["skipped"] or data["truncated"]),
+        omitted=data.get("omitted", []),
+        tests=data["tests"],
+        impact=impact,
+    )
+
+
+def bind_suite(root: Path) -> str:
+    """Recheck files, history and selected drivers without refreshing the UI catalog."""
+    root = root.resolve(strict=True)
+    files: dict[str, bytes] = {}
+    data = scan(root, inventory=files)
+    impact, _, _ = selection(root, files, data, "HEAD")
+    plan = prepare(suite_inputs(root, data, impact, None), files)
+    persist(root, plan)
+    return fingerprint(plan)
+
+
 def inspect(
     root: Path,
     base: str = "HEAD",
@@ -249,22 +272,15 @@ def inspect(
     impact, records, errors = selection(root, files, data, base)
     mutants = [m for g in data["mutation"] for m in g["mutants"]]
     report = dict(
-        python_override=python,
+        **suite_inputs(root, data, impact, python),
         project=data["project"],
-        root=str(root),
         time=datetime.now(UTC).isoformat(),
-        snapshot=data["snapshot"],
         languages=data["languages"],
         tools=data["tools"],
         modules=data["modules"],
         files=data["files"],
-        limits=data.get("limits", []),
-        incomplete=bool(data["skipped"] or data["truncated"]),
-        omitted=data.get("omitted", []),
         rules=data["rules"],
-        tests=data["tests"],
         cases=len(data["cases"]),
-        impact=impact,
         plans=records,
         invalid_evidence=errors,
         static={"detected": sum(bool(m["detected_by"]) for m in mutants), "total": len(mutants)},
@@ -288,16 +304,7 @@ def inspect(
     tmp = folder / f"center-{uuid4().hex}.tmp"
     with tmp.open("x", encoding="utf8") as stream:
         json.dump(report, stream, ensure_ascii=False, indent=2)
-    # Windows readers can briefly deny replacement. Retry only this atomic rename,
-    # never the scan, the grant or a test. A persistent failure remains visible.
-    for delay in (0.02, 0.05, 0.1, 0.2, 0):
-        try:
-            os.replace(tmp, folder / "center.json")
-            break
-        except PermissionError as exc:
-            if not delay or getattr(exc, "winerror", None) not in (5, 32, 33):
-                raise
-            time.sleep(delay)
+    publish_pointer(tmp, folder / "center.json")
     return report
 
 

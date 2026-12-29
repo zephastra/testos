@@ -15,6 +15,7 @@ import typer
 
 from . import agent_kit, agent_proposal, connection
 from .local_retest import read, write
+from .project_history import publish_pointer
 from .project_scan import fingerprint
 
 Row = dict[str, Any]
@@ -50,7 +51,9 @@ def remember(link: connection.Connection, tool: str, args: Row, result: Row, aud
             audit=str(audit.relative_to(link.root)),
         ),
     )
-    temp.replace(link.root / ("delivery-suggestion.json" if delivery else "suggestion.json"))
+    publish_pointer(
+        temp, link.root / ("delivery-suggestion.json" if delivery else "suggestion.json")
+    )
 
 
 def current_request(link: connection.Connection, *, delivery: bool = False) -> tuple[Row, Row, Row]:

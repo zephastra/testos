@@ -16,6 +16,7 @@ import typer
 from . import agent_kit, data_check, professional
 from .agent_profiles import installed_launcher, profiles
 from .local_retest import read, write
+from .project_history import publish_pointer
 from .project_scan import fingerprint
 
 Row = dict[str, Any]
@@ -475,11 +476,12 @@ class Connection:
         rule: int | None = None,
         target: int | None = None,
         recipe: str | None = None,
+        pick: str | None = None,
     ) -> Row:
         from .agent_proposal import selection
 
         return selection(
-            self, objective, get_step, operations, asset, parallel_step, rule, target, recipe
+            self, objective, get_step, operations, asset, parallel_step, rule, target, recipe, pick
         )[0]
 
     def analyze_changes(self) -> Row:
@@ -835,6 +837,7 @@ def setup(
                     handoff=["relay", "--connection", str(root)],
                     state=info["state"],
                     choices=discovery["guide"]["choices"],
+                    actions=discovery["guide"]["actions"],
                     gaps=discovery["guide"]["questions"],
                     history=discovery["history"]["verified"],
                     execution="NOT_RUN",
@@ -865,6 +868,7 @@ def setup(
     if result["status"] != "READY":
         reason = {
             "PROFILE_MISMATCH": "配置与当前连接不一致。请保留旧文件，核对项目和安装位置。",
+            "PROFILE_CHANGED": "检查时配置发生变化。请核对项目并重新检查。",
             "START_FAILED": "启动超时或失败。请核对安装路径和开始菜单快捷方式。",
             "TOOLS_MISSING": "连接缺少必需工具。请核对 TestOS 版本。",
             "MCP_MISSING": "缺少 MCP 依赖。请使用完整安装包或安装 mcp 依赖。",
@@ -964,7 +968,7 @@ def publish(
         report = agent_kit.issue(plan, folder, pin, previous, parent, snippets=False)
         pending = link.root / (uuid4().hex + ".pending")
         write(pending, dict(id=ident, grant=fingerprint(read(folder / "grant.json"))))
-        pending.replace(link.root / "active.json")
+        publish_pointer(pending, link.root / "active.json")
         return dict(report, evidence=str(folder))
 
 

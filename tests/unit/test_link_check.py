@@ -37,6 +37,40 @@ def test_modified_profile_never_starts(tmp_path, monkeypatch, client):
     assert result["handshake"] == "NOT_RUN"
 
 
+def test_handoff_checks_exact_tools_and_rejects_stale_role(tmp_path, monkeypatch):
+    from testos_cli import agent_relay
+
+    root = tmp_path / "private"
+    connection.start(root, None)
+    link = connection.operator(root)
+    info = agent_relay.advance(link)
+    args = [
+        "check-connection",
+        "--connection",
+        str(root),
+        "--role",
+        "planner",
+        "--profiles",
+        info["profiles"],
+    ]
+    check = CliRunner().invoke(app, args)
+    assert check.exit_code == 0, check.output
+    assert json.loads(check.output)["tool_count"] == 4
+
+    async def excessive(**kwargs):
+        return link_check.REQUIRED
+
+    monkeypatch.setattr(link_check, "probe", excessive)
+    check = CliRunner().invoke(app, args)
+    assert check.exit_code == 1 and json.loads(check.output)["status"] == "EXTRA_TOOLS"
+    preview = connection.publish(link, None, False, None, False)
+    connection.publish(link, None, False, preview["approval_digest"], False)
+    monkeypatch.setattr(link_check, "probe", lambda **kwargs: pytest.fail("stale profile"))
+    check = CliRunner().invoke(app, args)
+    assert check.exit_code == 1 and json.loads(check.output)["status"] == "PROFILE_MISMATCH"
+    assert link.result()["state"] == "AVAILABLE"
+
+
 def test_incomplete_handshake_and_bad_client(tmp_path, monkeypatch):
     root = tmp_path / "link"
     connection.start(root, None)

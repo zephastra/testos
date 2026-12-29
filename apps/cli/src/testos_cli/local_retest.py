@@ -210,6 +210,24 @@ def status(root: Path, rid: str, sha: str, grant: str) -> Record:
     )
 
 
+def _stranded(folder: Path) -> bool:
+    # A missing claim does not make an attempt reusable if downstream files survived.
+    return not _absent(folder / "result") or any(
+        re.fullmatch(r"[0-9a-f]{32}\.json", entry.name) for entry in folder.iterdir()
+    )
+
+
+def _interrupted(checkpoint: str) -> Record:
+    return dict(
+        state="CLAIMED_UNKNOWN",
+        gate="INCONCLUSIVE",
+        release="UNDECIDED",
+        checkpoint=checkpoint,
+        replay_allowed=False,
+        next_step="Check status. Do not retry. Verify effects and restoration with the operator.",
+    )
+
+
 def reconcile(folder: Path, auth: HumanApproval, req: AgentActionRequest, name: str) -> Record:
     """Validate the exclusive claim, audit and result before exposing a saved response."""
     if (
@@ -225,6 +243,8 @@ def reconcile(folder: Path, auth: HumanApproval, req: AgentActionRequest, name: 
     unknown = dict(gate="INCONCLUSIVE", release="UNDECIDED")
     claimed = folder / "claimed.json"
     if _absent(claimed):
+        if _stranded(folder):
+            return _interrupted("missing_claim")
         state = "AVAILABLE" if datetime.now(UTC) < auth.expires_at else "EXPIRED"
         return dict(state=state, **unknown)
     claim = read(claimed)
@@ -240,7 +260,8 @@ def reconcile(folder: Path, auth: HumanApproval, req: AgentActionRequest, name: 
         raise ValueError("Invalid claim")
     path = folder / f"{iid}.json"
     if _absent(path):
-        return dict(state="CLAIMED_UNKNOWN", **unknown)
+        saved = not _absent(folder / "result" / "receipt.json")
+        return _interrupted("unaudited_result" if saved else "awaiting_receipt")
     receipt = read(path)
     record = ToolExecutionRecord.model_validate(receipt["record"])
     audit = AuditEvent.model_validate(receipt["audit"])
@@ -338,6 +359,8 @@ def execute_once(
     outcome: Record = {}
 
     def consume(auth: HumanApproval) -> HumanApproval:
+        if _absent(folder / "claimed.json") and _stranded(folder):
+            raise ValueError("Missing claim for an earlier attempt")
         used = consume_agent_approval(auth)
         # O_EXCL survives client restarts. A crash consumes this attempt, never retries it.
         write(

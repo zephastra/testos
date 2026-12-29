@@ -31,12 +31,22 @@ def repo(tmp_path, monkeypatch):
     return root.resolve()
 
 
-@pytest.mark.parametrize("failures", [1, 5])
-def test_center_sharing_violation(repo, monkeypatch, failures):
+def test_agent_binding_skips_catalog_but_rechecks_sources(repo, monkeypatch):
     from testos_cli import project_center
 
+    expected = inspect(repo)["suite"]["id"]
+    monkeypatch.setattr(project_center, "capabilities", lambda: pytest.fail("catalog probed"))
+    assert project_center.bind_suite(repo) == expected
+    (repo / "stock.py").write_text("def count(): return 4\n")
+    assert project_center.bind_suite(repo) != expected
+
+
+@pytest.mark.parametrize("failures", [1, 5])
+def test_center_sharing_violation(repo, monkeypatch, failures):
+    import os
+
     inspect(repo)
-    replace = project_center.os.replace
+    replace = os.replace
     attempts = []
 
     def locked(src, dest):
@@ -48,7 +58,7 @@ def test_center_sharing_violation(repo, monkeypatch, failures):
                 raise error
         return replace(src, dest)
 
-    monkeypatch.setattr(project_center.os, "replace", locked)
+    monkeypatch.setattr(os, "replace", locked)
     if failures == 1:
         assert inspect(repo)["status"] == "REVIEW_ONLY"
         assert len(attempts) == 2

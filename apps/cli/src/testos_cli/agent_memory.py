@@ -60,6 +60,24 @@ def load_entry(link: Connection, folder: Path) -> tuple[agent_kit.Session, Row, 
         or bool(ticket["previous"]) != bool(ticket["previous_sha"])
     ):
         raise ValueError("Unmatched history")
+    if any(
+        stage["kind"] == "project" and stage["gate"] == "BLOCK"
+        for stage in report.get("stages", [])
+    ):
+        from .agent_plan import project_result
+
+        suite = record["pins"]["project"]["suite"]
+        cases = {c["test"]: c for c in suite["cases"]}
+        data = project_result(session.folder, report["receipt"], record)
+        failed = set()
+        for case in data["cases"]:
+            if case["status"] != "BLOCK":
+                continue
+            name = case["test"]
+            # A failed grouped runner cannot identify which individual file failed.
+            if cases[name].get("tests", [name]) == [name]:
+                failed.add(fingerprint([link.pin, name, suite["test_hashes"][name]]))
+        report = dict(report, failed_test_ids=sorted(failed))
     return session, report, record
 
 
@@ -335,16 +353,8 @@ def review(link: Connection, snapshot: Entries | None = None) -> History:
             detail = explain(report)
             if isinstance(detail.get("checks"), dict):
                 item_report["independent_checks"] = detail["checks"]
-            if record["format"] == "agent-plan/5":
-                tests = record["pins"]["project"]["suite"]["test_hashes"]
-                names = sorted(tests)
-                item_report["failed_test_ids"] = sorted(
-                    {
-                        fingerprint([link.pin, names[i - 1], tests[names[i - 1]]])
-                        for failure in stages[0]["failures"]
-                        for i in failure["test_indices"]
-                    }
-                )
+            if "failed_test_ids" in report:
+                item_report["failed_test_ids"] = report["failed_test_ids"]
                 if item_report["failed_test_ids"]:
                     item_report["location"]["failed_tests"] = fingerprint(
                         item_report["failed_test_ids"]

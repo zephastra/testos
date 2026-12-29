@@ -33,6 +33,30 @@ def attempt(link, path, retry=False):
     return link.result()
 
 
+def test_default_suite_remembers_only_verified_failures(project):
+    source = project.project / "invoice.py"
+    source.write_text("def total(): return 6\n")
+    path = project.project / "testos.json"
+    write(path, agent_proposal.selection(project, "project")[1])
+    failure = attempt(project, path)
+    assert failure["gate"] == "BLOCK"
+    source.write_text("def total(): return 5\n")
+    repaired = attempt(project, None, True)
+    assert repaired["gate"] == "PASS" and repaired["parent"] == failure["receipt"]
+    history = agent_memory.review(project)[0]
+    (defect,) = history["project_defects"]
+    assert defect["verified_fixes"] == 1
+    assert defect["first"] == failure["receipt"]
+    assert "invoice" not in json.dumps(history)
+    source.write_text("def total(): return 0\n")
+    again = attempt(project, path)
+    assert again["gate"] == "BLOCK"
+    assert agent_memory.review(project)[0]["project_defects"][0]["reopened"] == 1
+    (project.active().folder / "receipt.json").write_text("{}")
+    history = agent_memory.review(project)[0]
+    assert history["unverified"] == 1 and not history["project_defects"][0]["reopened"]
+
+
 def test_scoped_round_trip(project):
     link = project
     source = link.project / "credit.py"

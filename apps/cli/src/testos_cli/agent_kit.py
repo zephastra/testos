@@ -342,6 +342,8 @@ async def serve(session: "Session | Connection", *, role: str = "", scope: str =
         descriptions["propose_test_plan"] = (
             "If the user requests the default project suite, propose objective project "
             "directly. For an unknown scope discover options with inspect_project first. "
+            "For a complete action, pass only its pick from guide.actions. "
+            "When extra inputs are needed use explicit arguments instead. "
             "For multi-step API writes follow inspect_project.guide.journey. Prefer its inline "
             "recipe with a catalog asset for numeric examples without a draft file. "
             "For a documented behavior use inspect_project.guide.contract to draft public "

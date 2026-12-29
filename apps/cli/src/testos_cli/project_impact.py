@@ -85,10 +85,10 @@ def dependencies(files: dict[str, bytes]) -> tuple[dict[str, list[str]], set[str
 
 
 def changes(root: Path, files: dict[str, bytes], base: str) -> tuple[str, list[str], bool]:
+    if not (root / ".git").exists() and not re.fullmatch("[0-9a-f]{40}(?:[0-9a-f]{24})?", base):
+        return "", [], True
     exe = shutil.which("git")
-    if not exe or (
-        not (root / ".git").exists() and not re.fullmatch("[0-9a-f]{40}(?:[0-9a-f]{24})?", base)
-    ):
+    if not exe:
         return "", [], True
 
     def git(*args: str) -> str:

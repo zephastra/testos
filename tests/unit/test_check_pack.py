@@ -113,22 +113,23 @@ def test_bound_sources(link):
 
 
 def test_interrupted(link, monkeypatch):
+    import os
     import time
     from pathlib import Path
 
-    old = Path.replace
+    old = os.replace
 
-    def interrupt(self, target):
+    def interrupt(source, target):
         if Path(target).name == "active.json":
             raise OSError("simulate interruption")
-        return old(self, target)
+        return old(source, target)
 
     assert invoke("relay", "--connection", link.root, "--wait-seconds", "1", expected=3)[
         "timed_out"
     ]
     suggest(link, **choice(link))
     with monkeypatch.context() as m:
-        m.setattr(Path, "replace", interrupt)
+        m.setattr(os, "replace", interrupt)
         review(link, ["y", "y"], False)
     assert link.active() is None
     stranded = {p for p in link.root.iterdir() if p.is_dir() and len(p.name) == 64}
@@ -256,8 +257,47 @@ agent_relay.advance(link,True)
     for _ in range(2):
         info = agent_relay.advance(link, True)
         assert info["state"] == "CLAIMED_UNKNOWN"
+        assert not info["replay_allowed"] and info["checkpoint"] == "awaiting_receipt"
         assert info["execution"] == "NOT_RUN" and info["recovery"] == "verify_effects_no_replay"
     assert not link.active().folder.exists()
+
+
+def test_unaudited_receipt_stays_unknown(link):
+    suggest(link, **choice(link))
+    review(link, ["y", "y"])
+    session = link.active()
+    assert session.run()["gate"] == "BLOCK"
+    audit = next(p for p in session.root.glob("*.json") if len(p.stem) == 32)
+    audit.rename(audit.with_suffix(".unavailable"))
+    for _ in range(2):
+        status = agent_relay.advance(link, True)
+        assert status["checkpoint"] == "unaudited_result"
+        assert status["state"] == "CLAIMED_UNKNOWN" and status["execution"] == "NOT_RUN"
+        assert "receipt" not in status and not status["replay_allowed"]
+
+
+def test_pointer_sharing_violation_does_not_repeat_grant(link, monkeypatch):
+    import os
+    from pathlib import Path
+
+    replace = os.replace
+    calls = []
+
+    def locked(src, dest):
+        if Path(dest).name == "active.json":
+            calls.append(src)
+            if len(calls) == 1:
+                error = PermissionError()
+                error.winerror = 5
+                raise error
+        return replace(src, dest)
+
+    monkeypatch.setattr(os, "replace", locked)
+    suggest(link, **choice(link))
+    review(link, ["y", "y"])
+    assert len(calls) == 2 and calls[0] == calls[1]
+    assert len(list(link.root.glob("*/grant.json"))) == 1
+    assert link.inspect()["state"] == "AVAILABLE"
 
 
 def test_soak():

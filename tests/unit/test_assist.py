@@ -37,6 +37,24 @@ def test_brief_keeps_review_boundary_and_picks(link, monkeypatch):
     assert brief["execution"] == "NOT_RUN"
 
 
+def test_discovered_pick_is_a_reviewable_draft(link):
+    from test_agent_review import suggest
+    from testos_cli.agent_review import current_request
+
+    action = link.inspect_project(brief=True)["guide"]["actions"][0]
+    assert suggest(link, pick=action["pick"]) == link.propose_test_plan(**action["arguments"])
+    assert current_request(link)[0]["args"] == {"pick": action["pick"]}
+    assert not link.active()
+    with pytest.raises(ValueError):
+        link.propose_test_plan(pick=action["pick"], operations=[1])
+    with pytest.raises(ValueError):
+        link.propose_test_plan(pick="a" * 64)
+    check_pack.file(link.project, 1).rename(link.project / "unavailable")
+    with pytest.raises(ValueError):
+        current_request(link)
+    assert not link.active()
+
+
 def test_assist_repair(link, monkeypatch):
     monkeypatch.setattr(connection, "project_link", lambda project: link.root)
     args = ["assist", "--project", link.project]

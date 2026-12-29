@@ -203,7 +203,7 @@ def prepare(root: Path, plan: Plan, parent: str | None) -> tuple[Row, Row]:
             key = fingerprint(scoped)
             subject["file_hashes"] = project_scope.hashes(files)
         else:
-            key = project_center.inspect(root)["suite"]["id"]
+            key = project_center.bind_suite(root)
         suite = project_suite.checked_suite(root, key)
         if len(suite["cases"]) > 64:
             raise ValueError("Narrow this project suite")
@@ -556,6 +556,21 @@ def collect(folder: Path, record: Row, plan: Plan, refs: Row, runtime: Row | Non
         release="UNDECIDED",
         facts=facts,
         sources=refs,
+    )
+
+
+def project_result(folder: Path, pin: str, record: Row) -> Row:
+    """Reopen the exact suite behind a verified receipt without relying on case order."""
+    report = read(folder / "receipt.json")
+    if fingerprint(report) != pin or report["approval"] != fingerprint(record):
+        raise ValueError("Changed project receipt")
+    return observed(
+        Path(record["project"]),
+        folder,
+        "project",
+        Plan.model_validate(record["spec"]),
+        record,
+        report["sources"]["project"],
     )
 
 

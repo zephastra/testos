@@ -2,6 +2,7 @@
 
 import json
 import os
+import time
 from pathlib import Path
 from typing import Any
 
@@ -9,6 +10,20 @@ from .project_scan import fingerprint, scan
 from .static_review import METHOD, evaluate_static
 
 Record = dict[str, Any]
+
+
+def publish_pointer(pending: Path, target: Path) -> None:
+    """Retry only the atomic rename on transient Windows sharing violations."""
+    if pending.parent != target.parent:
+        raise ValueError("Pointer must be staged in the same directory")
+    for delay in (0.02, 0.05, 0.1, 0.2, 0):
+        try:
+            os.replace(pending, target)
+            return
+        except PermissionError as exc:
+            if not delay or getattr(exc, "winerror", None) not in (5, 32, 33):
+                raise
+            time.sleep(delay)
 
 
 def home(root: Path) -> Path:

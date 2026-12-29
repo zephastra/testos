@@ -55,6 +55,11 @@ def brief(link: Connection) -> Row:
     if status == "AVAILABLE":
         return dict(result, next_role="runner", next_tool="inspect_test")
     if status != "COMPLETED":
+        if status == "CLAIMED_UNKNOWN":
+            result.update(
+                checkpoint=report.get("checkpoint", "awaiting_receipt"),
+                replay_allowed=False,
+            )
         return dict(result, next_role="operator", next_tool=None)
     result.update(
         receipt=report["receipt"], gate=report["gate"], parent=current.ticket["previous_sha"]
