@@ -6,6 +6,11 @@
 
 ## W4 专业测试
 
+- [x] W4.EXT · [本地 alpha.5 候选 1798533102720371400](docs/implementation-status.md#w4-local-recovery)。安装器隔离回退、卸载和保留用户文件通过。便携版 alpha.4 → alpha.5 → alpha.4 → alpha.5 原失败与 14 个文件保持一致。干净 Windows 与在线升级不在本次验收范围，未发布。
+
+- [x] W4.P3 / P5 / P7 / P9 · [连续执行、断开续接、三类受控故障的助手修复与历史关联](docs/implementation-status.md#w4-local-recovery)。仅本机，保留第 15 次发布指针失败、客户端超时、未知回执与严格归因缺口。
+- [ ] W4.P3 / P9 · [同计划端到端耗时](docs/implementation-status.md#w4-local-recovery)交替复测中位数下降 13.1%，未达到 30%。继续从冷启动、进程和执行器的实测耗时定位，保留两次隔离执行、审批与原始失败。
+
 - [x] W4.P3 / P5 / P7 / P9 · [默认测试复测往返、跨系统首次可见顺序、四路并发重试及已验证失败关联](docs/implementation-status.md#w4-verified-retry)。限本地协议与隔离应用。保留冷启动、采集不完整及总耗时增加的记录，不计入独立用户验收。
 
 - [x] W4.P3 / P5 / P7 / P9 · [三组受控对照、助手简报、跨系统定位与同规则复发检查](docs/implementation-status.md#w4-compare-local)。本机公开项目植入故障，保留工具超时和 TestOS 组一次未完成。未验证自然缺陷检出优势。

@@ -10,6 +10,19 @@ testos assist --project . --brief
 
 首次调用会创建本机连接并记录审计信息，不提出计划、不执行测试。使用 MCP 的助手可调用 `inspect_project` 并传入 `{"brief":true}`。已有连接也可在同一仓库子目录用 `testos assist --resume --brief`。
 
+MCP 助手可以把选中操作的 `pick` 原样作为 `propose_test_plan` 的唯一参数。也可沿用之前的显式参数。需要补充流程步骤等信息时，先查看完整的 `guide`，用显式参数提交草案。选项变化或无法唯一匹配时重新发现。选项编号只用于定位草案，审批时仍需核对实际目标、文件、测试和业务预期。
+
+若连接中断，先调用 `test_result`。看到 `CLAIMED_UNKNOWN` 时不要重试。`awaiting_receipt` 表示尚未取得审计回执，进程可能仍在执行。`unaudited_result` 表示已有结果文件但缺少对应审计，`missing_claim` 表示发现了后续文件但缺少授权使用记录。请保留目录，核实执行进程、实际写入和恢复状态。结果文件单独存在不能证明完成。
+
+可在本机检查普通连接或 `relay` 返回的交接目录。下例的 `planner` 和目录应换成实际返回的 `next_role`、`profiles`。
+
+```sh
+testos check-connection --project .
+testos check-connection --project . --client workbuddy --role planner --profiles "<profiles>"
+```
+
+`READY` 表示本机配置和工具列表匹配。交接配置缺工具、工具过多或角色对应的授权已变化时停止，重新运行 `relay`。本机检查不会登录客户端、调用模型或消费授权。
+
 1. 先看 `focus.state`、`focus.action` 和 `focus.recovery`。上次执行状态未知时先核对副作用和恢复情况。已完成时先读 `test_result`。简报里的 `history.latest` 仅代表最近一份可核验的历史记录，`history.recurring` 最多列三项曾复发的故障，是否已修复要查对应回执。
 2. 需要选测时，让助手按需求核对 `guide.actions` 的权限、成本、证据和恢复条件。简报最多给八项。`total_actions` 更大、需要填写步骤或缺少依据时，请用 `--describe` 或不带参数的 `inspect_project` 展开，不要猜。
 3. 让助手用选项的 `pick` 申请草案。看到 `review-next` 后，由你执行 `testos review-next --resume --run`，核对范围后决定是否批准。修复后按下文使用原失败回执复测。简报、历史成功和助手建议都不会授权执行。
