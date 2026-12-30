@@ -16,6 +16,7 @@ from .project_history import home
 from .project_scan import SUITE_CONFIG, fingerprint, scan, suite_options
 
 Record = dict[str, Any]
+NODE_SUFFIXES = runtime_review.SUFFIXES - {".py"}
 
 # A test directory also contains setup files and fixtures. Do not schedule those
 # or a different framework's specs as standalone Node test programs.
@@ -30,9 +31,7 @@ def prepare(row: Record, files: dict[str, bytes]) -> Record:
     cases: list[Record] = []
     selected = set(impact["selected"])
     node_pin = (
-        node_selection()[1]
-        if any(Path(t).suffix in runtime_review.SUFFIXES for t in selected)
-        else None
+        node_selection()[1] if any(Path(t).suffix in NODE_SUFFIXES for t in selected) else None
     )
     options = suite_options(files[SUITE_CONFIG]) if SUITE_CONFIG in files else {}
     for name in sorted(set(options) - set(row["tests"])):
@@ -47,9 +46,7 @@ def prepare(row: Record, files: dict[str, bytes]) -> Record:
         selected = set()
     for test in sorted(selected, key=lambda t: (t not in impact["history_first"], t)):
         ext = Path(test).suffix
-        driver = (
-            "pytest" if ext == ".py" else "node:test" if ext in runtime_review.SUFFIXES else None
-        )
+        driver = "pytest" if ext == ".py" else "node:test" if ext in NODE_SUFFIXES else None
         if not driver or test not in files or test.startswith("-") or "::" in test:
             gaps.append(test)
             continue
@@ -146,7 +143,7 @@ def persist(root: Path, plan: Record) -> Path:
 def execute(
     root: Path, key: str, *, progress: Callable[[Record], None] | None = None
 ) -> tuple[Record, Path]:
-    from .project_center import inspect
+    from .project_center import rebuild_suite
 
     root = root.resolve(strict=True)
     if len(key) != 64 or set(key) - set("0123456789abcdef"):
@@ -161,11 +158,11 @@ def execute(
         from .project_scope import Focus, build
 
         current = build(root, Focus.model_validate(plan["focus"]), files)
-        priority = []
+        priority: list[str] = []
     else:
-        row = inspect(root, plan["base"] or "HEAD", inventory=files, python=runtime.get("override"))
-        current = prepare(row, files)
-        priority = row["impact"]["history_first"]
+        current, priority = rebuild_suite(
+            root, files, plan["base"] or "HEAD", runtime.get("override")
+        )
     if current != plan:
         raise ValueError("文件、选择范围或执行器已变化，请重新审查")
     outcomes: list[Record] = []
@@ -254,7 +251,9 @@ def execute(
         "gaps": plan["gaps"],
         "environment": {
             "python": sys.version.split()[0],
-            "node": bool(selected_node()),
+            "node": bool(selected_node())
+            if any(c["driver"] == "node:test" for c in outcomes)
+            else None,
             "copies": "temporary per run",
         },
         "verification": {

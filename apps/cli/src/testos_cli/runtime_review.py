@@ -252,9 +252,22 @@ class Evidence:
             if report.when!="call" or report.nodeid not in self.failed:
                 self.errors+=1
 e=Evidence()
-rc=pytest.main(["-q","--tb=short","-p","no:cacheprovider","--noconftest",*sys.argv[2:]],plugins=[e])
-seen=any(getattr(m,"__file__",None) and Path(m.__file__).resolve()==_source_path
-         for m in list(sys.modules.values()))
+# Never inherit pytest settings or node IDs from ancestors of the temporary copy.
+with Path(".testos-run.ini").open("x",encoding="utf8") as config:
+    config.write("[pytest]\n")
+rc=pytest.main(["-c",".testos-run.ini","--rootdir=.","-q","--tb=short",
+                "-p","no:cacheprovider","--noconftest",*sys.argv[2:]],plugins=[e])
+def _loaded_source():
+    # Try the canonical module first. Still resolve it, and keep the fallback for aliases.
+    modules=list(sys.modules.values())
+    target=str(_source_path)
+    for m in modules:
+        path=getattr(m,"__file__",None)
+        if isinstance(path,str) and path==target and Path(path).resolve()==_source_path:
+            return True
+    return any(getattr(m,"__file__",None) and Path(m.__file__).resolve()==_source_path
+               for m in modules)
+seen=_loaded_source()
 Path(".proof").write_text(json.dumps([seen,e.ran,e.failed,e.errors,e.collection_failed]))
 raise SystemExit(rc)
 """
@@ -291,7 +304,7 @@ def trial(plan: Record, files: dict[str, bytes], site: Record | None) -> Record:
 
                 program = BOOTSTRAP + PYTEST.replace(
                     "e=Evidence()", "e=Evidence()\n_begin()"
-                ).replace("seen=any(", "_finish()\nseen=any(")
+                ).replace("seen=_loaded_source()", "_finish()\nseen=_loaded_source()")
             cmd = [
                 plan.get("python") or sys.executable,
                 "-I",

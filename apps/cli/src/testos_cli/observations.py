@@ -4,7 +4,7 @@ from typing import Any
 
 # Loaded before the temporary project is added to sys.path.
 BOOTSTRAP = r"""
-import json,sys,sqlite3,os,hashlib
+import json,sys,sqlite3,os,hashlib,_thread
 from pathlib import Path
 from functools import lru_cache
 _root=Path.cwd()
@@ -36,6 +36,19 @@ def _profile(frame,event,arg):
         target=_local(frame.f_code.co_filename)
         if target and frame.f_back:
             _add(_local(frame.f_back.f_code.co_filename),target)
+# Match setprofile's thread scope. Avoid repeat callbacks for library code
+# on Python 3.12+. PY_THROW is global and cannot return DISABLE.
+_mon=getattr(sys,"monitoring",None)
+_owner=_thread.get_ident()
+_tool=None
+def _monitor(code,offset,*exception):
+    target=_local(code.co_filename)
+    if not target:
+        return None if exception else _mon.DISABLE
+    if _thread.get_ident()==_owner:
+        parent=sys._getframe(1).f_back
+        if parent:
+            _add(_local(parent.f_code.co_filename),target)
 def _alias(value):
     return hashlib.sha256(str(value).encode()).hexdigest()[:10]
 def _audit(event,args):
@@ -55,11 +68,26 @@ def _traced_connect(*args,**kw):
         connection.set_authorizer(_authorize)
     return connection
 def _begin():
+    global _tool
     sqlite3.connect=_traced_connect
     sys.addaudithook(_audit)
-    sys.setprofile(_profile)
+    if _mon is None or _mon.get_tool(_mon.PROFILER_ID) is not None:
+        sys.setprofile(_profile)
+        return
+    _tool=_mon.PROFILER_ID
+    _mon.use_tool_id(_tool,"TestOS")
+    events=_mon.events
+    for event in (events.PY_START,events.PY_RESUME,events.PY_THROW):
+        _mon.register_callback(_tool,event,_monitor)
+    _mon.set_events(_tool,events.PY_START | events.PY_RESUME | events.PY_THROW)
 def _finish():
-    sys.setprofile(None)
+    if _tool is None:
+        sys.setprofile(None)
+    else:
+        _mon.set_events(_tool,0)
+        for event in (_mon.events.PY_START,_mon.events.PY_RESUME,_mon.events.PY_THROW):
+            _mon.register_callback(_tool,event,None)
+        _mon.free_tool_id(_tool)
     sqlite3.connect=_connect
     trace={"edges":[[a,b,n] for (a,b),n in _nodes.items()],"limited":_truncated}
     (_root/".observed").write_text(json.dumps(trace))

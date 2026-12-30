@@ -23,6 +23,62 @@ def root(tmp_path: Path, monkeypatch):
     return p.resolve()
 
 
+def test_trial_does_not_inherit_pytest_options_or_random_parent_paths(tmp_path, monkeypatch):
+    import tempfile
+
+    from testos_cli.runtime_review import trial
+
+    (tmp_path / "pytest.ini").write_text("[pytest]\naddopts = -k only_this_test\n")
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    name = "test_cart.py"
+    files = {name: b"def test_only_this_test(): pass\ndef test_total(): assert False\n"}
+    plan = dict(source=name, test=name, driver="pytest", supplement=None, observe=True)
+    first = trial(plan, files, None)
+    assert first["status"] == "ASSERTION" and first["tests"] == 2
+    assert first == trial(plan, files, None)
+
+
+def test_observation_backends_agree_on_calls_resumes_and_sqlite(monkeypatch):
+    import sys
+
+    from testos_cli import observations
+    from testos_cli.runtime_review import trial
+
+    files = {
+        "counter.py": b"""import sqlite3
+def values():
+    db = sqlite3.connect(':memory:')
+    try:
+        yield db.execute('select 1').fetchone()[0]
+        yield 2
+    except ValueError:
+        yield 3
+    finally:
+        db.close()
+""",
+        "test_counter.py": b"""from counter import values
+def test_steps():
+    g = values()
+    assert next(g) == 1
+    assert next(g) == 2
+    assert g.throw(ValueError) == 3
+    g.close()
+""",
+    }
+    plan = dict(
+        source="counter.py", test="test_counter.py", driver="pytest", supplement=None, observe=True
+    )
+    result = trial(plan, files, None)
+    assert result["status"] == "PASS" and result["tests"] == 1
+    edges = result["observed"]["edges"]
+    assert ["counter.py", "SQLite/open", 1] in edges
+    assert any(edge[:2] == ["test_counter.py", "counter.py"] for edge in edges)
+    if hasattr(sys, "monitoring"):
+        busy = "import sys\nsys.monitoring.use_tool_id(sys.monitoring.PROFILER_ID,'other')\n"
+        monkeypatch.setattr(observations, "BOOTSTRAP", busy + observations.BOOTSTRAP)
+        assert trial(plan, files, None) == result
+
+
 def test_supplement(root, monkeypatch):
     key = save(root, "check.py", "test_check.py", [], 3).parent.name
     data, _ = run_runtime(root, key)

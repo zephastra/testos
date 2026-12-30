@@ -6,10 +6,13 @@
 
 ## W4 专业测试
 
+- [x] W4.P3 / P9 · [本机同计划耗时对照](docs/implementation-status.md#w4-oscar)。两种执行顺序共 54 轮。相对原基线，三项目合并中位数下降 32.2%，逐对降幅中位数 25.9%。仅合并用时达到原定 30% 目标。
+- [x] W4.P5 / P7 / P9 · [公开购物车折扣错误复现和历史复发](docs/implementation-status.md#w4-oscar)。Codex 读证据并提出修复，本机审核后复测。同规则四次执行核对两次失败、一次重新出现和两次通过。已知上游缺陷，未计作盲测发现。
+
 - [x] W4.EXT · [本地 alpha.5 候选 1798533102720371400](docs/implementation-status.md#w4-local-recovery)。安装器隔离回退、卸载和保留用户文件通过。便携版 alpha.4 → alpha.5 → alpha.4 → alpha.5 原失败与 14 个文件保持一致。干净 Windows 与在线升级不在本次验收范围，未发布。
 
 - [x] W4.P3 / P5 / P7 / P9 · [连续执行、断开续接、三类受控故障的助手修复与历史关联](docs/implementation-status.md#w4-local-recovery)。仅本机，保留第 15 次发布指针失败、客户端超时、未知回执与严格归因缺口。
-- [ ] W4.P3 / P9 · [同计划端到端耗时](docs/implementation-status.md#w4-local-recovery)交替复测中位数下降 13.1%，未达到 30%。继续从冷启动、进程和执行器的实测耗时定位，保留两次隔离执行、审批与原始失败。
+- [x] W4.P3 / P9 · [上一轮耗时基线](docs/implementation-status.md#w4-local-recovery)交替复测中位数下降 13.1%，当轮未达标。后续复核见[本机对照](docs/implementation-status.md#w4-oscar)。
 
 - [x] W4.P3 / P5 / P7 / P9 · [默认测试复测往返、跨系统首次可见顺序、四路并发重试及已验证失败关联](docs/implementation-status.md#w4-verified-retry)。限本地协议与隔离应用。保留冷启动、采集不完整及总耗时增加的记录，不计入独立用户验收。
 
@@ -90,7 +93,7 @@
 - [ ] W4.P7 / P9 [独立试用](docs/alpha.md)。请未参与开发的试用者记录下载版本、接入总时长、人工干预、首次失败与复测结果。待干净 Windows 和真实客户端用户复核，保留未测项。
 
 - [x] W4.P3 / P5 / P7、W4.EXT [共用授权、三种客户端配置与状态核验](docs/implementation-status.md#w4-agent-kit)。可保留原始失败、审核补丁、复用计划复测。已核对真实 Codex、受控响应驱动的 OpenClaw、WorkBuddy 配置的协议调用及本机并发写入对照。
-- [ ] W4.P7 [客户端实机复核](docs/agent-kit.md)。待 WorkBuddy 操作者在自己的客户端启用本机配置，跑通示例并核对凭据。保留 Codex 附加事件 REVIEW，OpenClaw 真实模型决策未验。
+- [ ] W4.P7 [客户端实机复核](docs/implementation-status.md#w4-oscar)。WorkBuddy 桌面模型已按文本复核四份回执，项目与临时用户配置均未产生直接工具调用。待操作者在客户端启用只读连接，核对 test_result 的回执和审计。保留 Codex 附加事件 REVIEW，OpenClaw 真实模型决策按用户决定暂缓。
 
 - [x] W4.P3 / P5 / P7、W4.EXT [多文件命令行任务、助手修复提议及原计划复测](docs/implementation-status.md#w4-cli-repair)。一个未经故障注入的公开发布包在三组输入上发生同一种静默文本损坏。真实 Codex 提案经复核仅应用到本机一次性副本，六项复测通过。客户端附带事件归因仍为 REVIEW。
 - [x] W4.P4 / P9 [本机浏览器请求记录投影与静态目录建议](docs/implementation-status.md#w4-cli-repair)。无需手工删除每条记录中的额外字段。两套已有副本的环境声明各少一项，权限和独立判据仍需审核。首次接入总量仍待实测。

@@ -405,6 +405,7 @@ testos project-profile --project .
 
 - 先确认路径、项目和影响范围，再加 --apply。Codex 默认用 CODEX_HOME 或 ~/.codex 中的 config.toml，WorkBuddy 默认用 ~/.workbuddy/mcp.json，OpenClaw 默认用 ~/.openclaw/openclaw.json。请先核对客户端实际位置，自定义位置使用 --config。仅支持 TOML 或严格 JSON，JSON 会重新排版。项目外的用户配置对其他项目也生效。
 - 桌面端打开本地项目，选择 Agent 集成 → 助手连接。添加、切换和撤销都需要确认。Git 自动检查独立管理。WorkBuddy 首次连接可能还需进入 Custom connectors 保存并信任。只需复核角色时应继续使用 handoff 生成的 reviewer 配置，避免把通用连接当作只读角色。
+- WorkBuddy 若能对话却找不到 `test_result`，打开 Experts · Skills · Connectors → Connectors → Custom connectors。核对 [WorkBuddy 配置说明](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/MCP-Guide)中的项目路径和用户路径。如果配置文件存在但列表仍为空，由使用者在 Add MCP Server 检查并保存本次复核配置，保留其他连接，亲自处理信任提示。确认状态可用后新建任务，只要求读取一次 `test_result`。核对回复中的回执、父回执及 TestOS 新增工具记录。桌面会话可用不代表命令行已登录。
 - --undo 预览撤销，--undo --apply 只撤销最近一次变更。同目录的 .testos-link 和 .testos-undo 分别记录服务项指纹和单步恢复信息。若完整配置已变、旧连接已失效或没有备份，保留原文件并手工复核。撤销不等于撤销旧授权，旧服务进程需要单独关闭。不要向助手发送私有配置。
 - 安装版沿用稳定启动器。便携版移动或更换解释器后请检查配置。启动失败请检查路径和依赖。已有连接内的片段不匹配时保留记录，使用 setup 复查安装目录。握手只说明本机可以列出工具。真实客户端须在重载后调用 inspect_project 验证。
 - 默认按项目绝对路径分配 ~/.testos/links 下的独立目录。连接目录在命令结果的 connection 中。下文其他命令使用 `--connection <该目录>`。若在 link-client 手动指定了该选项，后续请始终使用相同目录，省略 `--project`。

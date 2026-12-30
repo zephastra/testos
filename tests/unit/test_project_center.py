@@ -32,13 +32,37 @@ def repo(tmp_path, monkeypatch):
 
 
 def test_agent_binding_skips_catalog_but_rechecks_sources(repo, monkeypatch):
-    from testos_cli import project_center
+    from testos_cli import project_center, project_suite
 
     expected = inspect(repo)["suite"]["id"]
     monkeypatch.setattr(project_center, "capabilities", lambda: pytest.fail("catalog probed"))
+    monkeypatch.setattr(project_suite, "node_selection", lambda: pytest.fail("Node probed"))
+    monkeypatch.setattr(project_suite, "selected_node", lambda: pytest.fail("Node reported"))
     assert project_center.bind_suite(repo) == expected
+    result, _ = execute(repo, expected)
+    assert result["gate"] == "PASS" and result["environment"]["node"] is None
+    assert all(len(case["runs"]) == 2 for case in result["cases"])
     (repo / "stock.py").write_text("def count(): return 4\n")
+    with pytest.raises(ValueError, match="重新审查"):
+        execute(repo, expected)
     assert project_center.bind_suite(repo) != expected
+
+
+def test_mixed_suite_still_rechecks_managed_node(repo, monkeypatch):
+    from testos_cli import project_center, project_suite
+
+    (repo / "stock.py").write_text("def count(): return 4\n")
+    (repo / "cart.test.js").write_text("require('node:test')('cart',()=>{})")
+    monkeypatch.setattr(project_suite, "node_selection", lambda: ("node", "a" * 64))
+    key = project_center.bind_suite(repo)
+    plan = project_suite.checked_suite(repo, key)
+    assert {c["driver"]: c["managed_node"] for c in plan["cases"]} == {
+        "pytest": None,
+        "node:test": "a" * 64,
+    }
+    monkeypatch.setattr(project_suite, "node_selection", lambda: ("node", "b" * 64))
+    with pytest.raises(ValueError, match="重新审查"):
+        execute(repo, key)
 
 
 @pytest.mark.parametrize("failures", [1, 5])

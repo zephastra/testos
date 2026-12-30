@@ -246,13 +246,18 @@ def suite_inputs(root: Path, data: Record, impact: Record, python: str | None) -
     )
 
 
-def bind_suite(root: Path) -> str:
-    """Recheck files, history and selected drivers without refreshing the UI catalog."""
-    root = root.resolve(strict=True)
-    files: dict[str, bytes] = {}
+def rebuild_suite(
+    root: Path, files: dict[str, bytes], base: str, python: str | None
+) -> tuple[Record, list[str]]:
+    """Recheck sources, history and drivers, without publishing a new catalog view."""
     data = scan(root, inventory=files)
-    impact, _, _ = selection(root, files, data, "HEAD")
-    plan = prepare(suite_inputs(root, data, impact, None), files)
+    impact, _, _ = selection(root, files, data, base)
+    return prepare(suite_inputs(root, data, impact, python), files), impact["history_first"]
+
+
+def bind_suite(root: Path) -> str:
+    root = root.resolve(strict=True)
+    plan, _ = rebuild_suite(root, {}, "HEAD", None)
     persist(root, plan)
     return fingerprint(plan)
 
