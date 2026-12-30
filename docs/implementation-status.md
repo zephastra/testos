@@ -1,5 +1,23 @@
 # TestOS 实现状态
 
+<a id="w4-calendar"></a>
+
+### 2026-12-30 · Phase 4 · W4.P3 / P5 / P7 / P9 · 日历复发检查与跨客户端复核
+
+Windows x64、Python 3.12、本机已安装的 python-dateutil 4.0.0、tzdata 2026.6。证据只保存在开发机 `work/w137/`，用项目虚拟环境运行 `python -B work/w137/summarize.py` 可重新核对回执、检查摘要、修复副本及客户端回复，汇总见 `overview.json`。
+
+**盲测范围**　没有查阅缺陷记录或植入故障。根据 [RFC 5545 第 3.3.10 节](https://www.rfc-editor.org/rfc/rfc5545#section-3.3.10)和[公开接口](https://dateutil.readthedocs.io/en/stable/rrule.html)，事先写下八种日程预期和一项导入来源检查。复制安装目录的 21 个 Python 文件。纽约按小时和按天、柏林按天、豪勋爵岛半小时跳变共四个场景返回了不存在的时间，占用一次计数。纽约每小时场景中三条记录只对应两个 UTC 时刻。另以标准库逐分钟枚举 UTC 再转回本地时间，修复前 4/8 有偏差，修复后 0/8。见 `test_calendar.py`、`first/frozen.json`、`first/before.json` 和 `first/after.json`。只确认本机副本中的行为，未判断上游是否已知。
+
+**修复和复发**　真实 Codex 读取失败回执，并获得公开源码片段及独立核对结果，提出跳过无效时间和按有效候选计算位置，调用工具提请复测。经本地审阅只修改隔离副本。沿用同一规则，四次回执依次为 `ab84caa3 BLOCK → 589b01a2 PASS → 94173c5a BLOCK → 7bc74a5a PASS`。每轮 9 项，失败数依次为 4、0、4、0。第三轮恢复原版复用历史检查。文件级记录一次复发、两次通过。另测八项位置选择、截止时间和无时区对照，未纳入四轮统计。详见 `first/candidate.patch`、`first/controls.json` 与 `first/history-final.json`。未修改安装目录或提交上游。
+
+**接入成本**　从选定项目并查完标准后开始计时，编写检查、准备副本至首次失败共 72.8 秒。检查就绪至 TestOS 读回结果 5.7 秒。没有专用驱动和手写计划，助手编写了测试文件及试验脚本，选择项目测试并由脚本代答两次已授权确认。未计安装、选题、标准检索、模型和人员等待。见 `first/timing.json`。项目方提供可恢复的陌生业务副本、独立预期及首次使用者后再验收十分钟目标。
+
+**交接**　[只读摘要与私有角色配置](agent-kit.md)沿用已有授权和原始回执。协议对照中旧角色配置可列工具，但在独立进程中找不到自定义项目证据。手动补目录后成功。新配置不靠脚本补目录即可读到相同回执，仅提供检查和读取权限。见 `mcp-original.json`、`mcp-ready.json`。三次真实 Codex 会话共四次成功调用，包含用新配置复核最终回执和父回执。各有一条尚未归因的客户端错误，严格验收保持 REVIEW。见 `first/fix1.json`、`first/review.json`、`first/reviewer-final.json`。
+
+WorkBuddy 5.14.2 桌面端读取脱敏摘要，正确返回四次顺序、测试数、失败数、判据一致、最终通过及未批准发布。命令行两次要求登录，均无 TestOS 调用。摘要核对仅证明文本可移交。见 `workbuddy-desktop.json`、`cli-first.json`、`cli-calendar.json`。未写入用户配置。待使用者完成客户端登录或启用只读连接，再核对真实调用和审计。OpenClaw 按用户决定暂缓。
+
+**回归**　角色配置改动前 174 项通过。扩大到客户端配置管理、项目测试与独立 MCP 进程后，210 项通过，无失败、错误或跳过。含本机浏览器与短时 k6。测试启动有 pytest-asyncio 配置提示，汇总有一条 Starlette 依赖弃用警告。Ruff、格式检查通过，mypy 检查 367 个源文件通过。见 `verified.xml`、`verified.log` 和 `mypy-final.log`。
+
 <a id="w4-oscar"></a>
 
 ### 2026-12-29 至 30 · Phase 4 · W4.P3 / P5 / P7 / P9 · 执行用时与购物车复发

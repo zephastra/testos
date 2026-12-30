@@ -1,10 +1,11 @@
 import asyncio
 import json
-import os
+import tomllib
 
 import pytest
 from test_agent_review import review, suggest
 from test_agent_review import service as service_fixture
+from test_check_pack import invoke
 from testos_cli import agent_handoff
 from testos_cli.local_retest import read
 from testos_cli.main import app
@@ -69,10 +70,9 @@ def test_roles(service, tmp_path):
         assert result.exit_code == 0, (result.output, result.exception)
         spec = read(folder / "workbuddy.json")["mcpServers"]["testos"]
         assert spec == read(folder / "openclaw.json")["mcp"]["servers"]["testos"]
-        assert (folder / "codex.toml").exists()
-        return StdioServerParameters(
-            **spec, env={"TESTOS_PROJECT_HOME": os.environ["TESTOS_PROJECT_HOME"]}
-        )
+        codex = tomllib.loads((folder / "codex.toml").read_text("utf8"))
+        assert spec == codex["mcp_servers"]["testos"]
+        return StdioServerParameters(**spec)
 
     async def invoke(role, calls):
         results = []
@@ -127,3 +127,48 @@ def test_roles(service, tmp_path):
     assert checked["previous_result"]["gate"] == "BLOCK"
     assert agent_handoff.brief(link)["previous_result"] == checked["previous_result"]
     assert fx.matches() and agent_handoff.brief(link)["parent"] == failure["receipt"]
+
+
+def test_receipt_review_does_not_issue_grants_or_replay(service, tmp_path, monkeypatch):
+    link, fx, state = service
+    args = ["handoff", "--connection", link.root, "--review"]
+    invoke(*args, expected=2)
+    suggest(link, **request(link))
+    review(link, ["-", "y", "y", "y"])
+    invoke(*args, expected=2)
+    assert not state["log"] and link.inspect()["state"] == "AVAILABLE"
+    failed = link.run()
+    previous = link.active().root
+    state["bad"] = False
+    suggest(link, "propose_retest")
+    review(link, ["y"])
+    assert link.inspect()["previous"] == failed["receipt"]
+    passed = link.run()
+    dest = tmp_path / "forbidden"
+    invoke(*args, "--role", "reviewer", "--out", dest, expected=2)
+    assert not dest.exists()
+    grant = link.active().grant
+    result = invoke(*args)
+    assert not result["truncated"] and result["release"] == "UNDECIDED"
+    assert result["execution"] == result["client_session"] == "NOT_RUN"
+    first, last = result["runs"]
+    assert first["receipt"] == last["parent"] == failed["receipt"]
+    assert first["gate"] == "BLOCK" and first["rules"] == last["rules"]
+    assert last["receipt"] == passed["receipt"] and last["gate"] == "PASS"
+    assert all(k not in json.dumps(result) for k in ("things", "qty", "spec.md", grant))
+    assert fx.matches() and len(state["log"]) == 6 and link.active().grant == grant
+    monkeypatch.setattr(agent_handoff, "REVIEW_LIMIT", 1)
+    short = invoke(*args)
+    assert short["truncated"] and short["runs"] == [last]
+    monkeypatch.setattr(agent_handoff, "REVIEW_LIMIT", 8)
+    # A prior result file alone cannot prove that the linked run was authorized.
+    (previous / "claimed.json").write_text("{}")
+    invoke(*args, expected=2)
+
+
+@pytest.mark.parametrize("change", [{"tests": 4}, {"failed": []}, {"suite": "b" * 64}])
+def test_uncertain_counts_are_not_combined(change):
+    row = dict(status="ASSERTION", tests=3, failed=["a" * 12], suite="a" * 64)
+    case = dict(status="BLOCK", unstable=False, runs=[row, dict(row, **change)])
+    result = agent_handoff.project_counts(dict(changed=False, cases=[case]))
+    assert result == dict(tests=0, failed=0, unverified_groups=1)

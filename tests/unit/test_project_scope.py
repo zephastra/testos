@@ -1,9 +1,10 @@
 """Exercise real pytest execution on independent modules and retained local evidence."""
 
+import asyncio
 import json
 
 import pytest
-from testos_cli import agent_memory, agent_proposal, connection, project_scope
+from testos_cli import agent_handoff, agent_memory, agent_proposal, connection, project_scope
 from testos_cli.local_retest import write
 
 
@@ -33,6 +34,31 @@ def attempt(link, path, retry=False):
     return link.result()
 
 
+def test_reviewer_finds_project_receipt_from_profile_alone(project, tmp_path, monkeypatch):
+    pytest.importorskip("mcp")
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+    from testos_cli import agent_relay
+
+    path = project.project / "testos.json"
+    write(path, agent_proposal.selection(project, "project")[1])
+    result = attempt(project, path)
+    folder = agent_relay.profile(project, "reviewer", {"receipt": result["receipt"]})
+    spec = json.loads((folder / "workbuddy.json").read_text("utf8"))["mcpServers"]["testos"]
+    monkeypatch.setenv("TESTOS_PROJECT_HOME", str(tmp_path / "different home"))
+
+    async def check():
+        params = StdioServerParameters(**spec)
+        async with stdio_client(params) as streams, ClientSession(*streams) as client:
+            await client.initialize()
+            response = await client.call_tool("test_result", {})
+            assert not response.isError
+            report = json.loads(response.content[0].text)
+            assert report["receipt"] == result["receipt"] and report["gate"] == "PASS"
+
+    asyncio.run(check())
+
+
 def test_default_suite_remembers_only_verified_failures(project):
     source = project.project / "invoice.py"
     source.write_text("def total(): return 6\n")
@@ -42,6 +68,12 @@ def test_default_suite_remembers_only_verified_failures(project):
     assert failure["gate"] == "BLOCK"
     source.write_text("def total(): return 5\n")
     repaired = attempt(project, None, True)
+    summary = agent_handoff.review_digest(project)
+    assert [r["project"] for r in summary["runs"]] == [
+        dict(tests=2, failed=1, unverified_groups=0),
+        dict(tests=2, failed=0, unverified_groups=0),
+    ]
+    assert all(name not in json.dumps(summary) for name in ("invoice", "credit", ".py"))
     assert repaired["gate"] == "PASS" and repaired["parent"] == failure["receipt"]
     history = agent_memory.review(project)[0]
     (defect,) = history["project_defects"]

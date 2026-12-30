@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 from testos_cli import connection, link_check
@@ -41,9 +42,17 @@ def test_handoff_checks_exact_tools_and_rejects_stale_role(tmp_path, monkeypatch
     from testos_cli import agent_relay
 
     root = tmp_path / "private"
+    home = tmp_path / "custom evidence"
+    monkeypatch.setenv("TESTOS_PROJECT_HOME", str(home))
+    monkeypatch.setenv("TESTOS_PRIVATE_SENTINEL", "not-for-clients")
     connection.start(root, None)
     link = connection.operator(root)
     info = agent_relay.advance(link)
+    profile = json.loads((Path(info["profiles"]) / "workbuddy.json").read_text("utf8"))
+    assert profile["mcpServers"]["testos"]["env"] == {"TESTOS_PROJECT_HOME": str(home.resolve())}
+    assert (
+        "env" not in json.loads((root / "workbuddy.json").read_text("utf8"))["mcpServers"]["testos"]
+    )
     args = [
         "check-connection",
         "--connection",
@@ -56,6 +65,10 @@ def test_handoff_checks_exact_tools_and_rejects_stale_role(tmp_path, monkeypatch
     check = CliRunner().invoke(app, args)
     assert check.exit_code == 0, check.output
     assert json.loads(check.output)["tool_count"] == 4
+    monkeypatch.delenv("TESTOS_PROJECT_HOME")
+    stale = CliRunner().invoke(app, args)
+    assert json.loads(stale.output)["status"] == "PROFILE_MISMATCH"
+    monkeypatch.setenv("TESTOS_PROJECT_HOME", str(home))
 
     async def excessive(**kwargs):
         return link_check.REQUIRED

@@ -31,11 +31,11 @@ def matches(path: Path, client: str, server: dict[str, Any]) -> bool:
         return False
 
 
-async def probe(command: str, args: list[str]) -> set[str]:
+async def probe(command: str, args: list[str], env: dict[str, str] | None = None) -> set[str]:
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
-    params = StdioServerParameters(command=command, args=args)
+    params = StdioServerParameters(command=command, args=args, env=env)
     async with asyncio.timeout(25):
         async with stdio_client(params) as streams, ClientSession(*streams) as client:
             await client.initialize()

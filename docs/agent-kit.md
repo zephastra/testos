@@ -361,10 +361,17 @@ testos setup --project <项目目录> --connection <连接目录>
 testos project-profile --connection <连接目录>
 testos plugins search --connection <连接目录>
 testos handoff --connection <连接目录>
+testos handoff --connection <连接目录> --review
 testos handoff --connection <连接目录> --role planner --out <新的规划配置目录>
 ```
 
 每次只将专用配置交给对应助手。输出目录中的 codex.toml、workbuddy.json、openclaw.json 是三种客户端的接入片段。不要同时暴露旧的全工具连接。配置不会自动写入客户端。可使用单个助手，也可分别启动多个客户端。
+
+**只读复核**　已有结果时，运行 `testos handoff --project . --review`，或像上面那样指定连接。命令从当前回执沿父回执向前核对，按时间顺序返回最近八份同规则结果。首条还有父回执时 `truncated` 为真。无已完成的当前执行、证据不匹配或核对期间授权改变时停止。不能与 `--role` 或 `--out` 混用。省略 `--review` 仍显示下一角色。
+
+复核摘要只含判定、类别、关联摘要及可核对的项目用例数。两次执行一致的一组测试只计一次，无法确认的组列入 `unverified_groups`。失败项数不能当作独立缺陷数。确认允许分享后，可把输出发给助手核对先后关系。文本可被改写，正式复核应在原连接上重新读取证据。此命令不启动客户端、不申请或使用执行授权、不批准发布。
+
+**独立证据目录**　若操作员设置了 `TESTOS_PROJECT_HOME`，新生成的私有角色配置会携带这个目录的绝对路径。其他环境变量不会随配置导出。使用同一目录运行 `check-connection`。旧配置不自动修改，目录变化后应重新生成角色配置并重新检查。恢复时可切回原目录和对应配置，已有项目和回执格式不变。不要把配置文件发给模型。
 
 **WorkBuddy 桌面端排查**　5.13.2 的一次实测中，选对项目后仍然找不到工具。若当前项目启动日志出现 `scope=project blocked by strict MCP config`，本次会话跳过了项目配置。无需退出账号或改动严格模式。进入 Experts · Skills · Connectors → Connectors → Custom connectors，核对列表中的 TestOS 服务。若为空，点 Add MCP Server，先看编辑器的 Configuration File Path。用户级配置会跨项目生效，须由使用者确认。仅合并指定角色的服务项，保留原有服务和参数边界。若只允许项目级访问，请停在这里。参考[官方连接器说明](https://www.codebuddy.cn/docs/workbuddy/From-Beginner-to-Expert-Guide/Function-Description/Connector)。
 

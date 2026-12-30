@@ -34,7 +34,14 @@ def server_spec(args: list[str]) -> dict[str, Any]:
     launcher = installed_launcher()
     if launcher and len(args) == 3 and args[0] == "agent-link-serve":
         program, argv = str(launcher), args[1:]
-    return dict(command=program, args=argv)
+    server: dict[str, Any] = dict(command=program, args=argv)
+    # A separate client does not inherit the operator's custom evidence directory.
+    # Only scoped role profiles carry this path. Leave persistent connections alone.
+    if args[:1] == ["agent-link-serve"] and "--role" in args:
+        home = os.getenv("TESTOS_PROJECT_HOME")
+        if home is not None:
+            server["env"] = {"TESTOS_PROJECT_HOME": str(Path(home).resolve())}
+    return server
 
 
 def profiles(root: Path, args: list[str]) -> None:
@@ -46,3 +53,7 @@ def profiles(root: Path, args: list[str]) -> None:
         out.write("[mcp_servers.testos]\n")
         out.write(f"command = {json.dumps(program, ensure_ascii=False)}\n")
         out.write(f"args = {json.dumps(argv, ensure_ascii=False)}\n")
+        if "env" in server:
+            out.write("[mcp_servers.testos.env]\n")
+            home = json.dumps(server["env"]["TESTOS_PROJECT_HOME"], ensure_ascii=False)
+            out.write(f"TESTOS_PROJECT_HOME = {home}\n")
