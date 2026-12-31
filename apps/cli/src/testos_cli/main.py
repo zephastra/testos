@@ -81,9 +81,11 @@ from .ui_inspect import ui_inspect
 from .ui_map import ui_map
 from .ui_tour import ui_tour
 from .web_check import app as web_check
+from .web_session import register as register_web_session
 
 app = typer.Typer(help="TestOS command line interface")
 app.add_typer(web_check, name="web-check")
+register_web_session(web_check)
 register(app)
 register_agent(app)
 register_start(app)

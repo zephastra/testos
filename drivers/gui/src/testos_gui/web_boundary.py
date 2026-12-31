@@ -123,6 +123,7 @@ class Boundary:
         if plan.login:
             self.pages.add(plan.login.page.split("#")[0])
         self.allowed = self.pages | set(plan.reads)
+        self.detail_fetch: str | None = None
         self.requests = 0
         self.size = 0
         self.gaps: Counter[str] = Counter()
@@ -182,6 +183,9 @@ class Boundary:
         if request["method"] == "GET" and not payload:
             if kind == "Document":
                 return "view" if path in self.pages else ""
+            if kind in ("XHR", "Fetch") and path == self.detail_fetch:
+                self.detail_fetch = None
+                return "detail"
             if path in self.allowed:
                 return "read"
             asset = urlsplit(path).path

@@ -440,6 +440,9 @@ class Visit:
         page.on("websocket", lambda _w: gap("socket"))
         page.on("requestfailed", lambda _r: gap("request_failed"))
         await self.login(credentials)
+        await self.perform()
+
+    async def perform(self) -> None:
         await self.survey()
         for action in self.plan.interactions:
             self.report["interactions"].append(await self.interact(action))
@@ -457,13 +460,15 @@ async def execute(
     credentials: tuple[str, str] | None,
     progress: Callable[[Row], None],
     suggestions: list[str],
+    *,
+    visitor: Callable[[WebPlan, Boundary, Callable[[Row], None]], Visit] = Visit,
 ) -> Row:
     from playwright.async_api import async_playwright
 
     net = Boundary(
         plan, await asyncio.wait_for(asyncio.to_thread(resolve, site_host(plan.origin)), 12)
     )
-    visit = Visit(plan, net, progress)
+    visit = visitor(plan, net, progress)
     async with (
         await asyncio.start_server(discard, "127.0.0.1", 0) as sink,
         async_playwright() as driver,

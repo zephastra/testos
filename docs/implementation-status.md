@@ -1,5 +1,21 @@
 # TestOS 实现状态
 
+<a id="w4-web-session"></a>
+
+### 2026-12-31 · Phase 4 · W4.P4 / P5 / P7 / P9 · 单次登录连续只读核对
+
+本机开发版 [web-check session](universal-ui.md#web-session) 复用原 HTTPS 传输和浏览器，支持逐轮匿名选择、同进程暂停与继续、有限滚动、表单试填后立即还原、原生表格或 ARIA 网格的首行详情核对、离线校验及按原动作复测。[ADR 0103](adr/0103-read-session.md) 说明边界。保持 [首轮试测](#w4-web-pilot) 的原始缺口。第二轮尚未访问客户网站。待用户启动，仍需确认真实业务字段和可读入口。未接入桌面或 Web 交互界面，未发版。
+
+Windows 本机临时 HTTPS 服务与合成数据。浏览器场景覆盖 Chromium 和原入口的 Edge 人工登录模拟。延迟出现的下方卡片、切页、标签页、可逆输入与默认查询在一次登录中连续完成。详情读取只为首行标识开放一次。另一种界面在独立详情页故意显示不符，判为 BLOCK，恢复显示后原操作重放 PASS，绑定原回执。字段、入口、身份不明确，目标发生变化，登录过期或出现意外写请求时不判通过。未验证后端、客户数据或全站覆盖。
+
+真实 Codex CLI 两轮独立选择，使用同一浏览器会话、虚构目标与匿名选项。先选 2 打开集合，跳过帮助项，再选 0 核对首行。初版 `work/w140/assistant-6n6kthgq/result.json` 和最终版 `work/w140/assistant-e8o16vbn/result.json` 均为一次登录、两次选择、PASS。已核对后者执行器摘要。客户端退出码均为 0，标准错误流出现 timeout、failed 字样，未归因。仅确认有效选择与浏览器结果。使用本机测试桥接选择回调，未验证完整 MCP 客户端交接。内置模型服务使用替身验证。
+
+首次本机测试新增代码位置错误导致旧断言找不到变量，修正后原用例及新用例重跑。初次类型检查的三个类型错误已修复。`work/w140/final.xml` 记录 109 项通过，`work/w140/final-types.log` 记录 377 个源文件类型检查通过，Ruff 通过。配置本机 Chromium、Edge，设置 `TESTOS_RUN_GUI_INTEGRATION=1` 和 `TESTOS_WEB_HEADED=1` 后执行以下命令。
+
+```text
+python -B -m pytest -q tests/unit/test_web_check_browser.py tests/unit/test_web_check.py tests/unit/test_ui_explore_rules.py drivers/gui/tests/test_remote_browser.py drivers/gui/tests/test_ui_inspect.py drivers/gui/tests/test_ui_tour.py tests/unit/test_web_session.py
+```
+
 <a id="w4-web-pilot"></a>
 
 ### 2026-12-31 · Phase 4 · W4.P4 / P5 / P7 / P9 · 无源码只读试测

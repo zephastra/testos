@@ -121,6 +121,9 @@ def site(tmp_path, monkeypatch):
             if not self.logged():
                 self.reply("no", 403)
                 return
+            if self.path in state.get("screens", {}):
+                self.reply(state["screens"][self.path])
+                return
             if state["fault"] == "expire" and self.path == "/details":
                 self.reply("no", 401)
                 return
@@ -351,6 +354,276 @@ def test_readback_and_same_plan_retest(site, tmp_path, monkeypatch):
     assert len(narrowed.views) == 2
     (after / "receipt.json").write_text("{}")
     invoke("verify", path, after, second["receipt"], code=2)
+
+
+def session_plan(site):
+    scope = plan()
+    for key in ("trial", "interactions", "checks"):
+        scope.pop(key)
+    scope["views"][1]["ready"] = "#toolbar"
+    scope["reads"] = ["/overview", "/list?%E7%B1%BB%E5%9E%8B=&page=1"]
+    site["screens"] = {
+        "/home": """<nav>Welcome</nav><main style="height:1900px"></main><aside></aside>
+        <script>addEventListener("scroll",async()=>{
+          if(scrollY+innerHeight>=document.body.scrollHeight-5 && !window.done) {
+            window.done=true;
+            document.querySelector('aside').innerHTML=await (await fetch('/overview')).text()
+          }
+        })</script>""",
+        "/overview": """<div style="cursor:pointer" onclick="location.href='/details'">
+          <h3>Browse items</h3></div>""",
+        "/details": """<nav>Back</nav><div id="toolbar" role="tablist">
+          <button role="tab" onclick="document.querySelector('section').hidden=false">Items</button>
+        </div><section hidden><input type=search minlength=7 maxlength=9>
+        <select><option>A</option><option>B</option><option>C</option></select>
+        <input type=checkbox><button id="query" onclick="load()">Query</button></section>
+        <article></article><script>
+        async function load(){
+            if(document.querySelector("input").value||document.querySelector("select").selectedIndex||
+               document.querySelector("[type=checkbox]").checked)throw Error();
+            const text=await (await fetch('/list?%E7%B1%BB%E5%9E%8B=&page=1')).text();
+            document.querySelector('article').innerHTML=text;
+            document.querySelector('#open').onclick=async()=>{
+                const response=await fetch('/item/Private-342');
+                document.querySelector('footer').innerHTML=await response.text();
+            }
+        }</script><footer></footer>""",
+        "/list?%E7%B1%BB%E5%9E%8B=&page=1": """<table><thead><tr><th>Ref</th><th>State</th>
+            <th>Tools</th></tr></thead><tbody><tr><td>Private-342</td>
+            <td><b>Pending</b></td><td><button id=open>View</button></td></tr>
+            <tr><td>Private-355</td><td>Ready</td><td><button>View</button></td></tr>
+            </tbody></table>""",
+        "/item/Private-342": """<div role="dialog"><strong>Private-342</strong>
+        <span>Pending</span></div>""",
+    }
+    return dict(
+        site=scope,
+        steps=[
+            dict(page=1, title="Open collection", kind="click", text="Browse items", destination=2),
+            dict(page=2, title="Items tab", kind="click", target="[role=tab]", appears="section"),
+            dict(page=2, title="Search", kind="fill", target="[type=search]", after=[2]),
+            dict(page=2, title="Filters", kind="select", target="select", after=[3]),
+            dict(page=2, title="Include", kind="check", target="[type=checkbox]", after=[4]),
+            dict(page=2, title="List", kind="click", target="#query", appears="table", after=[5]),
+        ],
+        compare=dict(
+            page=2,
+            table="table",
+            key="Ref",
+            field="State",
+            part="b",
+            opener="button",
+            caption="View",
+            detail="[role=dialog]",
+            detail_key="strong",
+            detail_field="span",
+            detail_read="/item/{id}",
+            after=[6],
+        ),
+    )
+
+
+def direct_session(data, choices):
+    from testos_cli.local_verification import browser_pin
+    from testos_contracts.web_session import SessionPlan
+    from testos_gui import web_session
+    from testos_kernel.web_session import evaluate
+
+    turns = []
+
+    async def decide(turn):
+        turns.append(turn)
+        return dict(choose=choices.pop(0))
+
+    scope = SessionPlan.model_validate(data)
+    observed = asyncio.run(
+        web_session.run(
+            scope, browser_pin()[1], ("test-role", "fake-secret"), lambda _: None, decide, []
+        )
+    )
+    for word in (
+        "Private",
+        "Pending",
+        "test-role",
+        "fake-secret",
+        "/item/",
+        "Browse items",
+        "private-demo",
+    ):
+        assert word not in json.dumps([observed, turns])
+    return observed, evaluate(scope, observed), turns
+
+
+def test_one_login_continuous_assistant_and_reversible_inputs(site):
+    data = session_plan(site)
+    observed, result, turns = direct_session(
+        data, ["pause", "resume", 1, 2, 3, 4, 5, 6, "read_table", 0]
+    )
+    assert result["gate"] == "PASS", observed
+    assert observed["recovery"] == "RESTORED"
+    assert len(turns) == 10 and turns[1]["paused"]
+    assert turns[0]["state"]["cards"] == 1 and turns[0]["state"]["scrolls"] >= 2
+    assert observed["states"][-1]["dialogs"] == 1
+    assert site["requests"].count("/session") == site["requests"].count("/item/Private-342") == 1
+    assert not site["record"] and "/create" not in site["requests"]
+
+
+def grid(site):
+    site["screens"] = {
+        "/home": """<nav>Reports</nav><div role=grid>
+        <div role=row><div role=columnheader>Ticket</div><div role=columnheader>Priority</div>
+        <div role=columnheader>Actions</div></div>
+        <div role=row><div role=gridcell>Private-777</div><div role=gridcell>High</div>
+        <div role=gridcell><a href="/details">Details</a></div></div></div>""",
+        "/details": "<nav>Reports</nav><main><b>Private-777</b><p>High</p></main>",
+    }
+    cfg = plan()
+    for key in ("interactions", "trial", "checks"):
+        cfg.pop(key)
+    cfg["views"][1]["ready"] = "main"
+    return dict(
+        site=cfg,
+        compare=dict(
+            page=1,
+            table="[role=grid]",
+            key="Ticket",
+            field="Priority",
+            opener="a",
+            destination=2,
+            detail="main",
+            detail_key="b",
+            detail_field="p",
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("case", "reason"),
+    [
+        ("ambiguous", "column_missing_or_ambiguous"),
+        ("unsafe", "detail_not_confirmed"),
+        ("different", "identity_mismatch"),
+        ("missing", "detail_field_missing"),
+        ("expired", "access_denied"),
+        ("cancel", "stopped_by_agent"),
+        ("invalid", "invalid_decision"),
+        ("duplicate", "identity_missing_or_ambiguous"),
+    ],
+)
+def test_session_stops_without_guessing(site, case, reason):
+    data = grid(site)
+    screens = site["screens"]
+    if case == "ambiguous":
+        screens["/home"] = screens["/home"].replace("Priority", "Progress")
+    elif case == "unsafe":
+        data["compare"]["caption"] = "Open"
+    elif case == "different":
+        screens["/details"] = screens["/details"].replace("777", "778")
+    elif case == "missing":
+        screens["/details"] = screens["/details"].replace("<p>High</p>", "")
+    elif case == "expired":
+        del screens["/details"]
+        site["fault"] = "expire"
+    elif case == "duplicate":
+        screens["/home"] = screens["/home"].replace(
+            "</a></div></div>",
+            "</a></div></div>"
+            "<div role=row><div role=gridcell>Private-777</div><div role=gridcell>Low</div>"
+            "<div role=gridcell>Other</div></div>",
+        )
+    decision = {"cancel": "stop", "invalid": False}.get(case, 0)
+    obs, summary, _ = direct_session(data, [decision])
+    assert obs["stop"] == reason, obs
+    assert summary["gate"] == "INCONCLUSIVE" and not summary["verified"]
+    assert site["requests"].count("/session") == 1
+    assert ("/details" in site["requests"]) == (case in ("different", "missing", "expired"))
+
+
+def test_session_blocks_unexpected_write(site):
+    data = grid(site)
+    site["screens"]["/home"] += """<button type=button onclick="document.querySelector(
+        'aside').hidden=false; fetch('/create',{method:'POST', body:'x'})">Show</button>
+        <aside hidden>Panel</aside>"""
+    data["steps"] = [dict(page=1, title="Panel", kind="click", text="Show", appears="aside")]
+    data["compare"]["after"] = [1]
+    obs, summary, _ = direct_session(data, [1])
+    assert obs["gaps"]["outside_scope"] and summary["gate"] == "INCONCLUSIVE"
+    assert "/create" not in site["requests"] and "/details" not in site["requests"]
+
+
+def test_changed_opener_is_not_clicked(site, monkeypatch):
+    from testos_gui.web_session import Session
+
+    data = grid(site)
+    original = Session.compare
+
+    async def switch(session, rule, binding):
+        await session.page.locator("a").evaluate("a=>a.innerText='Changed'")
+        await original(session, rule, binding)
+
+    monkeypatch.setattr(Session, "compare", switch)
+    obs, summary, _ = direct_session(data, [0])
+    assert obs["stop"] == "row_changed" and summary["gate"] == "INCONCLUSIVE"
+    assert "/details" not in site["requests"]
+
+
+def test_model_mismatch_and_verified_session_replay(site, tmp_path, monkeypatch):
+    from testos_cli import browser_directed
+
+    data = grid(site)
+    data["steps"] = [dict(page=1, title="Inspect collection", kind="wait", target="[role=grid]")]
+    data["compare"]["after"] = [1]
+    planfile = tmp_path / "plan.json"
+    planfile.write_text(json.dumps(data))
+    first = tmp_path / "first"
+    second = tmp_path / "second"
+    records = []
+
+    def model(config, prompt, payload):
+        records.append(payload)
+        return {"choose": payload["options"][0]["id"]}
+
+    monkeypatch.setattr(browser_directed, "ask", model)
+    monkeypatch.setenv("TESTOS_VISION_URL", "https://model.example/v1")
+    monkeypatch.setenv("TESTOS_VISION_MODEL", "test")
+
+    def login():
+        monkeypatch.setenv("TESTOS_UI_USER", "test-role")
+        monkeypatch.setenv("TESTOS_UI_PASSWORD", "fake-secret")
+
+    cmd = ("session", planfile, first, "--mode", "model", "--goal", "Compare one priority")
+    approval = invoke(*cmd)["approval"]
+    invoke(*cmd, "--approve", "bad", code=2)
+    assert not site["requests"] and not records
+    original = site["screens"]["/details"]
+    site["screens"]["/details"] = original.replace("High", "Low")
+    login()
+    block = invoke(*cmd, "--approve", approval, code=1)
+    assert block["summary"]["failed"] == ["display_mismatch"] and len(records) == 2
+    assert records[-1]["options"][0]["kind"] == "compare"
+    site["screens"]["/details"] = original
+    cmd = ("session", planfile, second, "--previous", first, "--sha", block["receipt"])
+    approval = invoke(*cmd)["approval"]
+    login()
+    passed = invoke(*cmd, "--approve", approval)
+    assert passed["summary"]["gate"] == "PASS" and passed["previous_gate"] == "BLOCK"
+    assert passed["model_calls"] == 0 and len(records) == 2
+    assert (
+        invoke("session-verify", planfile, second, passed["receipt"])["parent"] == block["receipt"]
+    )
+    for word in (
+        "fake-secret",
+        "test-role",
+        "Private-777",
+        "/details",
+        "private-demo",
+        "High",
+        "Low",
+    ):
+        assert word not in json.dumps(records)
+        assert all(word not in f.read_text(encoding="utf8") for f in first.iterdir())
+    (second / "receipt.json").write_text("{}")
+    invoke("session-verify", planfile, second, passed["receipt"], code=2)
 
 
 def test_map_agent_replay(site, tmp_path):

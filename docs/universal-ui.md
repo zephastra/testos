@@ -78,6 +78,55 @@ testos web-check focus plan.json retest RETEST_SHA focused.json
 
 复测必须使用同一份计划和执行器。最后一条命令按前次失败或页面变化筛选要执行的检查，保留原地图，移除试验写入。它只生成待审草稿，不能抵消原始失败。[决策及恢复边界](adr/0102-approved-https-ui.md)
 
+<a id="web-session"></a>
+
+### 6. 用一次登录连续操作
+
+`web-check session` 接受下列结构。以下为虚构工单系统的本地计划示例。按实际获准的地址、只读请求、页面标志和业务预期调整。不要把凭据、真实标识、敏感字段或业务内容填入计划。旧计划只取访问范围放入 `site`。入口不执行旧的试填、写入和断言。
+
+```json
+{
+  "format": "web-session/1",
+  "site": {
+    "origin": "https://app.example",
+    "login": {"mode":"form","page":"/sign-in","post":"/login","ready":"nav"},
+    "views": [{"path":"/home"},{"path":"/tickets","ready":"#toolbar"}],
+    "reads": ["/overview","/filters","/list?page=1"],
+    "static_dirs": ["/assets/"],
+    "seconds": 240
+  },
+  "steps": [
+    {"title":"Open collection","page":1,"kind":"click","text":"Tickets","destination":2},
+    {"title":"Default query","page":2,"kind":"click","target":"#query","appears":"tbody tr","after":[1]}
+  ],
+  "compare": {
+    "page":2,"after":[2],"table":"table","key":"Reference","field":"Priority",
+    "opener":"button.view","caption":"View","detail":"[role=dialog]",
+    "detail_key":".reference","detail_field":".priority","detail_read":"/ticket/{id}"
+  }
+}
+```
+
+```text
+testos web-check session session.json first
+testos web-check session session.json first --approve APPROVAL
+testos web-check session-verify session.json first RECEIPT_SHA
+testos web-check session session.json repeat --previous first --sha RECEIPT_SHA
+testos web-check session session.json repeat --previous first --sha RECEIPT_SHA --approve NEW_APPROVAL
+```
+
+预览后核对计划本身，目标、角色、读取清单、动作、时间和模型分享范围一起审核。账号通过本地隐藏输入、仅本进程环境变量或手动登录提供。手动登录需要完整浏览器。读取依然逐字匹配。仅在详情确实需要一次按行标识读取时设置 `detail_read`，标识仅支持字母、数字、下划线和短横线。若为已经登记的独立详情页，用 `destination` 指定页号。默认留在本页查找抽屉或弹窗。不能仅根据进度、图标或相近文案推断状态。必要时以 `part` 指定已确认的列内子元素。
+
+默认从当前页依次选择首个可用动作，每项最多一次。必经操作必须写入 `after`，编号从 1 开始。只试填空白且支持约束的文本、搜索、数字框，可逆选择和勾选会立即还原。操作可用 `navigate`、`click`、`hover`、`scroll`、`wait`、`fill`、`select`、`check`。同页点击和悬停需要指定新出现的标志。滚动默认每页最多 6 次，首次进入时检查下方区域再回到原位。页面抽样上限 12000 个元素，匿名控件清单上限 100。长页面、嵌套滚动和虚拟列表仍可能有未观察区域。
+
+希望助手逐步选择时，预览和执行两次都添加同一组选项。
+
+- `--mode agent` 用标准输入输出逐行交换 JSON。每次收到 `AWAITING_CHOICE` 后可回传 `{"choose":1}` 这样的已提供编号。0 只在可核对时提供，会打开第一条可见记录并结束核对。字符串指令 `observe`、`list_controls`、`read_table`、`wait` 会再次取样，`pause` 后仅接受 `resume` 或 `stop`。人工可在同一通道接手选择。暂停仍占用总时间。进程结束无法恢复登录。
+- `--mode model --goal "Compare ticket priority"` 使用本地配置的模型服务。先检查目标、所有步骤别名、发送结构、接收服务及轮次上限。每轮最多一次请求。默认模式不会调用外部模型。
+- `--show-links` 仅供本地终端查看候选路径。不得把输出转给模型或公开保存。未登记请求不会自动放行。
+
+离线校验使用原摘要，复测只接受完整的原始核对并按原动作编号重新执行。每次仍从第一条可见记录取样。回执不存标识，不能证明前后两次选中了同一条记录。[决策和恢复](adr/0103-read-session.md)
+
 ## 设计目标
 
 用户只需要描述工作、确认范围、检查结果。系统应能回答“访问了哪里、动了什么、凭什么判断、哪些没测、修复后能否在相同条件下复现”。借鉴 TestSprite 从需求进入探索、产出可复用流程并交给开发工具的做法，以及 Testkube 将执行环境、专业工具和运行记录分开管理的思路。TestOS 在现有本机工作流上组合这些能力，重点保留独立规则、历史失败、环境指纹和跨驱动证据。这里记录的是产品选择，未进行竞品胜率测评。
