@@ -1,5 +1,23 @@
 # TestOS 实现状态
 
+<a id="w4-web-check"></a>
+
+### 2026-12-31 · Phase 4 · W4.P4 / P5 / P7 / P9 · 无源码的网站功能试测
+
+开发机 Windows x64、Python 3.12、Playwright 1.65.3、Chromium headless shell 和 Edge。入口为本地 CLI [web-check](universal-ui.md#web-check)，参见 [ADR 0102](adr/0102-approved-https-ui.md)。未更改旧的回环地址规则，未打包或上线。使用本机临时 HTTPS 服务、测试证书和合成身份，测试夹具单独替换解析与连接以接入隔离站点。未对客户站点发起请求，未验证其公网 DNS、证书、登录方式、业务规则或授权范围。
+
+**可复查的结果**　`work/w138/final.xml` 记录 83 项通过，含 13 项新浏览器场景、22 项新规则测试和 48 项相关回归。类型检查 372 个源文件通过，改动文件通过 Ruff。项目虚拟环境配置 Chromium 后，启用 `TESTOS_RUN_GUI_INTEGRATION=1` 和 `TESTOS_WEB_HEADED=1`，在有桌面的测试机运行以下命令。完整回执保存在开发机，测试使用模拟操作者，不算真人试用。
+
+```text
+python -B -m pytest -q tests/unit/test_web_check_browser.py tests/unit/test_web_check.py tests/unit/test_ui_explore_rules.py drivers/gui/tests/test_remote_browser.py drivers/gui/tests/test_ui_inspect.py drivers/gui/tests/test_ui_tour.py
+```
+
+- 临时登录涵盖普通表单和可见 Edge 窗口。第一次 Edge 登录因未授权的图标请求而停下（`headed2.log`），仅给样站声明该条读取后通过。登录失败未重试。会话失效、越界跳转、额外提交、页面变化和清理失败均保留缺口。单条合成记录只确认了重新加载后的可见性和清理后不可见，未检查数据库。
+- 两次独立 Codex CLI 试验只提供虚构目标和匿名控件。首次导入失败，未据此认定模型选错。第二次把返回的 JSON 提取为独立文件，助手从两个候选中选择第 1 页第 3 项搜索框，随后在独立窗口流程中完成试填和还原。见 `work/w138/assistant-rqvs40v3/summary.json`。客户端标准错误包含超时、失败相关词，未做完整事件归因。后续版本用相同匿名候选复用已保存的选择，未重发模型。未测试外部模型直连模式。
+- `work/w138/recheck-432y_4b6/` 保存模拟业务预期和独立重跑结果。两页分别显示 12、16 时，面板操作符合预期，跨页核对不符，结果为 BLOCK。仅改正样站数据后同计划复测两项通过，PASS 回执可离线校验并指回原失败。只收集地图时结论为 INCONCLUSIVE。由原失败和页面变化生成的精简计划需要重新批准，不能替代完整复测。
+
+**待接入**　项目方提供允许测试的域名、只读范围、测试角色和关键预期后，先核实客户登录与一条业务流程。暂不承诺跨域单点登录、多次认证提交、未注册的动态接口、后台持久化、全站覆盖及任意增删改。此轮没有客户试测、远端 CI、桌面发版或三端交接。
+
 <a id="w4-calendar"></a>
 
 ### 2026-12-30 · Phase 4 · W4.P3 / P5 / P7 / P9 · 日历复发检查与跨客户端复核

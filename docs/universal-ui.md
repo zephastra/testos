@@ -2,6 +2,80 @@
 
 2026-12-21 · [总纲](../VISION.md) · [交付顺序](../ROADMAP.md) · [ADR 0055](adr/0055-universal-ui.md) · [实测与边界](implementation-status.md#w4-universal-ui)
 
+<a id="web-check"></a>
+
+## 已部署网站的无源码试测
+
+本地开发版命令 `testos web-check` 只接入客户明确批准的单个 HTTPS 域名。使用可信测试站点、专用低权限角色和非敏感样例。先核实哪些菜单和 GET 请求可以读取。禁止把生产数据、凭据、含令牌的链接写入计划或聊天。单独核准登录，默认不允许创建、修改、删除业务数据。先检查登录页和一条关键流程。
+
+### 1. 生成并审阅范围
+
+需要 Python 环境中的 TestOS CLI、Playwright 和受支持的 Chromium。以下域名是占位符。路径和选择器要按实际页面核对。可以先把登录页作为普通页面做一次无账号观察，再创建独立的登录计划。
+
+```text
+testos web-check init https://app.example/signin public.json
+testos web-check run public.json public-map --show-links
+testos web-check run public.json public-map --show-links --approve APPROVAL
+testos web-check init https://app.example/home plan.json --login-page /signin --login-post /session --ready "#signed-in" --manual
+```
+
+不带 `--approve` 只预览。检查计划中的每条路径、期待结果、时间和请求上限，用本次输出的 `approval` 替换 `APPROVAL`。每次实际执行都要使用全新目录。`--show-links` 仅在本机显示同站无查询串的候选路径，含链接、表单目标、被拦截的读取或跳转。路径仍可能包含内部信息，请勿共享终端记录。新增路径须确认后再写入草稿。
+
+### 2. 登录和功能核验
+
+将已审阅的配置保存在本机私有目录。下例展示如何确认会话、检查面板能否打开、比较两页显示值，以及按确认的固定文本核验。界面选择器采用简单 CSS，页码从 1 开始。仅制作地图时去掉 `interactions` 和 `checks`。
+
+```json
+{
+  "origin": "https://app.example",
+  "login": {"mode":"manual","page":"/signin","post":"/session","ready":"#signed-in"},
+  "views": [{"path":"/home","ready":"#summary"},{"path":"/detail","ready":"#detail"}],
+  "reads": ["/favicon.ico","/api/summary"],
+  "static_dirs": ["/assets/"],
+  "interactions": [
+    {"page":1,"action":"click","target":"#expand","appears":"#panel"}
+  ],
+  "checks": [
+    {"source":{"page":1,"field":"#summary"},"other":{"page":2,"field":"#detail"}},
+    {"source":{"page":2,"field":"#status"},"expected":"Ready"}
+  ]
+}
+```
+
+```text
+testos web-check run plan.json first
+testos web-check run plan.json first --approve APPROVAL
+testos web-check verify plan.json first RECEIPT_SHA
+```
+
+Windows 手动登录优先使用安装在标准位置的 Edge，使用临时窗口，登录等待上限 120 秒，整个会话还受计划时限约束。只在确认测试站点后输入测试账号。普通账号密码表单可选 `mode=form`，从交互终端隐藏输入，必要时设置 `user_field`、`password_field`、`submit`。登录后每个受保护页面都应有同一个可见的 `ready` 标志。会话过期时停止。仅支持一次同站 JSON 或表单编码的登录提交。跨域单点登录、独立验证服务、多个登录提交、非标准端口、内网、第三方资源和依赖实时连接的页面需要单独评估，不能临时放宽范围。
+
+### 3. 让助手选择操作
+
+```text
+testos web-check draft map.json map-folder RECEIPT_SHA draft.json
+testos web-check draft map.json map-folder RECEIPT_SHA draft.json --choices selected.json
+testos web-check run draft.json exercise
+```
+
+以证据完整、没有交互和写入的地图为起点。第一条命令只输出匿名候选和说明。助手返回纯 JSON，例如 `{"probes":[{"page":1,"control":3}]}`。只允许地图中已有的可用空文本框、搜索框、多行文本框、复选框或双选项下拉框。单份建议最多 8 项。空建议需要澄清。也可以配置现有模型连接并用 `--goal` 预览匿名内容，再用本次摘要单独批准一次模型调用。目标本身也会发送，只写可公开的需求。助手无法添加路径、登录或提交。审阅新草稿后再运行。控件结构不匹配会停止试填。控件能切换和恢复只证明所观测的行为。
+
+### 4. 单独批准的合成数据试验
+
+只在可丢弃、有恢复方案的测试副本中使用 `trial`。必须显式声明 `disposable` 和 `recovery_confirmed`，填写 `form`、`field`、`submit`、`create_post`、`listing`、`rows`、`remove`、`remove_post`、`marker_key`。列表页须设置数据加载完成的 `ready`。执行还需 `--approve-trial`。新增和清理各一次，仅允许单个合成字段。其他类型表单留待复核。若记录仍可见、响应丢失或执行中断，保留 `checkpoint.json`，核实合成标识和副本恢复情况后再测试，严禁盲目重发。
+
+### 5. 查看报告和复测
+
+查看本地 `report.html` 和 `receipt.json`。保留原始摘要。退出码 0 表示本次声明的判据通过，1 表示明确不符，2 表示参数、环境或运行异常，3 表示仅观察、待澄清或证据不足。分母只包括登记页面和声明的检查。未登记页面、后台落库与未验证业务规则不能算通过。
+
+```text
+testos web-check run plan.json retest --previous first --sha RECEIPT_SHA
+testos web-check run plan.json retest --previous first --sha RECEIPT_SHA --approve NEW_APPROVAL
+testos web-check focus plan.json retest RETEST_SHA focused.json
+```
+
+复测必须使用同一份计划和执行器。最后一条命令按前次失败或页面变化筛选要执行的检查，保留原地图，移除试验写入。它只生成待审草稿，不能抵消原始失败。[决策及恢复边界](adr/0102-approved-https-ui.md)
+
 ## 设计目标
 
 用户只需要描述工作、确认范围、检查结果。系统应能回答“访问了哪里、动了什么、凭什么判断、哪些没测、修复后能否在相同条件下复现”。借鉴 TestSprite 从需求进入探索、产出可复用流程并交给开发工具的做法，以及 Testkube 将执行环境、专业工具和运行记录分开管理的思路。TestOS 在现有本机工作流上组合这些能力，重点保留独立规则、历史失败、环境指纹和跨驱动证据。这里记录的是产品选择，未进行竞品胜率测评。

@@ -80,8 +80,10 @@ from .ui_explore import ui_explore
 from .ui_inspect import ui_inspect
 from .ui_map import ui_map
 from .ui_tour import ui_tour
+from .web_check import app as web_check
 
 app = typer.Typer(help="TestOS command line interface")
+app.add_typer(web_check, name="web-check")
 register(app)
 register_agent(app)
 register_start(app)
