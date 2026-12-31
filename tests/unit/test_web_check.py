@@ -44,6 +44,36 @@ def test_paths(value):
     assert path_ok("/start?q=3&v=x#/home", view=True)
 
 
+def test_localized_filter_keys_still_require_exact_review():
+    from urllib.parse import quote
+
+    path = "/items?" + quote("类别_from") + "=&page=1"
+    other = "/items?" + quote("类别_to") + "=&page=1"
+    edge = Boundary(scope(reads=[path]), "")
+    assert path_ok(path) and path_ok(other)
+    for ref in (path, other, path.replace("page=1", "page=2")):
+        req = dict(url=ORIGIN + ref, method="GET")
+        assert bool(edge.permit(req, "XHR", b"")) == (ref == path)
+        assert not edge.permit(req, "Document", b"")
+    for key in (
+        "",
+        "%61",
+        "%FF",
+        "%2F",
+        "%26",
+        "%3D",
+        "%252F",
+        "%0A",
+        "%E8%A1",
+        "类别",
+        quote("类别").lower(),
+        quote("a\u200bb"),
+    ):
+        assert not path_ok("/items?" + key + "=1")
+    assert not path_ok("/items?name=%26")
+    assert not path_ok("/" + quote("类别") + "?page=1")
+
+
 def test_dns_mixed_answer(monkeypatch):
     def answers(*args, **kwargs):
         return [(0, 0, 0, "", (addr, 443)) for addr in ips]

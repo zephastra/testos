@@ -2,7 +2,7 @@
 
 import re
 from typing import Annotated, Literal, Self
-from urllib.parse import urlsplit
+from urllib.parse import quote, unquote, urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
@@ -29,19 +29,33 @@ def site_host(origin: str) -> str:
     return host
 
 
+def _query_name(name: str) -> bool:
+    """Allow canonical UTF-8 letters/digits in keys. Never normalize the approved URL."""
+    if not name or not name.isascii():
+        return False
+    try:
+        decoded = unquote(name, errors="strict")
+    except UnicodeDecodeError:
+        return False
+    return all(c.isalnum() or c in "_.~-" for c in decoded) and quote(decoded, safe="") == name
+
+
 def path_ok(value: str, *, view: bool = False) -> bool:
     """Use browser-canonical paths. Queries are exact, never patterns."""
     path, _, fragment = value.partition("#")
     if "#" in value and (not view or not fragment.startswith("/")):
         return False
     for part in [path] + ([fragment] if fragment else []):
-        if not re.fullmatch(
-            r"/[A-Za-z0-9_./~-]*(?:\?[A-Za-z0-9_.~-]+=[A-Za-z0-9_.~-]*(?:&[A-Za-z0-9_.~-]+=[A-Za-z0-9_.~-]*)*)?",
-            part,
-        ):
+        route, separator, query = part.partition("?")
+        if not re.fullmatch(r"/[A-Za-z0-9_./~-]*", route):
             return False
-        if "//" in part or set(part.partition("?")[0].split("/")) & {".", ".."}:
+        if "//" in route or set(route.split("/")) & {".", ".."}:
             return False
+        if separator:
+            for pair in query.split("&"):
+                key, equals, raw = pair.partition("=")
+                if not equals or not _query_name(key) or not re.fullmatch(r"[A-Za-z0-9_.~-]*", raw):
+                    return False
     return True
 
 
