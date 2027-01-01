@@ -35,22 +35,26 @@ VERSION = "browser-case/1"
 
 
 def projection(copy: Fixture, rule: BrowserRule) -> Rows:
+    return read_projection(copy, rule.table, rule.key, rule.fields)
+
+
+def read_projection(copy: Fixture, table: str, primary: str, mapping: dict[str, str]) -> Rows:
     """Only the approved public projection leaves SQLite. No SQL provided by a page."""
     copy.check()
-    fields = sorted(rule.fields)
-    names = [rule.key, *(rule.fields[f] for f in fields)]
+    fields = sorted(mapping)
+    names = [primary, *(mapping[f] for f in fields)]
     with closing(sqlite3.connect(copy.work.as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
         db.execute("PRAGMA trusted_schema=OFF")
         if not db.execute(
-            "select 1 from sqlite_schema where type='table' and name=?", (rule.table,)
+            "select 1 from sqlite_schema where type='table' and name=?", (table,)
         ).fetchone():
             raise ValueError("Expected public table")
-        actual = {r[1] for r in db.execute(f'PRAGMA table_info("{rule.table}")')}
+        actual = {r[1] for r in db.execute(f'PRAGMA table_info("{table}")')}
         if not set(names) <= actual:
             raise ValueError("Unknown result columns")
         columns = ",".join(f'"{n}"' for n in names)
         result: Rows = {}
-        for key, *values in db.execute(f'SELECT {columns} FROM "{rule.table}" LIMIT 10001'):
+        for key, *values in db.execute(f'SELECT {columns} FROM "{table}" LIMIT 10001'):
             if (
                 type(key) is not int
                 or not 1 <= key <= MAX_ID

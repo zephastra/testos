@@ -1,0 +1,80 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Scheduling</title>
+<button id="new">Add slot</button><section id="grid"></section>
+<input id="filter" type="search" hidden><button id="apply" hidden>Search</button>
+<dialog id="editor">
+  <input aria-label="Label" name="label" maxlength="50" required>
+  <input aria-label="Start" type="date" name="start" required>
+  <input aria-label="Seats" type="number" name="details.seats" min="2" max="14" step="2" required>
+  <input aria-label="Enabled" type="checkbox" name="enabled">
+  <button id="save">Save</button>
+</dialog>
+<dialog id="confirm"><span></span><button id="yes">Confirm removal</button></dialog>
+<script>
+const grid=document.getElementById('grid'), editor=document.getElementById('editor'),
+      confirmation=document.getElementById('confirm'), fields=editor.querySelectorAll('input');
+const base='/api/slots', mode='@mode@';
+const assigned=['assigned','rejected','locked-wrong','partial','query-wrong','render-wrong'].includes(mode);
+let item=null;
+if(assigned){
+  const search=document.getElementById("filter"), apply=document.getElementById("apply");
+  search.hidden=apply.hidden=false;
+  apply.onclick=()=>draw("?q="+encodeURIComponent(search.value));
+}
+async function draw(query=location.search){
+  const response=await (await fetch(base+query)).json();
+  const data=assigned ? response.results : response;
+  grid.replaceChildren();
+  if (!data.length && mode!=='blank') grid.textContent='No results';
+  for(const row of data){
+    const article=document.createElement('article');
+    if(!assigned)article.dataset.key=row.id;
+    article.innerHTML='<span></span><button class="edit">Edit</button><button class="remove">Remove</button>';
+    article.querySelector('span').textContent=row.label;
+    if(assigned){
+      const date=document.createElement('strong');
+      date.textContent=row.start ? (mode==='render-wrong'?'2028-03-01':row.start) : '';
+      article.append(date);
+    }
+    article.querySelector('.edit').onclick=async()=>{
+      const record=await (await fetch(base+'/'+row.id)).json();
+      item=record.id;
+      fields[0].value=record.label;
+      if(assigned)fields[0].disabled=true;
+      if(mode==='locked-wrong')fields[0].value='another';
+      fields[1].value=record.start;
+      fields[2].value=record.details.seats;
+      fields[3].checked=record.enabled;
+      editor.showModal();
+    };
+    article.querySelector('.remove').onclick=()=>{
+      item=row.id;
+      confirmation.querySelector('span').textContent=row.label;
+      confirmation.showModal();
+    };
+    grid.append(article);
+  }
+  grid.className='ready';
+}
+document.getElementById('new').onclick=()=>{item=null;editor.showModal()};
+document.getElementById('save').onclick=async()=>{
+  const data={label:fields[0].value,start:fields[1].value,
+              details:{seats:fields[2].valueAsNumber},enabled:fields[3].checked};
+  if(mode==='extra')data.extra='unexpected';
+  if(item===null){
+    await fetch(base,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+  }else{
+    const xhr=new XMLHttpRequest();
+    xhr.open(mode==='put'?'PUT':'PATCH',base+'/'+(mode==='wrong_id'?1:item));
+    xhr.setRequestHeader('Content-Type','application/json;charset=UTF-8');
+    await new Promise(done=>{xhr.onloadend=done; xhr.send(JSON.stringify(data))});
+  }
+  editor.close(); await draw();
+};
+document.getElementById('yes').onclick=async()=>{
+  await fetch(base+'/'+item,{method:'DELETE'});
+  confirmation.close(); await draw();
+};
+draw();
+</script>
