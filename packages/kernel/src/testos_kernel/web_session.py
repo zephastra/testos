@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from testos_contracts.web_session import Comparison, SessionPlan, Step
+from testos_contracts.web_session import Comparison, DisplayGoal, SessionPlan, Step
 
 Row = dict[str, Any]
 
@@ -30,7 +30,7 @@ def evaluate(plan: SessionPlan, obs: Row) -> Row:
             complete = False
     for i, item in enumerate(trace):
         ident = item["id"]
-        rule: Step | Comparison | None = None
+        rule: Step | Comparison | DisplayGoal | None = None
         if type(ident) is int and 1 <= ident <= len(plan.steps):
             rule = plan.steps[ident - 1]
         elif type(ident) is int and ident == 0 and i == len(trace) - 1:
@@ -54,6 +54,14 @@ def evaluate(plan: SessionPlan, obs: Row) -> Row:
         seen.add(ident)
         last = item["to"]
     result = obs["comparison"]
+    if isinstance(plan.compare, DisplayGoal):
+        complete = complete and (
+            result.get("list_source") in ("column", "definition")
+            and result.get("detail_source") == "label_pairs"
+            and result.get("unique_entry") is True
+            and type(result.get("dialog_count")) is int
+            and result["dialog_count"] == 1
+        )
     verified = (
         complete
         and plan.compare is not None

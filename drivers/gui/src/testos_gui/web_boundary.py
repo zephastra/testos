@@ -1,4 +1,4 @@
-"""A single approved HTTPS origin. The browser has no direct HTTP fallback."""
+"""Single-origin transport and public HTTPS authorization. No direct browser fallback."""
 
 import asyncio
 import base64
@@ -9,6 +9,7 @@ import re
 import socket
 import ssl
 from collections import Counter
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import parse_qsl, urlsplit
 
@@ -67,31 +68,37 @@ def tls_socket(host: str, ip: str) -> ssl.SSLSocket:
 def send(
     host: str, ip: str, path: str, method: str, headers: Row, data: bytes
 ) -> tuple[int, list[Row], bytes]:
+    conn = http.client.HTTPSConnection(host, timeout=10)
+    try:
+        conn.sock = tls_socket(host, ip)
+        conn.auto_open = 0
+        return exchange(conn, path, method, headers, data)
+    finally:
+        conn.close()
+
+
+def exchange(
+    conn: http.client.HTTPConnection, path: str, method: str, headers: Row, data: bytes
+) -> tuple[int, list[Row], bytes]:
     clean = {
         key: value
         for key, value in headers.items()
         if key.lower() not in SKIP_HEADERS and not key.startswith(":")
     }
     clean["Accept-Encoding"] = "identity"
-    conn = http.client.HTTPSConnection(host, timeout=10)
-    try:
-        conn.sock = tls_socket(host, ip)
-        conn.auto_open = 0
-        conn.request(method, path, body=data if method == "POST" else None, headers=clean)
-        response = conn.getresponse()
-        if response.getheader("Content-Encoding", "identity").lower() != "identity":
-            raise ValueError("Unsupported encoding")
-        body = response.read(MAX_RESPONSE + 1)
-        if len(body) > MAX_RESPONSE:
-            raise ValueError("Response too large")
-        fields = [
-            {"name": k, "value": v}
-            for k, v in response.getheaders()
-            if k.lower() not in SKIP_HEADERS
-        ]
-        return response.status, fields, body
-    finally:
-        conn.close()
+    conn.request(
+        method, path, body=data if method in ("POST", "PUT", "PATCH") else None, headers=clean
+    )
+    response = conn.getresponse()
+    if response.getheader("Content-Encoding", "identity").lower() != "identity":
+        raise ValueError("Unsupported encoding")
+    body = response.read(MAX_RESPONSE + 1)
+    if len(body) > MAX_RESPONSE:
+        raise ValueError("Response too large")
+    fields = [
+        {"name": k, "value": v} for k, v in response.getheaders() if k.lower() not in SKIP_HEADERS
+    ]
+    return response.status, fields, body
 
 
 def carries(data: bytes, media: str, key: str, marker: str) -> bool:
@@ -114,16 +121,13 @@ def carries(data: bytes, media: str, key: str, marker: str) -> bool:
     return False
 
 
-class Boundary:
-    def __init__(self, plan: WebPlan, ip: str):
-        self.plan = plan
-        self.host = site_host(plan.origin)
-        self.ip = ip
-        self.pages = {view.path.split("#")[0] for view in plan.views}
-        if plan.login:
-            self.pages.add(plan.login.page.split("#")[0])
-        self.allowed = self.pages | set(plan.reads)
-        self.detail_fetch: str | None = None
+class Transport:
+    """Deny unintercepted traffic. Subclasses authorize and send one request at a time."""
+
+    def __init__(self, origin: str, limit: int):
+        self.origin = origin
+        self.limit = limit
+        self.pages: set[str] = set()
         self.requests = 0
         self.size = 0
         self.gaps: Counter[str] = Counter()
@@ -138,24 +142,10 @@ class Boundary:
         self.frame = ""
         self.lock = asyncio.Lock()
 
-    def arm(self, purpose: str, marker: str = "") -> None:
-        if self.closed or self.armed or purpose in self.sent:
-            raise ValueError("Effect already claimed")
-        if purpose == "login" and self.plan.login and not self.sent:
-            self.armed = (purpose, "")
-        elif (
-            self.plan.trial
-            and re.fullmatch("TestOS[a-f0-9]{16}", marker)
-            and (purpose == "create" or (purpose == "remove" and "create" in self.sent))
-        ):
-            self.armed = (purpose, marker)
-        else:
-            raise ValueError("Unapproved operation")
-
     def target(self, url: str) -> str:
-        if not url.startswith(self.plan.origin + "/"):
+        if not url.startswith(self.origin + "/"):
             return ""
-        return url[len(self.plan.origin) :]
+        return url[len(self.origin) :]
 
     def suggest(self, kind: str, path: str) -> None:
         """For the operator's local scope review only. Never visit a suggestion."""
@@ -170,49 +160,15 @@ class Boundary:
             self.hints.append(hint)
 
     def permit(self, request: Row, kind: str, payload: bytes) -> str:
-        """Return a fixed purpose or refuse. Never log the supplied request."""
-        path = self.target(request["url"])
-        headers = {k.lower(): v for k, v in request.get("headers", {}).items()}
-        if (
-            self.closed
-            or self.expired
-            or not path_ok(path)
-            or (headers.keys() & {"x-http-method", "x-http-method-override", "x-method-override"})
-        ):
-            return ""
-        if request["method"] == "GET" and not payload:
-            if kind == "Document":
-                return "view" if path in self.pages else ""
-            if kind in ("XHR", "Fetch") and path == self.detail_fetch:
-                self.detail_fetch = None
-                return "detail"
-            if path in self.allowed:
-                return "read"
-            asset = urlsplit(path).path
-            if asset.endswith(tuple("." + ext for ext in STATIC.get(kind, ()))) and any(
-                asset.startswith(prefix) for prefix in self.plan.static_dirs
-            ):
-                return "static"
-        if request["method"] != "POST" or not self.armed or not 0 < len(payload) <= 65536:
-            return ""
-        media = headers.get("content-type", "").partition(";")[0].lower()
-        if media not in ("application/json", "application/x-www-form-urlencoded"):
-            return ""
-        purpose, marker = self.armed
-        if purpose == "login":
-            if not self.plan.login or path != self.plan.login.post:
-                return ""
-        else:
-            trial = self.plan.trial
-            if not trial or path != (
-                trial.create_post if purpose == "create" else trial.remove_post
-            ):
-                return ""
-            if not carries(payload, media, trial.marker_key, marker):
-                return ""
-        self.sent.add(purpose)
-        self.armed = None
-        return purpose
+        raise NotImplementedError
+
+    def transmit(
+        self, path: str, method: str, headers: Row, body: bytes
+    ) -> tuple[int, list[Row], bytes]:
+        raise NotImplementedError
+
+    def received(self, purpose: str, status: int, data: bytes) -> None:
+        """Optional in-memory response check, before releasing a response to the tab."""
 
     async def handle(self, cdp: Any, event: Row) -> None:
         rid = event["requestId"]
@@ -223,7 +179,7 @@ class Boundary:
             if event.get("frameId") != self.frame:
                 self.gaps["frame_blocked"] += 1
                 return
-            if self.requests >= self.plan.requests or self.size >= 64 * 1024 * 1024:
+            if self.requests >= self.limit or self.size >= 64 * 1024 * 1024:
                 self.gaps["budget"] += 1
                 return
             body = req.get("postData", "").encode("utf-8")
@@ -239,9 +195,7 @@ class Boundary:
                     self.gaps["stopped"] += 1
                     return
                 status, headers, data = await asyncio.to_thread(
-                    send,
-                    self.host,
-                    self.ip,
+                    self.transmit,
                     self.target(req["url"]),
                     req["method"],
                     req["headers"],
@@ -250,6 +204,7 @@ class Boundary:
                 self.size += len(data)
             if purpose in self.sent:
                 self.statuses[purpose] = status
+            self.received(purpose, status, data)
             if status >= 400:
                 self.errors[f"http_{status}"] += 1
                 if status in (401, 403):
@@ -257,11 +212,14 @@ class Boundary:
             if 300 <= status < 400:
                 locations = [h["value"] for h in headers if h["name"].lower() == "location"]
                 dest = locations[0] if len(locations) == 1 else ""
-                dest = self.target(dest) if dest.startswith("https://") else dest
+                dest = self.target(dest) if dest.startswith(("https://", "http://")) else dest
                 if (
                     not path_ok(dest, view=True)
                     or dest.split("#")[0] not in self.pages
-                    or (req["method"] == "POST" and status not in (302, 303))
+                    or (
+                        req["method"] != "GET"
+                        and (req["method"] != "POST" or status not in (302, 303))
+                    )
                 ):
                     self.gaps["redirect_blocked"] += 1
                     self.suggest("redirect", dest)
@@ -287,3 +245,83 @@ class Boundary:
                     )
                 except Exception:
                     self.gaps["cancelled"] += 1
+
+
+class Boundary(Transport):
+    def __init__(self, plan: WebPlan, ip: str):
+        super().__init__(plan.origin, plan.requests)
+        self.plan = plan
+        self.host = site_host(plan.origin)
+        self.ip = ip
+        self.pages = {view.path.split("#")[0] for view in plan.views}
+        if plan.login:
+            self.pages.add(plan.login.page.split("#")[0])
+        self.allowed = self.pages | set(plan.reads)
+        self.detail_fetch: str | None = None
+        self.page_read: Callable[[str], bool] | None = None
+
+    def transmit(
+        self, path: str, method: str, headers: Row, body: bytes
+    ) -> tuple[int, list[Row], bytes]:
+        return send(self.host, self.ip, path, method, headers, body)
+
+    def arm(self, purpose: str, marker: str = "") -> None:
+        if self.closed or self.armed or purpose in self.sent:
+            raise ValueError("Effect already claimed")
+        if purpose == "login" and self.plan.login and not self.sent:
+            self.armed = (purpose, "")
+        elif (
+            self.plan.trial
+            and re.fullmatch("TestOS[a-f0-9]{16}", marker)
+            and (purpose == "create" or (purpose == "remove" and "create" in self.sent))
+        ):
+            self.armed = (purpose, marker)
+        else:
+            raise ValueError("Unapproved operation")
+
+    def permit(self, request: Row, kind: str, payload: bytes) -> str:
+        """Return a fixed purpose or refuse. Never log the supplied request."""
+        path = self.target(request["url"])
+        headers = {k.lower(): v for k, v in request.get("headers", {}).items()}
+        if (
+            self.closed
+            or self.expired
+            or not path_ok(path)
+            or (headers.keys() & {"x-http-method", "x-http-method-override", "x-method-override"})
+        ):
+            return ""
+        if request["method"] == "GET" and not payload:
+            if kind == "Document":
+                return "view" if path in self.pages else ""
+            if kind in ("XHR", "Fetch") and path == self.detail_fetch:
+                self.detail_fetch = None
+                return "detail"
+            if path in self.allowed:
+                return "read"
+            if kind in ("XHR", "Fetch") and self.page_read and self.page_read(path):
+                return "page_read"
+            asset = urlsplit(path).path
+            if asset.endswith(tuple("." + ext for ext in STATIC.get(kind, ()))) and any(
+                asset.startswith(prefix) for prefix in self.plan.static_dirs
+            ):
+                return "static"
+        if request["method"] != "POST" or not self.armed or not 0 < len(payload) <= 65536:
+            return ""
+        media = headers.get("content-type", "").partition(";")[0].lower()
+        if media not in ("application/json", "application/x-www-form-urlencoded"):
+            return ""
+        purpose, marker = self.armed
+        if purpose == "login":
+            if not self.plan.login or path != self.plan.login.post:
+                return ""
+        else:
+            trial = self.plan.trial
+            if not trial or path != (
+                trial.create_post if purpose == "create" else trial.remove_post
+            ):
+                return ""
+            if not carries(payload, media, trial.marker_key, marker):
+                return ""
+        self.sent.add(purpose)
+        self.armed = None
+        return purpose

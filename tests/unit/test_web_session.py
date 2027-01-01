@@ -6,7 +6,7 @@ from io import StringIO
 
 import pytest
 from testos_cli.web_session import Decisions
-from testos_contracts.web_session import SessionPlan
+from testos_contracts.web_session import GuidedPlan, SessionPlan, parse_plan
 from testos_gui.web_boundary import Boundary
 from testos_gui.web_observe import sample
 from testos_kernel.web_session import evaluate
@@ -26,6 +26,97 @@ def config():
             detail_field="span",
         ),
     )
+
+
+def test_display_intent_compiles_a_closed_plan():
+    intent = dict(page=2, via="Items", key="Ref", field="Priority", caption="Inspect")
+    site = dict(origin="https://fixture.example", views=[dict(path="/"), dict(path="/list")])
+    plan = parse_plan(dict(site=site, intent=intent))
+    assert isinstance(plan, GuidedPlan) and plan.guide.links == {"1": "Items"}
+    assert plan.steps[0].destination == 2 and plan.compare.after == [1]
+    assert parse_plan(plan.model_dump()) == plan
+    for overrides in (
+        dict(steps=[]),
+        dict(compare=None),
+        dict(guide=dict(links={})),
+        dict(intent=intent | dict(page=3)),
+        dict(intent=intent | dict(key="Priority")),
+        dict(intent=intent | dict(opener="a")),
+        dict(intent=intent | dict(via=None)),
+    ):
+        with pytest.raises(ValueError):
+            parse_plan(dict(site=site, intent=intent) | overrides)
+
+
+def test_guided_scopes_keep_existing_fingerprints_and_bind_observed_links():
+    original = config()
+    assert parse_plan(original).model_dump() == SessionPlan.model_validate(original).model_dump()
+    assert "guide" not in parse_plan(original).model_dump()
+    original["compare"]["caption"] = "View"
+    original["site"]["views"].append(dict(path="/other"))
+    original["steps"] = [dict(page=1, kind="navigate", title="List", destination=2)]
+    for guide in (
+        {},
+        dict(links={"2": "List"}),
+        dict(links={"1": "List"}, reads=[dict(page=2, paths=["/other"])]),
+    ):
+        with pytest.raises(ValueError):
+            parse_plan(original | dict(guide=guide))
+    assert isinstance(parse_plan(original | dict(guide=dict(links={"1": "List"}))), GuidedPlan)
+
+
+def test_page_scoped_query_requires_origin_frame_page_limits_and_exact_filter_values():
+    from types import SimpleNamespace
+
+    from testos_gui.web_session import Session
+
+    cfg = config()
+    cfg["compare"]["caption"] = "Read"
+    cfg["site"]["views"].append(dict(path="/next"))
+    cfg["guide"] = dict(
+        reads=[
+            dict(
+                page=2,
+                paths=["/filter"],
+                query="defaults",
+                integers=dict(size=20),
+                values=dict(page=["1"]),
+            ),
+            dict(page=1, paths=["/section", "/chart"], query="generated", limit=1),
+        ]
+    )
+    plan = GuidedPlan.model_validate(cfg)
+    net = Boundary(plan.site, "")
+    session = Session(plan, net, lambda _: None, None)
+    origin = plan.site.origin
+    session.page = SimpleNamespace(url=origin + "/")
+
+    def get(path, kind="Fetch"):
+        return net.permit(dict(url=origin + path, method="GET"), kind, b"")
+
+    valid = "/filter?%E7%B1%BB%E5%9E%8B=&page=1&size=20"
+    assert not get(valid)
+    assert not get("/section?x=1&x=2")
+    assert get("/section?range=week", "XHR") == "page_read"
+    assert not get("/chart")
+    session.page.url = origin + "/next"
+    for path in (
+        "/filter",
+        "/filter?id=1",
+        "/filter?page=2",
+        "/filter?size=21",
+        "/filter?size=0",
+        "/filter?page=1&page=1",
+        "/filter/x?page=1",
+        "/filter?%61=",
+    ):
+        assert not get(path)
+    assert not get(valid, "Document") and not get(valid, "Script")
+    assert not net.permit(dict(url="https://other.example" + valid, method="GET"), "Fetch", b"")
+    assert not net.permit(dict(url=origin + valid, method="POST"), "Fetch", b"x")
+    assert get(valid) == "page_read"
+    assert not get(valid)
+    assert session.report["page_reads"] == [1, 1]
 
 
 @pytest.mark.parametrize(
@@ -99,6 +190,19 @@ def test_missing_proof_cannot_pass():
         comparison=dict(unique=True, opened=True, same_record=True, matched=True),
     )
     assert evaluate(plan, good)["gate"] == "PASS"
+    goal = parse_plan(
+        dict(
+            site=config()["site"],
+            intent=dict(page=1, key="Ticket", field="Priority", caption="View"),
+        )
+    )
+    proof = dict(
+        list_source="column", detail_source="label_pairs", dialog_count=1, unique_entry=True
+    )
+    assert evaluate(goal, good | dict(comparison=good["comparison"] | proof))["gate"] == "PASS"
+    for missing in proof:
+        evidence = good["comparison"] | {k: v for k, v in proof.items() if k != missing}
+        assert evaluate(goal, good | dict(comparison=evidence))["gate"] == "INCONCLUSIVE"
     for bad in (
         dict(stop="aborted"),
         dict(gaps=dict(transport=1)),

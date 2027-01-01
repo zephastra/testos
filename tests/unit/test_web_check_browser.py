@@ -3,16 +3,12 @@
 import asyncio
 import json
 import os
-import socket
-import ssl
-import threading
-from datetime import UTC, datetime, timedelta
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 from urllib.parse import parse_qs
 
 import pytest
 from testos_contracts.web_check import WebPlan
-from testos_gui import web_boundary, web_check
+from testos_gui import web_check
 
 pytestmark = pytest.mark.skipif(
     os.getenv("TESTOS_RUN_GUI_INTEGRATION") != "1", reason="needs local Chromium"
@@ -20,40 +16,7 @@ pytestmark = pytest.mark.skipif(
 
 
 @pytest.fixture
-def site(tmp_path, monkeypatch):
-    pytest.importorskip("cryptography")
-    pytest.importorskip("playwright")
-    from cryptography import x509
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import ec
-
-    host = "fixture.example"
-    key = ec.generate_private_key(ec.SECP256R1())
-    now = datetime.now(UTC)
-    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, host)])
-    cert = (
-        x509.CertificateBuilder()
-        .subject_name(name)
-        .issuer_name(name)
-        .public_key(key.public_key())
-        .serial_number(x509.random_serial_number())
-        .not_valid_before(now - timedelta(minutes=1))
-        .not_valid_after(now + timedelta(hours=1))
-        .add_extension(x509.SubjectAlternativeName([x509.DNSName(host)]), False)
-        .sign(key, hashes.SHA256())
-    )
-    pem, private = tmp_path / "cert", tmp_path / "key"
-    pem.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    private.write_bytes(
-        key.private_bytes(
-            serialization.Encoding.PEM,
-            serialization.PrivateFormat.PKCS8,
-            serialization.NoEncryption(),
-        )
-    )
-    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    tls.load_cert_chain(pem, private)
-    client = ssl.create_default_context(cafile=str(pem))
+def site(local_tls, monkeypatch):
     state = {"requests": [], "record": "", "fault": ""}
 
     class Site(BaseHTTPRequestHandler):
@@ -178,24 +141,9 @@ def site(tmp_path, monkeypatch):
             else:
                 self.reply("no", 403)
 
-    server = ThreadingHTTPServer(("127.0.0.1", 0), Site)
-    server.socket = tls.wrap_socket(server.socket, server_side=True)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-
-    def connect(domain, ip):
-        assert domain == host and ip == "127.0.0.1"
-        sock = socket.create_connection((ip, server.server_port), timeout=4)
-        return client.wrap_socket(sock, server_hostname=domain)
-
     monkeypatch.setattr(web_check, "resolve", lambda domain: "127.0.0.1")
-    monkeypatch.setattr(web_boundary, "tls_socket", connect)
-    try:
+    with local_tls(Site):
         yield state
-    finally:
-        server.shutdown()
-        server.server_close()
-        thread.join()
 
 
 def plan():
@@ -423,9 +371,9 @@ def session_plan(site):
     )
 
 
-def direct_session(data, choices):
+def direct_session(data, choices, *, interactive=False):
     from testos_cli.local_verification import browser_pin
-    from testos_contracts.web_session import SessionPlan
+    from testos_contracts.web_session import parse_plan
     from testos_gui import web_session
     from testos_kernel.web_session import evaluate
 
@@ -433,12 +381,19 @@ def direct_session(data, choices):
 
     async def decide(turn):
         turns.append(turn)
-        return dict(choose=choices.pop(0))
+        choice = choices.pop(0)
+        return choice if isinstance(choice, dict) else dict(choose=choice)
 
-    scope = SessionPlan.model_validate(data)
+    scope = parse_plan(data)
     observed = asyncio.run(
         web_session.run(
-            scope, browser_pin()[1], ("test-role", "fake-secret"), lambda _: None, decide, []
+            scope,
+            browser_pin()[1],
+            ("test-role", "fake-secret"),
+            lambda _: None,
+            decide,
+            [],
+            interactive=interactive,
         )
     )
     for word in (
@@ -452,6 +407,276 @@ def direct_session(data, choices):
     ):
         assert word not in json.dumps([observed, turns])
     return observed, evaluate(scope, observed), turns
+
+
+def guided(site):
+    data = session_plan(site)
+    screens = site["screens"]
+    screens["/home"] = screens["/home"].replace(
+        "<nav>Welcome</nav>", "<header>Welcome</header><input hidden type=password>"
+    )
+    screens["/overview"] = '<a target=_blank href="/details">Browse items</a>'
+    screens["/details"] = (
+        """<header>Back</header><div id=toolbar>Actions</div>
+       <table hidden><tr><th>State</th></tr></table><table style="display:none"></table>
+       <article></article>"""
+        + screens["/details"]
+        .split("<article></article>")[1]
+        .replace(
+            """if(document.querySelector("input").value||document.querySelector("select").selectedIndex||
+               document.querySelector("[type=checkbox]").checked)throw Error();""",
+            "",
+        )
+        + "<script>load()</script>"
+    )
+    path = "/list?%E7%B1%BB%E5%9E%8B=&page=1"
+    screens[path] = (
+        screens[path]
+        .replace("Ref</th>", "Ref <span>⇅</span></th>")
+        .replace("State</th>", "State ▼</th>")
+        .replace(
+            "<button id=open>",
+            "<button onclick=\"location.href='/bad'\">Transfer</button><button id=open>",
+        )
+    )
+    data["site"]["login"]["ready"] = "header"
+    data["site"]["reads"] = []
+    data["guide"] = dict(
+        landing_text="Browse items",
+        links={"1": "Browse items"},
+        labels=["Transfer", "View", "Progress"],
+        wait_ms=6000,
+        reads=[
+            dict(page=1, paths=["/overview"]),
+            dict(page=2, paths=["/list"], query="defaults", values=dict(page=["1"])),
+        ],
+    )
+    data["steps"] = [dict(page=1, title="Collection", kind="navigate", destination=2)]
+    data["compare"]["after"] = [1]
+    return data, path
+
+
+def label_goal(site):
+    data = grid(site)
+    data.pop("compare")
+    data["intent"] = dict(
+        page=2, via="Browse items", key="Ticket", field="Priority", caption="Inspect"
+    )
+    data["guide"] = dict(landing_text="Browse items", labels=["Progress", "Transfer", "Columns"])
+    data["site"]["views"][1]["ready"] = "main"
+    site["screens"] = {
+        "/home": '<nav><a href="/details">Browse items</a></nav>',
+        "/details": """<nav>Welcome</nav><main>
+          <label>Priority</label><select><option>All</option></select><button>Columns</button>
+          <table><tr><th>Ticket</th><th>Priority ↑</th><th>Actions</th></tr>
+          <tr><td>Private-777</td><td>Pending</td><td>
+          <button onclick="location.href='/bad'">Transfer</button>
+          <button aria-haspopup="dialog" onclick="document.querySelector('dialog').showModal()">
+            Inspect</button></td></tr></table>
+          <dialog><dl><dt>Ticket</dt><dd>Private-777</dd>
+          <dt>Priority</dt><dd>Pending</dd></dl></dialog>
+        </main>""",
+    }
+    return data
+
+
+@pytest.mark.parametrize(
+    "case,gate",
+    [
+        ("exact", "PASS"),
+        ("inline", "PASS"),
+        ("different", "BLOCK"),
+        ("filter", "INCONCLUSIVE"),
+        ("other_record", "INCONCLUSIVE"),
+        ("conflicting_action", "INCONCLUSIVE"),
+        ("duplicate", "INCONCLUSIVE"),
+        ("invalid_proposal", "INCONCLUSIVE"),
+    ],
+)
+def test_label_goal_with_agent_proposed_inspection(site, case, gate):
+    data = label_goal(site)
+    page = site["screens"]["/details"]
+    if case in ("inline", "filter"):
+        page = page.replace("Priority ↑", "Progress")
+    if case == "inline":
+        page = page.replace(
+            "<td>Pending</td>", "<td><dl><dt>Priority</dt><dd>Pending</dd></dl></td>"
+        )
+    elif case == "different":
+        page = page.replace("<dd>Pending</dd>", "<dd>Ready</dd>")
+    elif case == "other_record":
+        page = page.replace("<dd>Private-777", "<dd>Private-778")
+    elif case == "conflicting_action":
+        page = page.replace("aria-haspopup", 'aria-label="Transfer" aria-haspopup')
+    elif case == "duplicate":
+        page = page.replace("</dl>", "<dt>Priority</dt><dd>Pending</dd></dl>")
+    site["screens"]["/details"] = page
+    checks = ["fields", "entry", "toolbar"] if case != "invalid_proposal" else ["click"]
+    choices = [
+        1,
+        dict(choose="inspect", checks=checks),
+        "stop" if case in ("filter", "conflicting_action") else 0,
+    ]
+    obs, result, turns = direct_session(data, choices, interactive=True)
+    assert result["gate"] == gate, (obs["stop"], obs["decisions"], obs["gaps"])
+    assert site["requests"].count("/session") == 1 and "/bad" not in site["requests"]
+    if case == "invalid_proposal":
+        assert obs["stop"] == "invalid_decision" and not result["detail_opened"]
+        return
+    hints = turns[2]["state"]["inspection"]["hints"]
+    assert any(h["kind"] == "filter" and h["role"] == "field" for h in hints)
+    assert any(h["kind"] == "tool" and h["label"] == 3 for h in hints)
+    if case in ("filter", "conflicting_action"):
+        assert not turns[2]["options"] and not result["detail_opened"]
+    elif case == "other_record":
+        assert obs["stop"] == "identity_mismatch"
+    elif case == "duplicate":
+        assert obs["stop"] == "detail_field_missing"
+    elif case == "inline":
+        assert obs["comparison"]["list_source"] == "definition"
+
+
+def test_display_goal_cli_model_inspects_missing_field_without_guessing(
+    site, tmp_path, monkeypatch
+):
+    from testos_cli import browser_directed
+
+    data = label_goal(site)
+    site["screens"]["/details"] = site["screens"]["/details"].replace(
+        "<th>Priority ↑", "<th title='Priority'>Progress"
+    )
+    requests = []
+
+    def ask(config, prompt, payload):
+        requests.append(payload)
+        if payload["options"]:
+            assert payload["options"][0]["kind"] == "navigate"
+            return dict(choose=1)
+        if payload["state"]["available_checks"]:
+            return dict(choose="inspect", checks=["entry", "toolbar", "fields"])
+        return dict(choose="stop")
+
+    monkeypatch.setattr(browser_directed, "ask", ask)
+    monkeypatch.setenv("TESTOS_VISION_URL", "https://model.example/v1")
+    monkeypatch.setenv("TESTOS_VISION_MODEL", "test")
+    file, out = tmp_path / "plan.json", tmp_path / "run"
+    file.write_text(json.dumps(data))
+    cmd = ("session", file, out, "--mode", "model", "--goal", "Compare the field")
+    approval = invoke(*cmd)
+    assert approval["display_goal"]["actions"] == ["navigate"]
+    assert not site["requests"]
+    monkeypatch.setenv("TESTOS_UI_USER", "test-role")
+    monkeypatch.setenv("TESTOS_UI_PASSWORD", "fake-secret")
+    result = invoke(*cmd, "--approve", approval["approval"], code=3)
+    assert result["model_calls"] == 3 and result["summary"]["gate"] == "INCONCLUSIVE"
+    assert not result["summary"]["detail_opened"]
+    assert any(
+        h["role"] == "field" and h["kind"] == "header_hint"
+        for h in requests[-1]["state"]["inspection"]["hints"]
+    )
+    for word in ("Private-777", "Browse items", "Pending", "Priority", "/details", "fake-secret"):
+        assert word not in json.dumps(requests)
+        assert all(word not in f.read_text(encoding="utf8") for f in out.iterdir())
+    invoke("session-verify", file, out, result["receipt"])
+
+
+@pytest.mark.parametrize("changed", [False, True])
+def test_redrawn_menu_requires_new_choice(site, monkeypatch, changed):
+    from testos_gui.web_session import Session
+
+    data = label_goal(site)
+    options = Session.options
+    replaced = False
+
+    async def redraw(self, page):
+        nonlocal replaced
+        offered, bound = await options(self, page)
+        if 1 in bound and not replaced:
+            replaced = True
+            await bound[1][0].evaluate(
+                """(e,changed)=>{
+                  const a=e.cloneNode(true);
+                  if(changed) a.href='/bad';
+                  e.replaceWith(a);
+                }""",
+                changed,
+            )
+        return offered, bound
+
+    monkeypatch.setattr(Session, "options", redraw)
+    obs, result, turns = direct_session(data, [1, 1, 0], interactive=True)
+    assert "/bad" not in site["requests"] and site["requests"].count("/session") == 1
+    if changed:
+        assert obs["stop"] == "control_changed" and not obs["actions"]
+        assert result["gate"] == "INCONCLUSIVE"
+    else:
+        assert result["gate"] == "PASS", obs
+        assert len(turns) == 3 and obs["decisions"][:3] == [1, "link_redrawn", 1]
+        assert len(obs["actions"]) == 2 and site["requests"].count("/details") == 1
+
+
+def test_guided_real_read_with_hidden_templates(site):
+    data, _ = guided(site)
+    obs, result, turns = direct_session(data, [1, "list_controls", 0], interactive=True)
+    assert result["gate"] == "PASS", (obs["stop"], obs["gaps"], obs["page_reads"], obs["decisions"])
+    assert obs["page_reads"] == [1, 1]
+    assert site["requests"].count("/session") == 1 and "/bad" not in site["requests"]
+    state = turns[1]["state"]
+    assert state["visible_matches"] == state["tables"] == 1
+    assert state["hidden_tables"] == 2
+    facts = state["table"]
+    assert facts["key"] == [1] and facts["field"] == [2]
+    assert [(a["column"], a["label"], a["classification"]) for a in facts["controls"]] == [
+        (3, 1, "unapproved"),
+        (3, 2, "candidate"),
+    ]
+
+
+@pytest.mark.parametrize("case", ["hidden", "decorated_duplicate", "different", "unsafe", "submit"])
+def test_guided_gap_keeps_one_session_without_guessing(site, case):
+    data, path = guided(site)
+    html = site["screens"][path]
+    if case == "hidden":
+        html = html.replace("State ▼</th>", "Progress</th><th hidden>State</th>")
+    elif case == "decorated_duplicate":
+        html = html.replace("Tools</th>", "State ↑</th>")
+    elif case == "different":
+        html = html.replace("State ▼</th>", "State 2</th>")
+    elif case == "unsafe":
+        html = html.replace(">View</button>", ">Transfer</button>")
+    else:
+        html = html.replace("<button id=open>", "<button type=submit id=open>")
+    site["screens"][path] = html
+    obs, result, turns = direct_session(
+        data, [1, "pause", "resume", "read_table", "stop"], interactive=True
+    )
+    assert result["gate"] == "INCONCLUSIVE", obs
+    assert obs["stop"] == (
+        "detail_not_confirmed" if case in {"unsafe", "submit"} else "column_missing_or_ambiguous"
+    ), obs
+    assert turns[2]["paused"] and all(not t["options"] for t in turns[1:])
+    if case == "hidden":
+        table = turns[1]["state"]["table"]
+        assert not table["field"] and table["other_labels"][2] == [2] and table["hidden"][1] == 1
+    assert site["requests"].count("/session") == 1
+    assert "/item/Private-342" not in site["requests"] and "/bad" not in site["requests"]
+
+
+def test_guided_renamed_link_cannot_navigate(site):
+    data, _ = guided(site)
+    site["screens"]["/overview"] = '<a href="/other">Browse items</a>'
+    obs, result, turns = direct_session(data, ["stop"], interactive=True)
+    assert not turns[0]["options"] and not obs["actions"]
+    assert result["gate"] == "INCONCLUSIVE" and obs["login"] == "CONFIRMED"
+    assert "/other" not in site["requests"] and "/details" not in site["requests"]
+
+
+def test_guided_changed_login_stops_before_post(site):
+    data, _ = guided(site)
+    data["guide"]["login_shape"] = "0" * 64
+    obs, result, _ = direct_session(data, [])
+    assert result["gate"] == "INCONCLUSIVE" and obs["stop"] == "login_page_changed"
+    assert "/session" not in site["requests"]
 
 
 def test_one_login_continuous_assistant_and_reversible_inputs(site):

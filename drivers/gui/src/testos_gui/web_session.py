@@ -3,19 +3,51 @@
 import re
 from collections.abc import Awaitable, Callable
 from typing import Any
+from urllib.parse import parse_qsl
 
 from testos_contracts.web_check import path_ok
-from testos_contracts.web_session import Comparison, SessionPlan, Step
+from testos_contracts.web_session import (
+    Comparison,
+    DisplayGoal,
+    GuidedPlan,
+    PageRead,
+    SessionPlan,
+    Step,
+)
 
-from . import web_check
+from . import web_check, web_semantics
 from .web_boundary import Boundary
 from .web_check import Missing, Row, Visit
-from .web_observe import FIELD, GESTURE, LIST, inventory, sample
+from .web_observe import FIELD, GESTURE, LINK, LIST, READ_GESTURE, inventory, sample, table_facts
 
 Choose = Callable[[Row], Awaitable[Row]]
 STAMP = """e=>[e.tagName,e.id,e.getAttribute('role'),e.getAttribute('type'),
  e.getAttribute('aria-label'),e.closest('a')?.href,
  e.matches('input,textarea')?'':e.innerText.slice(0,512)]"""
+
+
+def accepts(rule: PageRead, path: str) -> bool:
+    route, _, query = path.partition("?")
+    if (
+        route not in rule.paths
+        or len(path) > 320
+        or not path_ok(path)
+        or (rule.length and len(path) != rule.length)
+    ):
+        return False
+    if rule.query == "none":
+        return not query
+    pairs = parse_qsl(query, keep_blank_values=True, strict_parsing=True)
+    if len(dict(pairs)) != len(pairs):
+        return False
+    if rule.query == "generated":
+        return True
+    return bool(pairs) and all(
+        not value
+        or value in rule.values.get(key, [])
+        or (key in rule.integers and value.isdigit() and 1 <= int(value) <= rule.integers[key])
+        for key, value in pairs
+    )
 
 
 class Session(Visit):
@@ -25,13 +57,85 @@ class Session(Visit):
         net: Boundary,
         progress: Callable[[Row], None],
         choose: Choose,
+        interactive: bool = False,
     ):
         super().__init__(plan.site, net, progress)
         self.scope = plan
         self.choose = choose
+        self.interactive = interactive
+        self.guide = plan.guide if isinstance(plan, GuidedPlan) else None
+        if self.guide:
+            self.pending_ms = self.login_wait_ms = self.guide.wait_ms
+            self.net.page_read = self.page_read
+            self.report["page_reads"] = [0] * len(self.guide.reads)
         self.done: set[int] = set()
         self.surveyed: set[int] = set()
+        self.landing_scrolls = 0
+        self.checks: list[str] = []
         self.report.update(states=[], actions=[], comparison={}, decisions=[], paused=False)
+
+    def page_read(self, path: str) -> bool:
+        if not self.guide or (
+            self.plan.login and not 200 <= self.net.statuses.get("login", 0) < 400
+        ):
+            return False
+        page = self.path_ids.get(self.net.target(self.page.url))
+        counts = self.report["page_reads"]
+        for i, rule in enumerate(self.guide.reads):
+            if page == rule.page and counts[i] < rule.limit and accepts(rule, path):
+                counts[i] += 1
+                return True
+        return False
+
+    async def open(self, path: str) -> None:
+        await super().open(path)
+        if (
+            self.guide
+            and self.guide.login_shape
+            and self.plan.login
+            and path == self.plan.login.page
+            and (await self.scan())["shape"] != self.guide.login_shape
+        ):
+            raise Missing("login_page_changed")
+
+    async def login(self, credentials: tuple[str, str] | None) -> None:
+        from playwright.async_api import TimeoutError as BrowserTimeout
+
+        if not self.guide:
+            return await super().login(credentials)
+        self.page.set_default_navigation_timeout(self.guide.wait_ms)
+        self.page.set_default_timeout(min(30000, self.guide.wait_ms))
+        try:
+            await super().login(credentials)
+            if not self.plan.login:
+                return
+            self.report["login"] = "UNCONFIRMED"
+            if self.current() != 1:
+                raise Missing("unexpected_location")
+            await self.page.locator("input[type=password]:visible").first.wait_for(state="hidden")
+            if self.guide.landing_text:
+                marker = self.page.get_by_text(self.guide.landing_text, exact=True).filter(
+                    visible=True
+                )
+                top = await self.page.evaluate("scrollY")
+                try:
+                    for _ in range(self.scope.scrolls):
+                        if await marker.count() or await self.page.evaluate(
+                            "scrollY+innerHeight>=document.scrollingElement.scrollHeight-1"
+                        ):
+                            break
+                        await self.page.evaluate(
+                            "scrollBy({top:innerHeight*0.9,behavior:'instant'})"
+                        )
+                        self.landing_scrolls += 1
+                        await self.settle()
+                    await marker.wait_for(state="visible", timeout=self.guide.wait_ms)
+                finally:
+                    await self.page.evaluate("y=>scrollTo({top:y,behavior:'instant'})", top)
+            await self.guard(1)
+            self.report["login"] = "CONFIRMED"
+        except BrowserTimeout:
+            raise Missing("access_denied" if self.net.expired else "login_unconfirmed") from None
 
     def current(self) -> int:
         number = self.path_ids.get(self.net.target(self.page.url))
@@ -45,6 +149,12 @@ class Session(Visit):
             raise Missing("page_changed")
         if self.net.gaps or self.net.errors:
             raise Missing("incomplete_page")
+        if (
+            self.guide
+            and self.plan.login
+            and await self.page.locator("input[type=password]:visible").count()
+        ):
+            raise Missing("signin_form_visible")
         view = self.plan.views[page - 1]
         for marker in (self.plan.login.ready if self.plan.login else None, view.ready):
             if marker and not await self.page.locator("css=" + marker).is_visible():
@@ -54,10 +164,18 @@ class Session(Visit):
         await self.guard(page)
         state = await inventory(self.page)
         state.update(page=page, scrolls=0, reached_bottom=False)
+        if self.guide:
+            state["hidden_tables"] = (
+                await self.page.locator("table,[role=table],[role=grid]")
+                .filter(visible=False)
+                .count()
+            )
         if sweep and self.scope.scrolls:
             origin = await self.page.evaluate("window.scrollY")
             try:
-                for _ in range(self.scope.scrolls):
+                initial = self.landing_scrolls if page == 1 else 0
+                state["scrolls"] = initial
+                for _ in range(self.scope.scrolls - initial):
                     if await self.page.evaluate(
                         "scrollY+innerHeight>=document.scrollingElement.scrollHeight-1"
                     ):
@@ -97,9 +215,19 @@ class Session(Visit):
         )
         if step.kind == "wait":
             return None
+        if self.guide and step.kind in ("click", "hover"):
+            loc = loc.filter(visible=True)
         if await loc.count() != 1 or not await loc.is_visible() or not await loc.is_enabled():
             return None
         return await loc.element_handle()
+
+    async def link(self, number: int, step: Step) -> Any:
+        assert self.guide and step.destination
+        loc = self.page.get_by_text(self.guide.links[str(number)], exact=True).filter(visible=True)
+        url = self.plan.origin + self.plan.views[step.destination - 1].path
+        if await loc.count() == 1 and await loc.evaluate(LINK, url):
+            return await loc.element_handle()
+        return None
 
     async def options(self, page: int) -> tuple[list[Row], dict[int, Any]]:
         offers = []
@@ -107,11 +235,18 @@ class Session(Visit):
         for number, step in enumerate(self.scope.steps, 1):
             if number in self.done or step.page != page or not self.done.issuperset(step.after):
                 continue
-            if step.kind not in ("navigate", "wait"):
+            if step.kind == "navigate" and self.guide:
+                node = await self.link(number, step)
+                if not node:
+                    continue
+                bindings[number] = (node, await node.evaluate(STAMP))
+            elif step.kind not in ("navigate", "wait"):
                 node = await self.locate(step)
                 if node is None:
                     continue
                 if step.kind in ("click", "hover") and not await node.evaluate(GESTURE):
+                    continue
+                if self.guide and step.kind == "click" and not await node.evaluate(READ_GESTURE):
                     continue
                 bindings[number] = (node, await node.evaluate(STAMP))
             offers.append(dict(id=number, kind=step.kind, title=step.title))
@@ -168,6 +303,15 @@ class Session(Visit):
         if step.appears and await self.page.locator("css=" + step.appears).is_visible():
             raise Missing("effect_already_visible")
         if step.kind == "navigate":
+            if self.guide:
+                node, stamp = binding
+                current = await self.link(action["id"], step)
+                if (
+                    not current
+                    or not await node.evaluate("(e,n)=>e===n", current)
+                    or await node.evaluate(STAMP) != stamp
+                ):
+                    raise Missing("control_changed")
             await self.page_at(destination)
         elif step.kind == "wait":
             loc = (
@@ -209,6 +353,8 @@ class Session(Visit):
     async def gesture(self, node: Any, destination: int, *, hover: bool = False) -> None:
         if not await node.evaluate(GESTURE):
             raise Missing("unsupported_gesture")
+        if self.guide and not hover and not await node.evaluate(READ_GESTURE):
+            raise Missing("unsupported_gesture")
         href = await node.evaluate("e=>e.closest('a[href]')?.href")
         if href and self.net.target(href) != self.plan.views[destination - 1].path:
             raise Missing("unapproved_link")
@@ -217,11 +363,36 @@ class Session(Visit):
         else:
             await node.click()
 
-    async def read_table(self, rule: Comparison, node: Any = None) -> tuple[Any, Row]:
-        table = self.page.locator("css=" + rule.table)
+    async def read_table(
+        self, rule: Comparison | DisplayGoal, node: Any = None, *, state: Row | None = None
+    ) -> tuple[Any, Row]:
+        table = self.page.locator(
+            web_semantics.TABLES if isinstance(rule, DisplayGoal) else "css=" + rule.table
+        )
+        if self.guide:
+            table = table.filter(visible=True)
+            if state is not None:
+                state["visible_matches"] = await table.count()
+            if await table.count() > 1:
+                raise Missing("ambiguous_table")
         if await table.count() != 1 or not await table.is_visible():
             raise Missing("table_not_ready")
         args = rule.model_dump(include={"key", "field", "part", "opener", "caption"})
+        if isinstance(rule, DisplayGoal):
+            args.update(opener=web_semantics.ENTRIES, byLabel=True)
+        if self.guide:
+            args["guided"] = True
+            if state is not None:
+                raw = await table.evaluate(
+                    LIST, dict(**args, inspect=True, labels=self.guide.labels)
+                )
+                state["table"] = table_facts(raw, len(self.guide.labels))
+                if state["table"]["truncated"]:
+                    raise Missing("ambiguous_table")
+                if self.checks:
+                    state["inspection"] = await web_semantics.inspect(
+                        table, dict(**args, labels=self.guide.labels), self.checks
+                    )
         result = await table.evaluate_handle(LIST, dict(**args, node=node))
         error = await (await result.get_property("error")).json_value()
         if error:
@@ -240,21 +411,39 @@ class Session(Visit):
                 else "table_unconfirmed"
             )
         opener = (await result.get_property("node")).as_element()
-        values = await result.evaluate("r=>({key:r.key,value:r.value,count:r.count})")
+        values = await result.evaluate(
+            "r=>({key:r.key,value:r.value,count:r.count,source:r.source})"
+        )
+        if values["source"] not in ("column", "definition"):
+            raise Missing("value_missing_or_ambiguous")
         if not opener or not await opener.evaluate(GESTURE):
             raise Missing("detail_not_confirmed")
+        if self.guide and not await opener.evaluate(READ_GESTURE):
+            raise Missing("detail_not_confirmed")
+        if self.guide:
+            href = await opener.evaluate("e=>e.closest('a[href]')?.href")
+            if (
+                href
+                and self.net.target(href)
+                != self.plan.views[(rule.destination or rule.page) - 1].path
+            ):
+                raise Missing("detail_not_confirmed")
         values["opener"] = await opener.evaluate(STAMP)
         return opener, values
 
-    async def compare(self, rule: Comparison, binding: Any) -> None:
+    async def compare(self, rule: Comparison | DisplayGoal, binding: Any) -> None:
         node, before = binding
         _, observed = await self.read_table(rule, node)
         if before != observed:
             raise Missing("row_changed")
         comparison = self.report["comparison"]
         comparison.update(unique=True, rows=before["count"])
-        panel = self.page.locator("css=" + rule.detail)
-        if await panel.is_visible():
+        if isinstance(rule, DisplayGoal):
+            comparison.update(list_source=before["source"], unique_entry=True)
+            panel = self.page.locator(web_semantics.PANELS).filter(visible=True)
+        else:
+            panel = self.page.locator("css=" + rule.detail)
+        if await panel.count() and await panel.first.is_visible():
             raise Missing("detail_already_visible")
         dest = rule.destination or rule.page
         path = ""
@@ -270,32 +459,44 @@ class Session(Visit):
         try:
             await self.gesture(node, dest)
             await self.settle()
-            await panel.wait_for(state="visible")
+            await panel.first.wait_for(state="visible")
             await self.guard(dest)
             if self.net.detail_fetch:
                 raise Missing("bound_read_missing")
             comparison["opened"] = True
             self.checkpoint()
-            key = panel.locator("css=" + rule.detail_key)
-            value = panel.locator("css=" + rule.detail_field)
-            if (
-                await key.count() != 1
-                or await value.count() != 1
-                or not await key.is_visible()
-                or not await value.is_visible()
-            ):
-                raise Missing("detail_field_missing")
-            fields = await panel.evaluate(
-                """(p,[k,v])=>{
+            if await panel.count() != 1:
+                raise Missing("ambiguous_detail")
+            if isinstance(rule, DisplayGoal):
+                comparison.update(dialog_count=1)
+                fields = await panel.evaluate(web_semantics.DETAIL, [rule.key, rule.field])
+                if fields:
+                    comparison.update(detail_source="label_pairs")
+            else:
+                key = panel.locator("css=" + rule.detail_key)
+                value = panel.locator("css=" + rule.detail_field)
+                if (
+                    await key.count() != 1
+                    or await value.count() != 1
+                    or not await key.is_visible()
+                    or not await value.is_visible()
+                ):
+                    raise Missing("detail_field_missing")
+                fields = await panel.evaluate(
+                    """(p,[k,v])=>{
                 if(!p.contains(k)||!p.contains(v)||k.contains(v)||v.contains(k)||
                    [k,v].some(e=>e.matches('input,textarea,select')||
                      !e.checkVisibility({opacityProperty:true,visibilityProperty:true})))
                     return null;
                 return [k.innerText.trim(),v.innerText.trim()];
             }""",
-                [await key.element_handle(), await value.element_handle()],
-            )
-            if not fields or not all(isinstance(v, str) and 0 < len(v) <= 512 for v in fields):
+                    [await key.element_handle(), await value.element_handle()],
+                )
+            if (
+                not isinstance(fields, list)
+                or len(fields) != 2
+                or not all(isinstance(v, str) and 0 < len(v) <= 512 for v in fields)
+            ):
                 raise Missing("detail_field_missing")
             comparison["same_record"] = before["key"] == fields[0]
             if not comparison["same_record"]:
@@ -311,6 +512,7 @@ class Session(Visit):
             await self.page_at(1)
         number = self.current()
         idle = 0
+        reoffered: set[int] = set()
         for turn in range(1, self.scope.turns + 1):
             try:
                 if number not in self.surveyed:
@@ -330,11 +532,19 @@ class Session(Visit):
                     and self.done.issuperset(comparison.after)
                 ):
                     try:
-                        bindings[0] = await self.read_table(comparison)
+                        bindings[0] = await self.read_table(comparison, state=state)
                         offers.append(dict(id=0, kind="compare", title="Compare one record"))
                     except Missing as missing:
                         reason = str(missing)
                         state["table_gap"] = reason
+                available = []
+                if (
+                    isinstance(comparison, DisplayGoal)
+                    and state.get("table")
+                    and not self.report["paused"]
+                ):
+                    available = [k for k in web_semantics.CHECKS if k not in self.checks]
+                    state["available_checks"] = available
                 if not offers and not self.report["paused"]:
                     # Allow a short skeleton or lazy menu to settle. Never repeat a gesture.
                     waiting = reason in ("no_data_rows", "table_not_ready", "ambiguous_table")
@@ -347,8 +557,11 @@ class Session(Visit):
                         self.report["decisions"].append("wait_render")
                         idle += 1
                         continue
-                    raise Missing(reason or "no_approved_step")
+                    if not self.interactive:
+                        raise Missing(reason or "no_approved_step")
+                    state["waiting_for_review"] = reason or "no_approved_step"
                 idle = 0
+                self.checkpoint()
                 payload = dict(
                     turn=turn,
                     state=state,
@@ -358,10 +571,26 @@ class Session(Visit):
                 )
                 answer = await self.choose(payload)
                 selected = answer.get("choose")
+                if selected == "inspect":
+                    checks = answer.get("checks")
+                    if (
+                        set(answer) != {"choose", "checks"}
+                        or not isinstance(checks, list)
+                        or not 1 <= len(checks) <= len(available)
+                        or any(k not in available for k in checks)
+                        or len(set(checks)) != len(checks)
+                        or turn == self.scope.turns
+                    ):
+                        raise Missing("invalid_decision")
+                    self.checks.extend(checks)
+                    self.report["decisions"].append(dict(inspect=checks))
+                    self.checkpoint()
+                    continue
                 if set(answer) != {"choose"}:
                     raise Missing("invalid_decision")
                 if selected == "stop":
-                    raise Missing("stopped_by_agent")
+                    self.report["decisions"].append("stop")
+                    raise Missing(reason or "stopped_by_agent")
                 if self.report["paused"]:
                     if selected != "resume":
                         raise Missing("paused")
@@ -375,6 +604,27 @@ class Session(Visit):
                 if type(selected) is not int:
                     continue
                 await self.guard(number)
+                # A menu can be redrawn during a human/agent turn. Discard the
+                # choice before any action. Only an identical, unique link to
+                # the approved destination can be offered for a fresh choice.
+                if (
+                    selected > 0
+                    and self.interactive
+                    and self.guide
+                    and self.scope.steps[selected - 1].kind == "navigate"
+                    and selected not in reoffered
+                    and turn < self.scope.turns
+                ):
+                    original, stamp = bindings[selected]
+                    if not await original.evaluate("e=>e.isConnected"):
+                        fresh = await self.link(selected, self.scope.steps[selected - 1])
+                        if fresh is None or await fresh.evaluate(STAMP) != stamp:
+                            raise Missing("control_changed")
+                        reoffered.add(selected)
+                        state["discarded_navigation"] = selected
+                        self.report["decisions"].append("link_redrawn")
+                        self.checkpoint()
+                        continue
                 action: Row = dict(id=selected, page=number, completed=False)
                 self.report["actions"].append(action)
                 self.checkpoint()
@@ -405,6 +655,8 @@ async def run(
     progress: Callable[[Row], None],
     choose: Choose,
     hints: list[str],
+    *,
+    interactive: bool = False,
 ) -> Row:
     return await web_check.execute(
         plan.site,
@@ -412,5 +664,5 @@ async def run(
         credentials,
         progress,
         hints,
-        visitor=lambda _site, net, save: Session(plan, net, save, choose),
+        visitor=lambda _site, net, save: Session(plan, net, save, choose, interactive),
     )

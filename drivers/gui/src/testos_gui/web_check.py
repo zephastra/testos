@@ -4,14 +4,14 @@ import asyncio
 import hashlib
 import json
 import secrets
-from collections.abc import Callable
-from contextlib import suppress
+from collections.abc import AsyncIterator, Callable
+from contextlib import asynccontextmanager, suppress
 from typing import Any
 
 from testos_contracts.web_check import Interaction, Readback, WebPlan, site_host
 
 from .inspection import FIELDS, MEASURE
-from .web_boundary import Boundary, resolve
+from .web_boundary import Boundary, Transport, resolve
 
 Row = dict[str, Any]
 CONTROLS = (
@@ -92,14 +92,14 @@ class Visit:
 
     async def settle(self) -> None:
         await self.page.wait_for_timeout(self.plan.settle_ms)
-        for _ in range(100):
-            if not self.net.pending:
+        for _ in range(self.pending_ms // 100):
+            if not self.net.pending or self.net.expired:
                 break
             await self.page.wait_for_timeout(100)
-        if self.net.pending:
-            raise Missing("pending_requests")
         if self.net.expired:
             raise Missing("access_denied")
+        if self.net.pending:
+            raise Missing("pending_requests")
         if "budget" in self.net.gaps:
             raise Missing("budget")
 
@@ -125,6 +125,9 @@ class Visit:
             await self.visible(view.ready)
         if view.shape and (await self.scan())["shape"] != view.shape:
             raise Missing("page_changed")
+
+    pending_ms = 10000
+    login_wait_ms = 10000
 
     async def login(self, credentials: tuple[str, str] | None) -> None:
         login = self.plan.login
@@ -168,7 +171,7 @@ class Visit:
             self.net.arm("login")
         try:
             await self.page.locator("css=" + login.ready).wait_for(
-                state="visible", timeout=120000 if login.mode == "manual" else 10000
+                state="visible", timeout=120000 if login.mode == "manual" else self.login_wait_ms
             )
             await self.settle()
             if (
@@ -412,33 +415,7 @@ class Visit:
 
     async def visit(self, page: Any, credentials: tuple[str, str] | None) -> None:
         self.page = page
-        page.set_default_timeout(7000)
-        page.set_default_navigation_timeout(18000)
-        cdp = await page.context.new_cdp_session(page)
-        self.net.frame = (await cdp.send("Page.getFrameTree"))["frameTree"]["frame"]["id"]
-        await cdp.send("Network.enable")
-        await cdp.send("Network.setCacheDisabled", {"cacheDisabled": True})
-        await cdp.send(
-            "Fetch.enable", {"patterns": [{"urlPattern": "*", "requestStage": "Request"}]}
-        )
-
-        async def intercept(event: Row) -> None:
-            await self.net.handle(cdp, event)
-
-        cdp.on("Fetch.requestPaused", intercept)
-
-        def gap(kind: str) -> None:
-            self.net.gaps[kind] += 1
-
-        def incident(kind: str) -> None:
-            self.net.errors[kind] += 1
-
-        page.on("pageerror", lambda _e: incident("page_error"))
-        page.on("console", lambda m: incident("console_error") if m.type == "error" else None)
-        page.on("popup", lambda _p: gap("popup"))
-        page.on("download", lambda _d: gap("download"))
-        page.on("websocket", lambda _w: gap("socket"))
-        page.on("requestfailed", lambda _r: gap("request_failed"))
+        await connect_page(page, self.net)
         await self.login(credentials)
         await self.perform()
 
@@ -454,28 +431,49 @@ class Visit:
         await self.settle()
 
 
-async def execute(
-    plan: WebPlan,
-    executable: str,
-    credentials: tuple[str, str] | None,
-    progress: Callable[[Row], None],
-    suggestions: list[str],
-    *,
-    visitor: Callable[[WebPlan, Boundary, Callable[[Row], None]], Visit] = Visit,
-) -> Row:
+async def connect_page(
+    page: Any, net: Transport, *, notice: Callable[[str], None] | None = None
+) -> None:
+    page.set_default_timeout(7000)
+    page.set_default_navigation_timeout(18000)
+    cdp = await page.context.new_cdp_session(page)
+    net.frame = (await cdp.send("Page.getFrameTree"))["frameTree"]["frame"]["id"]
+    await cdp.send("Network.enable")
+    await cdp.send("Network.setCacheDisabled", {"cacheDisabled": True})
+    await cdp.send("Fetch.enable", {"patterns": [{"urlPattern": "*", "requestStage": "Request"}]})
+
+    async def intercept(event: Row) -> None:
+        await net.handle(cdp, event)
+
+    cdp.on("Fetch.requestPaused", intercept)
+
+    def gap(kind: str) -> None:
+        net.gaps[kind] += 1
+
+    def incident(kind: str) -> None:
+        net.errors[kind] += 1
+
+    page.on("pageerror", lambda _e: incident("page_error"))
+    page.on(
+        "console", lambda m: (notice or incident)("console_error") if m.type == "error" else None
+    )
+    page.on("popup", lambda _p: gap("popup"))
+    page.on("download", lambda _d: gap("download"))
+    page.on("websocket", lambda _w: gap("socket"))
+    page.on("requestfailed", lambda _r: gap("request_failed"))
+
+
+@asynccontextmanager
+async def isolated_browser(executable: str, manual: bool = False) -> AsyncIterator[Any]:
     from playwright.async_api import async_playwright
 
-    net = Boundary(
-        plan, await asyncio.wait_for(asyncio.to_thread(resolve, site_host(plan.origin)), 12)
-    )
-    visit = visitor(plan, net, progress)
     async with (
         await asyncio.start_server(discard, "127.0.0.1", 0) as sink,
         async_playwright() as driver,
     ):
         port = sink.sockets[0].getsockname()[1]
         browser = await driver.chromium.launch(
-            headless=not (plan.login and plan.login.mode == "manual"),
+            headless=not manual,
             executable_path=executable,
             chromium_sandbox=True,
             args=[
@@ -489,6 +487,29 @@ async def execute(
             ],
         )
         try:
+            yield browser
+        finally:
+            with suppress(Exception):
+                await browser.close()
+
+
+async def execute(
+    plan: WebPlan,
+    executable: str,
+    credentials: tuple[str, str] | None,
+    progress: Callable[[Row], None],
+    suggestions: list[str],
+    *,
+    visitor: Callable[[WebPlan, Boundary, Callable[[Row], None]], Visit] = Visit,
+) -> Row:
+    net = Boundary(
+        plan, await asyncio.wait_for(asyncio.to_thread(resolve, site_host(plan.origin)), 12)
+    )
+    visit = visitor(plan, net, progress)
+    async with isolated_browser(
+        executable, bool(plan.login and plan.login.mode == "manual")
+    ) as browser:
+        try:
             async with asyncio.timeout(plan.seconds):
                 context = await browser.new_context(accept_downloads=False, service_workers="block")
                 page = await context.new_page()
@@ -501,8 +522,6 @@ async def execute(
             visit.report["stop"] = "browser_incomplete"
         finally:
             net.closed = True
-            with suppress(Exception):
-                await browser.close()
         if net.pending:
             net.gaps["pending"] += 1
     visit.checkpoint()
