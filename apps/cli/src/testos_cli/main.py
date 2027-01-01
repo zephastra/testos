@@ -80,12 +80,21 @@ from .ui_explore import ui_explore
 from .ui_inspect import ui_inspect
 from .ui_map import ui_map
 from .ui_tour import ui_tour
+from .web_boundaries import boundaries, boundary_asset
 from .web_check import app as web_check
+from .web_draft import form_draft
+from .web_exercise import register as register_web_exercise
+from .web_flow import register as register_web_flow
 from .web_session import register as register_web_session
 
 app = typer.Typer(help="TestOS command line interface")
 app.add_typer(web_check, name="web-check")
 register_web_session(web_check)
+register_web_exercise(web_check)
+register_web_flow(web_check)
+web_check.command("boundaries")(boundaries)
+web_check.command("boundary-asset")(boundary_asset)
+web_check.command("form-draft")(form_draft)
 register(app)
 register_agent(app)
 register_start(app)
