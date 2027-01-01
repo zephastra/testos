@@ -8,6 +8,8 @@ from urllib.parse import parse_qs, urlsplit
 import pytest
 import typer
 from testos_cli import web_draft as cli
+from testos_contracts.web_check import WebPlan
+from testos_gui.web_draft import LookupBoundary
 from testos_kernel.web_draft import bind, differences, verdict
 from testos_kernel.web_exercise import Stop
 
@@ -19,6 +21,30 @@ def test_binding():
             bind(data, [("text", "1"), ("text", "2")])
     assert differences([("text", "3.0")], [("number", "3")], [1]) == []
     assert differences([("text", "3.0")], [("number", "3")], []) == [1]
+
+
+def test_scoped_lookup():
+    site = WebPlan.model_validate(dict(origin="https://fixture.example", views=[dict(path="/")]))
+    for invalid in ("/all", "/items/{marker}", "/items?q={marker}&q=", "/items?q=a{marker}"):
+        with pytest.raises(Stop):
+            LookupBoundary(site, "127.0.0.1", invalid, "synthetic")
+    route = LookupBoundary(site, "127.0.0.1", "/items?q={marker}", "synthetic")
+    route.expect_lookup()
+    with pytest.raises(Stop):
+        route.records("ok", "rows")
+
+    def request(term):
+        return route.permit(dict(url=site.origin + "/items?q=" + term, method="GET"), "Fetch", b"")
+
+    assert not request("other")
+    assert request("synthetic") == "detail"
+    assert not request("synthetic")
+    route.received("detail", 200, b'{"ok":true,"rows":[]}')
+    assert route.records("ok", "rows") == []
+    with pytest.raises(Stop):
+        route.records("ok", "rows", "total")
+    with pytest.raises(Stop):
+        route.expect_lookup()
 
 
 HTML = """<!DOCTYPE html><link rel=icon href=data:,>
@@ -58,7 +84,9 @@ function removeOne(){fetch('/rows/'+id,{method:'DELETE'})}
 
 
 @pytest.mark.skipif(os.getenv("TESTOS_RUN_GUI_INTEGRATION") != "1", reason="Requires Chromium")
-@pytest.mark.parametrize("fault", ["none", "truncate", "unowned"])
+@pytest.mark.parametrize(
+    "fault", ["none", "truncate", "unowned", "echo", "clickable", "changed", "stale"]
+)
 def test_mixed(local_tls, tmp_path, monkeypatch, fault):
     log = []
     data = []
@@ -87,6 +115,23 @@ def test_mixed(local_tls, tmp_path, monkeypatch, fault):
             if self.path == "/home":
                 return self.send("<nav>Ready</nav>")
             if self.path == "/list":
+                if fault in ("echo", "clickable", "changed", "stale"):
+                    element = "button" if fault == "clickable" else "div"
+                    text = "Retry" if fault == "changed" and "DELETE" in log else "No items"
+                    stale = "<article>stale</article>" if fault == "stale" else ""
+                    return self.send(
+                        HTML.replace(
+                            "if(items.length){",
+                            f"""
+                        if(!items.length){{
+                          document.querySelector('main').innerHTML=
+                              '<{element} id="hint"></{element}>{stale}';
+                          document.querySelector('#hint').textContent='{text} '+q.value;
+                        }}
+                        if(items.length){{
+                    """,
+                        )
+                    )
                 return self.send(HTML)
             key = parse_qs(urlsplit(self.path).query)["key"][0]
             rows = [r for r in data if r["code"] == key]
@@ -133,6 +178,7 @@ def test_mixed(local_tls, tmp_path, monkeypatch, fault):
                 acknowledgement="ok",
                 identity="id",
                 row="article",
+                empty_hint="#hint" if fault in ("echo", "clickable", "changed", "stale") else None,
                 editor="section",
                 add="New",
                 edit="Edit",
@@ -186,6 +232,11 @@ def test_mixed(local_tls, tmp_path, monkeypatch, fault):
 
     with local_tls(Handler):
         draft = run(tmp_path / "draft")
+        if fault in ("clickable", "stale"):
+            assert (
+                not log and draft["stop"] == "ambiguous_empty_state" and not draft.get("draft_sha")
+            )
+            return
         assert not log and draft["gate"] == "NOT_RUN" and draft.get("draft_sha"), output[-1]
         path = tmp_path / "draft" / "draft.json"
         with pytest.raises(typer.BadParameter):
@@ -194,9 +245,18 @@ def test_mixed(local_tls, tmp_path, monkeypatch, fault):
         assert (
             row["gate"]
             == verdict(row)
-            == {"none": "PASS", "truncate": "BLOCK", "unowned": "INCONCLUSIVE"}[fault]
+            == {
+                "none": "PASS",
+                "echo": "PASS",
+                "truncate": "BLOCK",
+                "unowned": "INCONCLUSIVE",
+                "changed": "INCONCLUSIVE",
+            }[fault]
         ), output[-1]
-        if fault == "unowned":
+        if fault == "changed":
+            assert row["stop"] == "empty_state_changed" and row["cleanup"] == "REQUIRED"
+            assert log == ["POST", "PUT", "DELETE"]
+        elif fault == "unowned":
             assert log == ["POST"] and row["cleanup"] == "REQUIRED"
         else:
             assert log == ["POST", "PUT", "DELETE"] and not data

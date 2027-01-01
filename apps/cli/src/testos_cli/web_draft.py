@@ -65,7 +65,9 @@ def form_draft(
             ]
         )
         base = dict(
-            plan=fingerprint(spec.model_dump()), auth=fingerprint(login.model_dump()), engine=pin
+            plan=fingerprint(spec.model_dump(exclude_none=True)),
+            auth=fingerprint(login.model_dump()),
+            engine=pin,
         )
         proof = pinned(draft, sha) if draft else None
         if proof is not None and (

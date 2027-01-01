@@ -24,6 +24,7 @@ class FormIntent(Strict):
     acknowledgement: Name
     identity: Name
     row: Selector
+    empty_hint: Selector | None = None
     editor: Selector
     add: Caption
     edit: Caption
@@ -45,8 +46,11 @@ class FormIntent(Strict):
         site_host(self.origin)
         fixed = [self.listing, self.collection, *self.reads]
         search = self.results.replace("{marker}", "A")
+        keys = [pair.partition("=")[0] for pair in search.partition("?")[2].split("&")]
         if (
             self.results.count("{marker}") != 1
+            or len(keys) != len(set(keys))
+            or self.row == self.empty_hint
             or not any(
                 part.endswith("={marker}") for part in self.results.partition("?")[2].split("&")
             )

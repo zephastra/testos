@@ -1,13 +1,14 @@
 """One exact-query workflow for paged HTML forms. Untrusted pages never choose routes."""
 
 import asyncio
+import hashlib
 import re
 import secrets
 from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from typing import Any
 
-from testos_contracts.web_check import site_host
+from testos_contracts.web_check import WebPlan, path_ok, site_host
 from testos_contracts.web_draft import FormIntent
 from testos_contracts.web_session import SessionPlan
 from testos_kernel.web_draft import Values, bind, differences, listed
@@ -20,18 +21,91 @@ from .web_exercise import settle
 from .web_flow import Row, sign_in
 
 
-class Route(web_boundary.Boundary):
+class LookupBoundary(web_boundary.Boundary):
+    """One approved exact GET, distinct from the page's static read list."""
+
+    def __init__(self, plan: WebPlan, ip: str, template: str, marker: str):
+        super().__init__(plan, ip)
+        query = template.partition("?")[2].split("&")
+        keys = [pair.partition("=")[0] for pair in query]
+        self.query_path = template.replace("{marker}", marker)
+        if (
+            not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", marker)
+            or template.count("{marker}") != 1
+            or not any(p.endswith("={marker}") for p in query)
+            or len(set(keys)) != len(keys)
+            or not path_ok(self.query_path)
+        ):
+            raise Stop("invalid_lookup")
+        self.result: Row | None = None
+        self.issued = False
+
+    def expect_lookup(self) -> None:
+        if self.issued or self.detail_fetch or self.query_path in self.allowed:
+            raise Stop("ambiguous_lookup")
+        self.issued = True
+        self.detail_fetch = self.query_path
+
+    def received(self, purpose: str, status: int, data: bytes) -> None:
+        if purpose == "detail":
+            if not self.issued or self.result is not None or status != 200:
+                raise Stop("query_unconfirmed")
+            self.result = decode(data, limit=4194304)
+
+    def records(self, ack: str, rows: str, total: str | None = None) -> list[Any]:
+        if (
+            not self.issued
+            or self.detail_fetch
+            or self.pending
+            or self.errors
+            or self.gaps
+            or not self.result
+            or self.result.get(ack) is not True
+        ):
+            raise Stop("query_unconfirmed")
+        items = self.result.get(rows)
+        if not isinstance(items, list) or not all(isinstance(i, dict) for i in items):
+            raise Stop("query_incomplete")
+        if total is not None:
+            count = self.result.get(total)
+            if type(count) is not int or count != len(items):
+                raise Stop("query_incomplete")
+        return items
+
+
+async def empty_hint_signature(page: Any, selector: str, rows: Any, marker: str) -> str:
+    """Only one non-interactive empty state may echo the query. Never store its text."""
+    hint = page.locator("css=" + selector).filter(visible=True)
+    if not marker or await rows.count() or await hint.count() != 1:
+        raise Stop("ambiguous_empty_state")
+    layout = await hint.evaluate(
+        """(e, token) => {
+        const active = 'a,button,input,select,textarea,[tabindex],[onclick],[role=option],'
+            + '[role=button],[role=link],[role=row],[contenteditable=true]';
+        const text = e.innerText.trim();
+        if (e === document.body || e.closest(active) || e.querySelector(active)
+            || e.onclick || text.length > 512 || !text.replace(token,'').trim()
+            || text.split(token).length !== 2
+            || document.body.innerText.split(token).length !== 2) return null;
+        return [e.tagName, e.getAttribute('role'), text.replace(token, '{query}')];
+    }""",
+        marker,
+    )
+    if not layout:
+        raise Stop("ambiguous_empty_state")
+    return hashlib.sha256(repr(layout).encode()).hexdigest()
+
+
+class Route(LookupBoundary):
     """Preflight returns a local response. The real write requires identical field bindings."""
 
     def __init__(self, job: "Job", limit: int):
-        super().__init__(job.login.site, job.ip)
+        super().__init__(job.login.site, job.ip, job.spec.results, job.marker)
         self.job = job
         self.scope = job.spec
         self.limit = limit
         self.pages = {self.scope.listing}
         self.allowed = set(self.scope.reads)
-        self.query_path = self.scope.results.replace("{marker}", job.marker)
-        self.result: Row | None = None
         self.expected: Values = []
         self.capture = False
 
@@ -88,11 +162,8 @@ class Route(web_boundary.Boundary):
         return super().transmit(path, method, {**headers, "Cache-Control": "no-cache"}, body)
 
     def received(self, purpose: str, status: int, data: bytes) -> None:
-        if purpose == "detail":
-            if self.result is not None or status != 200:
-                raise Stop("query_unconfirmed")
-            self.result = decode(data, limit=4194304)
-        elif purpose in self.sent:
+        super().received(purpose, status, data)
+        if purpose in self.sent:
             self.job.row["statuses"][purpose] = status
             if (
                 status not in (200, 201, 204)
@@ -168,6 +239,7 @@ class Job:
         self.marker = "TestOS" + secrets.token_hex(10)
         self.reference = "UT" + secrets.token_hex(8)
         self.identity = ""
+        self.empty_baseline: str | None = None
         self.names: list[str] = draft["names"] if draft else []
         self.expected: Values = []
         self.shape = ""
@@ -261,25 +333,33 @@ class Job:
             "e=>['text','search'].includes(e.type)"
         ):
             raise Stop("search_unavailable")
-        net.detail_fetch = net.query_path
+        net.expect_lookup()
         await box.fill(self.marker)
         if await box.input_value() != self.marker:
             raise Stop("search_changed")
         await click(page, spec.find)
         await self.wait(page, net)
-        body = net.result
-        if not body or net.detail_fetch or body.get(spec.acknowledgement) is not True:
-            raise Stop("query_unconfirmed")
-        records = body.get(spec.rows)
-        total = body.get(spec.total)
-        if type(total) is not int or not isinstance(records, list) or total != len(records):
-            raise Stop("query_incomplete")
+        records = net.records(spec.acknowledgement, spec.rows, spec.total)
+        total = len(records)
         rows = page.locator("css=" + spec.row).filter(visible=True)
         own = rows.filter(has=page.get_by_text(self.marker, exact=True))
         if absent:
-            if total or await own.count() or self.marker in await page.locator("body").inner_text():
+            if total or await own.count():
+                raise Stop("not_absent")
+            if spec.empty_hint:
+                stamp = await empty_hint_signature(page, spec.empty_hint, rows, self.marker)
+                if self.row["stage"] == "initial_search":
+                    self.empty_baseline = stamp
+                elif self.empty_baseline != stamp:
+                    raise Stop("empty_state_changed")
+            elif self.marker in await page.locator("body").inner_text():
                 raise Stop("not_absent")
             return None, []
+        if (
+            spec.empty_hint
+            and await page.locator("css=" + spec.empty_hint).filter(visible=True).count()
+        ):
+            raise Stop("conflicting_empty_state")
         if (
             total != 1
             or await own.count() != 1

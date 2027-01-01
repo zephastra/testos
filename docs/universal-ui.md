@@ -13,6 +13,8 @@
 3. `testos web-check form-draft INTENT LOGIN RUN --draft PREVIEW/draft.json --sha SHA` 展示写入范围。再次确认后在同一命令追加新的 `--approve DIGEST`。执行使用新的合成标识，经页面新增、查询、编辑和删除，分别比较搜索响应与重开的表单。任何字段映射、样本、登录范围或执行器变化都需要重新预演。分页查询只对单条记录作结论。
 4. 对已确认失败的文本边界计划，可运行 `testos web-check boundary-asset PLAN RECEIPT SHA ASSET` 创建本机回归资产。清理另有证据时需另传 `--absence PROOF --absence-sha PROOF_SHA`，其中须有对应原摘要的只读完整列表及精确查询证明。使用 `testos web-check boundaries ASSET NEW_RUN --asset-sha ASSET_SHA --sign-in LOGIN` 预览复测。确认后追加新的批准摘要。执行器变化时只比较症状，不将通过标为同执行器修复。
 
+若空结果区域会回显查询词，可在意图中指定 `empty_hint`，例如 `"#results .empty"`。请把 `row` 限定为实际数据行。执行器要求查询结果为空，没有可见数据行，且唯一的非交互提示恰好包含一次本轮标识。删除后必须与同次创建前的提示一致。没有声明提示时仍拒绝页面回显。查询模板须使用独立的参数值 `{marker}`，不允许重复参数名。查询无需另加整条接口的读取权限。
+
 当前仅支持可唯一绑定的平面 JSON、单次更新、弹窗编辑和含本轮编号的删除确认。没有数据库或其他分页的全量证明。遇到未确认写入，先核对回执和本机恢复标记，禁止盲目重试。详见 [恢复和兼容性说明](adr/0108-paged-form.md)。
 
 <a id="boundary-flow"></a>
